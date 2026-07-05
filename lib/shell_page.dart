@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/directions/directions_controller.dart';
+import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/directions_sheet_content.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/city_search_sheet.dart';
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_context.dart';
@@ -50,6 +54,7 @@ class BayHopShellPage extends StatefulWidget {
     this.reverseGeocodingClient,
     this.exploreContextStore,
     this.gameProgressStore,
+    this.directionsClient,
   });
 
   final ItineraryStore? itineraryStore;
@@ -75,14 +80,30 @@ class BayHopShellPage extends StatefulWidget {
   /// Persistence for game checkpoints and earned badges.
   final GameProgressStore? gameProgressStore;
 
+  /// Walk/drive/transit routing for the tap-a-place directions card;
+  /// injectable for tests.
+  final DirectionsClient? directionsClient;
+
   @override
   State<BayHopShellPage> createState() => _BayHopShellPageState();
 }
 
-class _BayHopShellPageState extends State<BayHopShellPage> {
+class _BayHopShellPageState extends State<BayHopShellPage>
+    with WidgetsBindingObserver {
   late final UserLocationController _locationController =
       widget.locationController ?? UserLocationController();
   late final bool _ownsLocationController = widget.locationController == null;
+  final MapFollowController _followController = MapFollowController();
+  late final DirectionsController _directionsController = DirectionsController(
+    location: _locationController,
+    client: widget.directionsClient,
+    currentTime: widget.currentTime,
+  );
+
+  /// What the map draws: the directions route while its card is open,
+  /// otherwise the transit journey overlay.
+  final ValueNotifier<MapRouteOverlay?> _activeRouteOverlay =
+      ValueNotifier<MapRouteOverlay?>(null);
   late final ItineraryController _itineraryController = ItineraryController();
   late final MapPlaceOverlayController _placeOverlayController =
       widget.placeOverlayController ?? MapPlaceOverlayController();
@@ -123,6 +144,7 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     placeOverlayController: _placeOverlayController,
     modelClientBuilder: widget.transitModelClientBuilder,
     transitPlanner: widget.transitPlanner,
+    directionsClient: widget.directionsClient,
     currentTime: widget.currentTime,
   );
   // Listener registration order between _exploreContext and the mode
@@ -146,9 +168,21 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // An injected controller may carry a seeded snapshot (tests); only
-    // kick off a real fix for the controller this shell owns.
-    if (_ownsLocationController) unawaited(_locationController.refresh());
+    // kick off a real fix (and the live stream) for the controller this
+    // shell owns.
+    if (_ownsLocationController) {
+      unawaited(_locationController.refresh());
+      unawaited(_locationController.startTracking());
+    }
+    // Selecting a journey frames its route; follow mode would fight that.
+    _transitController.routeOverlay.addListener(_disableFollowOnRouteOverlay);
+    _transitController.routeOverlay.addListener(_syncActiveRouteOverlay);
+    _directionsController
+      ..addListener(_syncActiveRouteOverlay)
+      ..routeOverlay.addListener(_syncActiveRouteOverlay);
+    _syncActiveRouteOverlay();
     _itineraryController
       ..addListener(_persistItinerary)
       ..addListener(_syncSavedItineraryMarkers);
@@ -161,7 +195,41 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_ownsLocationController) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        unawaited(_locationController.startTracking());
+      case AppLifecycleState.inactive:
+        break;
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        _locationController.stopTracking();
+    }
+  }
+
+  void _disableFollowOnRouteOverlay() {
+    if (_transitController.routeOverlay.value != null) {
+      _followController.disable();
+    }
+  }
+
+  void _syncActiveRouteOverlay() {
+    _activeRouteOverlay.value = _directionsController.isOpen
+        ? _directionsController.routeOverlay.value
+        : _transitController.routeOverlay.value;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _transitController.routeOverlay
+      ..removeListener(_disableFollowOnRouteOverlay)
+      ..removeListener(_syncActiveRouteOverlay);
+    _directionsController
+      ..removeListener(_syncActiveRouteOverlay)
+      ..routeOverlay.removeListener(_syncActiveRouteOverlay);
     _itineraryController
       ..removeListener(_persistItinerary)
       ..removeListener(_syncSavedItineraryMarkers);
@@ -181,6 +249,9 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     if (_ownsLocationController) _locationController.dispose();
     if (_ownsGeocodingClient) _geocodingClient.close();
     _mapFocusController.dispose();
+    _followController.dispose();
+    _directionsController.dispose();
+    _activeRouteOverlay.dispose();
     _mode.dispose();
     _textController.dispose();
     _sheetController.dispose();
@@ -407,6 +478,40 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
         controller: _itineraryController,
         mapFocus: _mapFocusController,
         onRoute: _routeItineraryInTransit,
+        onDirections: _openDirectionsToStop,
+      ),
+    );
+  }
+
+  void _openDirections(DirectionsPlace place) {
+    _followController.disable();
+    _directionsController.open(place);
+    _expandSheet(ShellSheet.midSize);
+  }
+
+  void _openDirectionsToPlaceMarker(MapPlaceMarker marker) {
+    _openDirections(
+      DirectionsPlace(
+        label: marker.label,
+        subtitle: marker.subtitle,
+        coordinate: marker.coordinate,
+      ),
+    );
+  }
+
+  void _openDirectionsToStop(ItineraryStop stop) {
+    final latitude = stop.latitude;
+    final longitude = stop.longitude;
+    if (latitude == null || longitude == null) return;
+
+    _openDirections(
+      DirectionsPlace(
+        label: stop.title,
+        subtitle: stop.address ?? stop.category,
+        coordinate: LocationCoordinate(
+          latitude: latitude,
+          longitude: longitude,
+        ),
       ),
     );
   }
@@ -434,10 +539,16 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
   }
 
   Future<void> _recenter() async {
+    if (_followController.value) {
+      _followController.disable();
+      return;
+    }
+
     await _locationController.refresh();
     final fix = _locationController.value.fix;
     if (fix == null) return;
     _mapFocusController.focus(fix.coordinate, zoom: 14);
+    _followController.enable();
   }
 
   void _expandSheet(double target) {
@@ -501,12 +612,18 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     return Stack(
       children: [
         Positioned.fill(child: _buildMap()),
-        ShellSheet(
-          sheetController: _sheetController,
-          mode: _mode,
-          onModeChanged: (mode) => _mode.value = mode,
-          transitContent: _buildTransitContent(),
-          exploreContent: _buildExploreContent(),
+        ValueListenableBuilder<DirectionsState?>(
+          valueListenable: _directionsController,
+          builder: (context, directionsState, _) {
+            return ShellSheet(
+              sheetController: _sheetController,
+              mode: _mode,
+              onModeChanged: (mode) => _mode.value = mode,
+              transitContent: _buildTransitContent(),
+              exploreContent: _buildExploreContent(),
+              overlayContent: _buildDirectionsOverlay(directionsState),
+            );
+          },
         ),
         Positioned(
           top: topInset + 12 + 54 + 10,
@@ -549,11 +666,17 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
               ),
               const SizedBox(height: 12),
               Expanded(
-                child: ShellPanel(
-                  mode: _mode,
-                  onModeChanged: (mode) => _mode.value = mode,
-                  transitContent: _buildTransitContent(),
-                  exploreContent: _buildExploreContent(),
+                child: ValueListenableBuilder<DirectionsState?>(
+                  valueListenable: _directionsController,
+                  builder: (context, directionsState, _) {
+                    return ShellPanel(
+                      mode: _mode,
+                      onModeChanged: (mode) => _mode.value = mode,
+                      transitContent: _buildTransitContent(),
+                      exploreContent: _buildExploreContent(),
+                      overlayContent: _buildDirectionsOverlay(directionsState),
+                    );
+                  },
                 ),
               ),
             ],
@@ -575,9 +698,24 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     return GoogleMapBackground(
       location: _locationController,
       onRequestLocation: _locationController.refresh,
-      routeOverlayListenable: _transitController.routeOverlay,
+      routeOverlayListenable: _activeRouteOverlay,
       placeOverlayListenable: _placeOverlayController,
       focusListenable: _mapFocusController,
+      followListenable: _followController,
+      onFollowInterrupted: _followController.disable,
+      onPlaceMarkerTap: _openDirectionsToPlaceMarker,
+    );
+  }
+
+  /// Non-null while a directions session is open; replaces the sheet's
+  /// header + mode content.
+  Widget? _buildDirectionsOverlay(DirectionsState? state) {
+    if (state == null) return null;
+    return DirectionsSheetContent(
+      controller: _directionsController,
+      onClose: _directionsController.close,
+      onRequestLocation: _locationController.refresh,
+      currentTime: widget.currentTime,
     );
   }
 
@@ -617,8 +755,14 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
           onTap: _openItinerary,
         ),
         const SizedBox(height: 10),
-        MapRecenterButton(
-          onPressed: () => unawaited(_recenter()),
+        ValueListenableBuilder<bool>(
+          valueListenable: _followController,
+          builder: (context, isFollowing, _) {
+            return MapRecenterButton(
+              isActive: isFollowing,
+              onPressed: () => unawaited(_recenter()),
+            );
+          },
         ),
       ],
     );

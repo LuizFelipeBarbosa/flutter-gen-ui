@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_context_store.dart';
 import 'package:bayhop/explore/explore_preferences.dart';
@@ -17,6 +19,7 @@ import 'package:bayhop/weather/weather.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
+import 'package:geolocator/geolocator.dart';
 
 /// The city seeded into the explore context store by default, so switching
 /// to explore fires a deterministic auto-overview turn.
@@ -39,7 +42,10 @@ class ShellHarness {
     SelectedCity? city,
     ExplorePreferences preferences = const ExplorePreferences(),
     GameProgressState? gameProgress,
-  }) : locationController = UserLocationController() {
+    UserLocationGateway? locationGateway,
+  }) : locationController = UserLocationController(
+         gateway: locationGateway ?? const GeolocatorUserLocationGateway(),
+       ) {
     if (location != null) locationController.value = location;
     store = InstantItineraryStore(stops: stops);
     contextStore = InstantExploreContextStore(
@@ -53,6 +59,7 @@ class ShellHarness {
       transitPlanner: SavedItineraryTransitPlanner(
         client: FakeTransitRouteClient(),
       ),
+      directionsClient: directionsClient = FakeDirectionsClient(),
       currentTime: shellTestNow,
       forecastClient: FakeForecastClient(),
       geocodingClient: FakeGeocodingClient(),
@@ -79,6 +86,7 @@ class ShellHarness {
   late final InstantExploreContextStore contextStore;
   late final InstantGameProgressStore gameStore;
   late final BayHopShellPage page;
+  late final FakeDirectionsClient directionsClient;
   late ScriptedModelClient transitModel;
   late ScriptedModelClient exploreModel;
 
@@ -234,6 +242,83 @@ String validSurfaceResponse(String surfaceId) {
 }
 
 DateTime shellTestNow() => DateTime.parse('2026-06-27T09:00:00Z');
+
+/// Deterministic walk/drive/transit routes for the directions card.
+class FakeDirectionsClient implements DirectionsClient {
+  int fetchCount = 0;
+  final requestedModes = <DirectionsTravelMode>[];
+
+  @override
+  Future<DirectionsRoute> fetchRoute({
+    required LocationCoordinate origin,
+    required LocationCoordinate destination,
+    required DirectionsTravelMode mode,
+    DateTime? departureTime,
+  }) async {
+    fetchCount++;
+    requestedModes.add(mode);
+    return DirectionsRoute(
+      mode: mode,
+      durationMinutes: switch (mode) {
+        DirectionsTravelMode.walk => 18,
+        DirectionsTravelMode.drive => 7,
+        DirectionsTravelMode.transit => 11,
+      },
+      distanceMeters: 1500,
+      fare: mode == DirectionsTravelMode.transit ? r'$2.60' : '',
+      overviewPoints: [origin, destination],
+    );
+  }
+
+  @override
+  void close() {}
+}
+
+/// A location gateway that always resolves to [fixPosition], so recenter and
+/// tracking flows run without platform channels.
+class FakeShellLocationGateway implements UserLocationGateway {
+  FakeShellLocationGateway({
+    double latitude = 37.87,
+    double longitude = -122.27,
+  }) : fixPosition = Position(
+         latitude: latitude,
+         longitude: longitude,
+         timestamp: shellTestNow(),
+         accuracy: 12,
+         altitude: 0,
+         altitudeAccuracy: 0,
+         heading: 0,
+         headingAccuracy: 0,
+         speed: 0,
+         speedAccuracy: 0,
+       );
+
+  final Position fixPosition;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => true;
+
+  @override
+  Future<LocationPermission> checkPermission() async =>
+      LocationPermission.whileInUse;
+
+  @override
+  Future<LocationPermission> requestPermission() async =>
+      LocationPermission.whileInUse;
+
+  @override
+  Future<Position?> getLastKnownPosition() async => null;
+
+  @override
+  Future<Position> getCurrentPosition({
+    required LocationSettings locationSettings,
+  }) async => fixPosition;
+
+  @override
+  Stream<Position> getPositionStream({
+    required LocationSettings locationSettings,
+  }) => Stream.value(fixPosition);
+}
 
 class FakeTransitRouteClient implements TransitRouteClient {
   @override

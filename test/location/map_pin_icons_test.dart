@@ -71,6 +71,27 @@ void main() {
     expect(redRing.cacheKey(2), isNot(blueRing.cacheKey(2)));
   });
 
+  test('cache keys and equality distinguish heading buckets', () {
+    const plain = MapPinSpec(MapPinKind.userDot);
+    const north = MapPinSpec(MapPinKind.userDot, headingBucket: 0);
+    const east = MapPinSpec(MapPinKind.userDot, headingBucket: 6);
+
+    expect(plain.cacheKey(2), isNot(north.cacheKey(2)));
+    expect(north.cacheKey(2), isNot(east.cacheKey(2)));
+    expect(north, isNot(equals(east)));
+    expect(north, const MapPinSpec(MapPinKind.userDot, headingBucket: 0));
+  });
+
+  test('rasterizes the user dot with a heading wedge', () async {
+    final descriptor = await MapPinIconCache.rasterize(
+      const MapPinSpec(MapPinKind.userDot, headingBucket: 9),
+      2,
+    );
+
+    expect(descriptor, isA<BytesMapBitmap>());
+    expect((descriptor as BytesMapBitmap).byteData, isNotEmpty);
+  });
+
   test('iconFor caches and notifies once rasterization completes', () async {
     final cache = MapPinIconCache();
     addTearDown(cache.dispose);

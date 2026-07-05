@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/location/location_point.dart';
+import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:http/http.dart' as http;
 
@@ -42,7 +43,7 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
     String? apiKey,
     this.baseUrl = 'https://routes.googleapis.com',
     this.timeout = const Duration(seconds: 8),
-  }) : apiKey = _configuredApiKey(apiKey),
+  }) : apiKey = googleRoutesApiKey(explicit: apiKey),
        _httpClient = httpClient ?? http.Client(),
        _ownsClient = httpClient == null;
 
@@ -274,15 +275,6 @@ class GoogleRoutesTransitLeg {
   }
 }
 
-String _configuredApiKey(String? explicit) {
-  final explicitKey = explicit?.trim();
-  if (explicitKey != null && explicitKey.isNotEmpty) return explicitKey;
-
-  const mapsKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
-  if (mapsKey != '') return mapsKey;
-  return const String.fromEnvironment('GOOGLE_ROUTES_API_KEY');
-}
-
 Map<String, Object?> _requestBody({
   required LocationCoordinate origin,
   required LocationCoordinate destination,
@@ -473,7 +465,7 @@ _ParsedTransitLeg _rideLegFromStep(
     arrivalTime: arrivalTime,
     leg: GoogleRoutesTransitLeg.ride(
       durationMinutes: durationMinutes,
-      lineId: _lineIdFor(line, vehicle),
+      lineId: transitLineIdFor(line, vehicle),
       from: _string(departureStop['name']),
       to: _string(arrivalStop['name']),
       stopCount: _nullableInt(transitDetails['stopCount']),
@@ -491,41 +483,6 @@ class _ParsedTransitLeg {
   final GoogleRoutesTransitLeg leg;
   final DateTime? departureTime;
   final DateTime? arrivalTime;
-}
-
-String _lineIdFor(Map<String, Object?> line, Map<String, Object?> vehicle) {
-  final agencies = _mapList(
-    line['agencies'],
-  ).map((agency) => _string(agency['name'])).join(' ');
-  final shortName = _string(line['nameShort']);
-  final haystack =
-      '$agencies ${_string(line['name'])} $shortName '
-              '${_string(line['color'])} ${_string(vehicle['type'])}'
-          .toLowerCase();
-
-  if (haystack.contains('bart')) {
-    if (haystack.contains('yellow')) return 'bart-yellow';
-    if (haystack.contains('orange')) return 'bart-orange';
-    if (haystack.contains('green')) return 'bart-green';
-    if (haystack.contains('blue')) return 'bart-blue';
-    if (haystack.contains('red')) return 'bart-red';
-    if (haystack.contains('beige') || haystack.contains('oak')) {
-      return oakAirportConnectorLineId;
-    }
-  }
-
-  if (haystack.contains('muni') || haystack.contains('sfmta')) {
-    final muniLine = muniMetroLineIds[shortName.toUpperCase()];
-    if (muniLine != null) return muniLine;
-  }
-
-  if (haystack.contains('caltrain')) return 'caltrain';
-  if (haystack.contains('ferry')) return regionalFerryLineId;
-  if (haystack.contains('bus')) return regionalBusLineId;
-  if (haystack.contains('rail') || haystack.contains('train')) {
-    return regionalRailLineId;
-  }
-  return regionalTransitLineId;
 }
 
 String _walkDestination(Map<String, Object?> step) {

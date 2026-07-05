@@ -206,6 +206,49 @@ const TransitLine fallbackTransitLine = TransitLine(
 
 TransitLine lineFor(String? id) => transitLines[id] ?? fallbackTransitLine;
 
+/// Maps a Google Routes API `transitLine` + `vehicle` JSON pair to a BayHop
+/// line id, falling back through operator-generic ids.
+String transitLineIdFor(
+  Map<String, Object?> line,
+  Map<String, Object?> vehicle,
+) {
+  String text(Object? value) => value == null ? '' : value.toString().trim();
+  final agencies = [
+    if (line['agencies'] case final List<Object?> list)
+      for (final agency in list)
+        if (agency is Map) text(agency['name']),
+  ].join(' ');
+  final shortName = text(line['nameShort']);
+  final haystack =
+      '$agencies ${text(line['name'])} $shortName '
+              '${text(line['color'])} ${text(vehicle['type'])}'
+          .toLowerCase();
+
+  if (haystack.contains('bart')) {
+    if (haystack.contains('yellow')) return 'bart-yellow';
+    if (haystack.contains('orange')) return 'bart-orange';
+    if (haystack.contains('green')) return 'bart-green';
+    if (haystack.contains('blue')) return 'bart-blue';
+    if (haystack.contains('red')) return 'bart-red';
+    if (haystack.contains('beige') || haystack.contains('oak')) {
+      return oakAirportConnectorLineId;
+    }
+  }
+
+  if (haystack.contains('muni') || haystack.contains('sfmta')) {
+    final muniLine = muniMetroLineIds[shortName.toUpperCase()];
+    if (muniLine != null) return muniLine;
+  }
+
+  if (haystack.contains('caltrain')) return 'caltrain';
+  if (haystack.contains('ferry')) return regionalFerryLineId;
+  if (haystack.contains('bus')) return regionalBusLineId;
+  if (haystack.contains('rail') || haystack.contains('train')) {
+    return regionalRailLineId;
+  }
+  return regionalTransitLineId;
+}
+
 const Map<String, String> bartColorLineIds = {
   'YELLOW': 'bart-yellow',
   'ORANGE': 'bart-orange',

@@ -15,6 +15,7 @@ Future<void> showItinerarySheet(
   required ItineraryController controller,
   MapFocusController? mapFocus,
   VoidCallback? onRoute,
+  ValueChanged<ItineraryStop>? onDirections,
 }) {
   final width = MediaQuery.sizeOf(context).width;
   return showModalBottomSheet<void>(
@@ -30,6 +31,7 @@ Future<void> showItinerarySheet(
           controller: controller,
           mapFocus: mapFocus,
           onRoute: onRoute,
+          onDirections: onDirections,
         ),
       );
     },
@@ -44,12 +46,17 @@ class ItinerarySheet extends StatelessWidget {
     required this.controller,
     this.mapFocus,
     this.onRoute,
+    this.onDirections,
     super.key,
   });
 
   final ItineraryController controller;
   final MapFocusController? mapFocus;
   final VoidCallback? onRoute;
+
+  /// Opens turn-by-turn-style directions to one stop (closes this sheet
+  /// first).
+  final ValueChanged<ItineraryStop>? onDirections;
 
   @override
   Widget build(BuildContext context) {
@@ -95,6 +102,7 @@ class ItinerarySheet extends StatelessWidget {
                                 scrollController: scrollController,
                                 controller: controller,
                                 mapFocus: mapFocus,
+                                onDirections: onDirections,
                               ),
                       ),
                       if (stops.isNotEmpty && onRoute != null)
@@ -239,12 +247,14 @@ class _StopList extends StatelessWidget {
     required this.scrollController,
     required this.controller,
     required this.mapFocus,
+    required this.onDirections,
   });
 
   final List<ItineraryStop> stops;
   final ScrollController scrollController;
   final ItineraryController controller;
   final MapFocusController? mapFocus;
+  final ValueChanged<ItineraryStop>? onDirections;
 
   @override
   Widget build(BuildContext context) {
@@ -262,6 +272,7 @@ class _StopList extends StatelessWidget {
           index: index,
           onRemove: () => _removeWithUndo(context, stop),
           onTap: _focusActionFor(context, stop),
+          onDirections: _directionsActionFor(context, stop),
         );
       },
     );
@@ -278,6 +289,17 @@ class _StopList extends StatelessWidget {
       focus.focus(
         LocationCoordinate(latitude: latitude, longitude: longitude),
       );
+    };
+  }
+
+  VoidCallback? _directionsActionFor(BuildContext context, ItineraryStop stop) {
+    final onDirections = this.onDirections;
+    if (onDirections == null) return null;
+    if (stop.latitude == null || stop.longitude == null) return null;
+
+    return () {
+      Navigator.of(context).pop();
+      onDirections(stop);
     };
   }
 
@@ -305,6 +327,7 @@ class _StopTile extends StatelessWidget {
     required this.index,
     required this.onRemove,
     required this.onTap,
+    required this.onDirections,
     super.key,
   });
 
@@ -312,6 +335,7 @@ class _StopTile extends StatelessWidget {
   final int index;
   final VoidCallback onRemove;
   final VoidCallback? onTap;
+  final VoidCallback? onDirections;
 
   @override
   Widget build(BuildContext context) {
@@ -360,6 +384,17 @@ class _StopTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onDirections != null)
+                  IconButton(
+                    key: ValueKey('itinerary-directions-${stop.localId}'),
+                    tooltip: 'Directions',
+                    onPressed: onDirections,
+                    icon: const Icon(
+                      Icons.directions_rounded,
+                      size: 20,
+                      color: BayHopColors.aiBlue,
+                    ),
+                  ),
                 IconButton(
                   tooltip: 'Remove',
                   onPressed: onRemove,

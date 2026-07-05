@@ -21,6 +21,9 @@ class GoogleMapBackground extends StatefulWidget {
     this.routeOverlayListenable,
     this.placeOverlayListenable,
     this.focusListenable,
+    this.followListenable,
+    this.onFollowInterrupted,
+    this.onPlaceMarkerTap,
     super.key,
   });
 
@@ -31,6 +34,18 @@ class GoogleMapBackground extends StatefulWidget {
 
   /// One-shot camera requests (itinerary stop taps, the recenter button).
   final ValueListenable<MapFocusRequest?>? focusListenable;
+
+  /// While true (and a fix exists), the camera tracks the user's live fix,
+  /// overriding route/place auto-framing.
+  final ValueListenable<bool>? followListenable;
+
+  /// Fired when a user gesture moves the camera, so the owner can turn
+  /// follow mode off.
+  final VoidCallback? onFollowInterrupted;
+
+  /// Fired when a place pin (search result or saved itinerary stop) is
+  /// tapped; enables the directions flow.
+  final void Function(MapPlaceMarker marker)? onPlaceMarkerTap;
 
   @override
   State<GoogleMapBackground> createState() => _GoogleMapBackgroundState();
@@ -75,6 +90,10 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   String? _lastAppliedCameraSignature;
   int _lastConsumedFocusId = 0;
 
+  /// The plugin fires onCameraMoveStarted for programmatic animations too;
+  /// this flag (cleared on idle) is how a user gesture is told apart.
+  bool _isProgrammaticCameraMove = false;
+
   @override
   void initState() {
     super.initState();
@@ -99,32 +118,58 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     return ValueListenableBuilder<LocationSnapshot>(
       valueListenable: widget.location,
       builder: (context, snapshot, _) {
-        return _buildWithFocus(snapshot: snapshot);
+        return _buildWithFollow(snapshot: snapshot);
       },
     );
   }
 
-  Widget _buildWithFocus({required LocationSnapshot snapshot}) {
+  Widget _buildWithFollow({required LocationSnapshot snapshot}) {
+    final followListenable = widget.followListenable;
+    if (followListenable == null) {
+      return _buildWithFocus(snapshot: snapshot, isFollowing: false);
+    }
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: followListenable,
+      builder: (context, isFollowing, _) {
+        return _buildWithFocus(snapshot: snapshot, isFollowing: isFollowing);
+      },
+    );
+  }
+
+  Widget _buildWithFocus({
+    required LocationSnapshot snapshot,
+    required bool isFollowing,
+  }) {
     final focusListenable = widget.focusListenable;
     if (focusListenable == null) {
-      return _buildWithRoute(snapshot: snapshot);
+      return _buildWithRoute(snapshot: snapshot, isFollowing: isFollowing);
     }
 
     return ValueListenableBuilder<MapFocusRequest?>(
       valueListenable: focusListenable,
       builder: (context, focus, _) {
-        return _buildWithRoute(snapshot: snapshot, focus: focus);
+        return _buildWithRoute(
+          snapshot: snapshot,
+          isFollowing: isFollowing,
+          focus: focus,
+        );
       },
     );
   }
 
   Widget _buildWithRoute({
     required LocationSnapshot snapshot,
+    required bool isFollowing,
     MapFocusRequest? focus,
   }) {
     final routeListenable = widget.routeOverlayListenable;
     if (routeListenable == null) {
-      return _buildWithPlaces(snapshot: snapshot, focus: focus);
+      return _buildWithPlaces(
+        snapshot: snapshot,
+        isFollowing: isFollowing,
+        focus: focus,
+      );
     }
 
     return ValueListenableBuilder<MapRouteOverlay?>(
@@ -132,6 +177,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       builder: (context, overlay, _) {
         return _buildWithPlaces(
           snapshot: snapshot,
+          isFollowing: isFollowing,
           focus: focus,
           overlay: overlay,
         );
@@ -141,6 +187,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
 
   Widget _buildWithPlaces({
     required LocationSnapshot snapshot,
+    required bool isFollowing,
     MapFocusRequest? focus,
     MapRouteOverlay? overlay,
   }) {
@@ -148,6 +195,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     if (placeListenable == null) {
       return _buildMapStack(
         snapshot: snapshot,
+        isFollowing: isFollowing,
         focus: focus,
         overlay: overlay,
         placeMarkers: const [],
@@ -159,6 +207,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       builder: (context, placeMarkers, _) {
         return _buildMapStack(
           snapshot: snapshot,
+          isFollowing: isFollowing,
           focus: focus,
           overlay: overlay,
           placeMarkers: placeMarkers,
@@ -170,6 +219,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   Widget _buildMapStack({
     required LocationSnapshot snapshot,
     required List<MapPlaceMarker> placeMarkers,
+    required bool isFollowing,
     MapFocusRequest? focus,
     MapRouteOverlay? overlay,
   }) {
@@ -180,6 +230,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       activeOverlay,
       placeMarkers,
       focus,
+      isFollowing: isFollowing,
     );
     final mapPins = _mapPinsFor(
       snapshot: snapshot,
@@ -201,8 +252,11 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
               zoom: cameraTarget.zoom,
             ),
             onMapCreated: _handleMapCreated,
+            onCameraMoveStarted: _handleCameraMoveStarted,
+            onCameraIdle: _handleCameraIdle,
             markers: _markersFor(mapPins),
             polylines: _polylinesFor(activeOverlay),
+            circles: _circlesFor(snapshot),
             padding: _mapPadding,
             style: _appPinsOnlyMapStyle,
             minMaxZoomPreference: const MinMaxZoomPreference(9, 18),
@@ -242,6 +296,15 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     }
   }
 
+  void _handleCameraMoveStarted() {
+    if (_isProgrammaticCameraMove) return;
+    widget.onFollowInterrupted?.call();
+  }
+
+  void _handleCameraIdle() {
+    _isProgrammaticCameraMove = false;
+  }
+
   void _scheduleCameraUpdate(_CameraTarget target) {
     _pendingCameraTarget = target;
     if (_lastScheduledCameraSignature == target.signature) return;
@@ -262,9 +325,12 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     }
 
     _lastAppliedCameraSignature = target.signature;
-    final update = target.bounds == null
+    final update = target.latLngOnly
+        ? CameraUpdate.newLatLng(target.center)
+        : target.bounds == null
         ? CameraUpdate.newLatLngZoom(target.center, target.zoom)
         : CameraUpdate.newLatLngBounds(target.bounds!, 52);
+    _isProgrammaticCameraMove = true;
     await controller.animateCamera(update);
   }
 
@@ -272,8 +338,9 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     LocationSnapshot snapshot,
     MapRouteOverlay? overlay,
     List<MapPlaceMarker> placeMarkers,
-    MapFocusRequest? focus,
-  ) {
+    MapFocusRequest? focus, {
+    required bool isFollowing,
+  }) {
     // A fresh focus request (its id is a nonce) beats every passive target
     // once; afterwards the passive priority order resumes.
     if (focus != null && focus.id != _lastConsumedFocusId) {
@@ -282,6 +349,22 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
         center: _latLngFor(focus.target),
         zoom: focus.zoom,
         signature: 'focus:${focus.id}',
+      );
+    }
+
+    // Follow mode tracks every fix, keeping whatever zoom the user set
+    // (latLngOnly), and outranks route/place framing so they don't fight
+    // the moving camera.
+    final followCoordinate = isFollowing ? snapshot.fix?.coordinate : null;
+    if (followCoordinate != null) {
+      final center = _latLngFor(followCoordinate);
+      return _CameraTarget(
+        center: center,
+        zoom: 15,
+        latLngOnly: true,
+        signature:
+            'follow:${center.latitude.toStringAsFixed(5)},'
+            '${center.longitude.toStringAsFixed(5)}',
       );
     }
 
@@ -347,10 +430,47 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
         id: 'user-location',
         position: _latLngFor(fix.coordinate),
         title: 'Current location',
-        spec: const MapPinSpec(MapPinKind.userDot),
+        spec: MapPinSpec(
+          MapPinKind.userDot,
+          headingBucket: _headingBucketFor(fix),
+        ),
         zIndexInt: 4,
       ),
     ];
+  }
+
+  /// The user-dot heading wedge only appears while genuinely moving with a
+  /// usable heading; web and simulators report 0/-1/NaN headings while
+  /// stationary, which would pin the wedge in a wrong direction.
+  int? _headingBucketFor(UserLocationFix fix) {
+    final heading = fix.headingDegrees;
+    final speed = fix.speedMetersPerSecond ?? 0;
+    if (heading == null || heading.isNaN || heading < 0 || speed <= 0.5) {
+      return null;
+    }
+    return ((heading % 360) / 15).round() % 24;
+  }
+
+  /// One translucent accuracy ring under the user dot. Coarse fixes
+  /// (> 250 m, common on web) are suppressed so the map is not swallowed by
+  /// a screen-sized blob.
+  Set<Circle> _circlesFor(LocationSnapshot snapshot) {
+    final fix = snapshot.fix;
+    if (fix == null) return const {};
+
+    final radius = fix.accuracyMeters;
+    if (!radius.isFinite || radius <= 0 || radius > 250) return const {};
+
+    return {
+      Circle(
+        circleId: const CircleId('user-accuracy'),
+        center: _latLngFor(fix.coordinate),
+        radius: radius,
+        fillColor: BayHopColors.aiBlue.withValues(alpha: 0.08),
+        strokeColor: BayHopColors.aiBlue.withValues(alpha: 0.25),
+        strokeWidth: 1,
+      ),
+    };
   }
 
   List<_MapPin> _routePinsFor(MapRouteOverlay overlay) {
@@ -380,6 +500,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   }
 
   List<_MapPin> _placePinsFor(List<MapPlaceMarker> markers) {
+    final onPlaceMarkerTap = widget.onPlaceMarkerTap;
     return [
       for (final marker in markers)
         _MapPin(
@@ -396,6 +517,9 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
                 )
               : const MapPinSpec(MapPinKind.searchResult),
           zIndexInt: marker.kind == MapPlaceMarkerKind.savedItinerary ? 3 : 6,
+          onTap: onPlaceMarkerTap == null
+              ? null
+              : () => onPlaceMarkerTap(marker),
         ),
     ];
   }
@@ -415,6 +539,8 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
             icon: icon,
             anchor: pin.spec.anchor,
             zIndexInt: pin.zIndexInt,
+            onTap: pin.onTap,
+            consumeTapEvents: pin.onTap != null,
           ),
     };
   }
@@ -597,6 +723,7 @@ class _CameraTarget {
     required this.zoom,
     required this.signature,
     this.bounds,
+    this.latLngOnly = false,
   });
 
   factory _CameraTarget.fromPoints({
@@ -624,6 +751,10 @@ class _CameraTarget {
   final double zoom;
   final String signature;
   final LatLngBounds? bounds;
+
+  /// Pan without changing zoom (follow mode), so the user's pinch-zoom
+  /// level persists while the camera tracks them.
+  final bool latLngOnly;
 }
 
 class _MapPin {
@@ -634,6 +765,7 @@ class _MapPin {
     required this.spec,
     required this.zIndexInt,
     this.subtitle,
+    this.onTap,
   });
 
   final String id;
@@ -642,6 +774,7 @@ class _MapPin {
   final String? subtitle;
   final MapPinSpec spec;
   final int zIndexInt;
+  final VoidCallback? onTap;
 }
 
 class _MapBackdrop extends StatelessWidget {

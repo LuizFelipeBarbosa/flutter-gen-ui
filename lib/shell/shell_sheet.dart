@@ -18,6 +18,7 @@ class ShellSheet extends StatelessWidget {
     required this.onModeChanged,
     required this.transitContent,
     required this.exploreContent,
+    this.overlayContent,
     super.key,
   });
 
@@ -33,6 +34,11 @@ class ShellSheet extends StatelessWidget {
   final ValueChanged<BayHopMode> onModeChanged;
   final Widget transitContent;
   final Widget exploreContent;
+
+  /// When set (the directions card), it replaces the header + mode content
+  /// entirely; the mode state is untouched, so closing the overlay restores
+  /// the previous Transit/Explore content as-is.
+  final Widget? overlayContent;
 
   @override
   Widget build(BuildContext context) {
@@ -54,20 +60,23 @@ class ShellSheet extends StatelessWidget {
                 child: ValueListenableBuilder<BayHopMode>(
                   valueListenable: mode,
                   builder: (context, activeMode, _) {
+                    final overlay = overlayContent;
                     return ListView(
                       key: const ValueKey('transit-sheet-scrollable'),
                       controller: scrollController,
                       padding: EdgeInsets.zero,
-                      children: [
-                        ShellSheetHeader(
-                          mode: activeMode,
-                          onModeChanged: onModeChanged,
-                        ),
-                        if (activeMode == BayHopMode.transit)
-                          transitContent
-                        else
-                          exploreContent,
-                      ],
+                      children: overlay != null
+                          ? [const ShellSheetDragHandle(), overlay]
+                          : [
+                              ShellSheetHeader(
+                                mode: activeMode,
+                                onModeChanged: onModeChanged,
+                              ),
+                              if (activeMode == BayHopMode.transit)
+                                transitContent
+                              else
+                                exploreContent,
+                            ],
                     );
                   },
                 ),
@@ -88,6 +97,7 @@ class ShellPanel extends StatelessWidget {
     required this.onModeChanged,
     required this.transitContent,
     required this.exploreContent,
+    this.overlayContent,
     super.key,
   });
 
@@ -95,6 +105,9 @@ class ShellPanel extends StatelessWidget {
   final ValueChanged<BayHopMode> onModeChanged;
   final Widget transitContent;
   final Widget exploreContent;
+
+  /// See [ShellSheet.overlayContent].
+  final Widget? overlayContent;
 
   @override
   Widget build(BuildContext context) {
@@ -112,20 +125,23 @@ class ShellPanel extends StatelessWidget {
         child: ValueListenableBuilder<BayHopMode>(
           valueListenable: mode,
           builder: (context, activeMode, _) {
+            final overlay = overlayContent;
             return ListView(
               key: const ValueKey('transit-sheet-scrollable'),
               padding: EdgeInsets.zero,
-              children: [
-                ShellSheetHeader(
-                  mode: activeMode,
-                  onModeChanged: onModeChanged,
-                  showDragHandle: false,
-                ),
-                if (activeMode == BayHopMode.transit)
-                  transitContent
-                else
-                  exploreContent,
-              ],
+              children: overlay != null
+                  ? [const SizedBox(height: 12), overlay]
+                  : [
+                      ShellSheetHeader(
+                        mode: activeMode,
+                        onModeChanged: onModeChanged,
+                        showDragHandle: false,
+                      ),
+                      if (activeMode == BayHopMode.transit)
+                        transitContent
+                      else
+                        exploreContent,
+                    ],
             );
           },
         ),
@@ -163,23 +179,7 @@ class ShellSheetHeader extends StatelessWidget {
     return Column(
       children: [
         if (showDragHandle)
-          MouseRegion(
-            cursor: SystemMouseCursors.resizeUpDown,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 6),
-              child: Center(
-                child: Container(
-                  key: const ValueKey('transit-sheet-drag-handle'),
-                  width: 40,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF14181C).withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-            ),
-          )
+          const ShellSheetDragHandle()
         else
           const SizedBox(height: 12),
         Padding(
@@ -187,6 +187,33 @@ class ShellSheetHeader extends StatelessWidget {
           child: _ModeToggle(mode: mode, onModeChanged: onModeChanged),
         ),
       ],
+    );
+  }
+}
+
+/// The sheet's grab affordance, shared by the mode header and overlay
+/// content (which replaces the header but must stay draggable).
+class ShellSheetDragHandle extends StatelessWidget {
+  const ShellSheetDragHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeUpDown,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 6),
+        child: Center(
+          child: Container(
+            key: const ValueKey('transit-sheet-drag-handle'),
+            width: 40,
+            height: 5,
+            decoration: BoxDecoration(
+              color: const Color(0xFF14181C).withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

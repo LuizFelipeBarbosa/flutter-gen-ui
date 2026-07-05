@@ -3,10 +3,18 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
 
 /// A small frosted circle that recenters the map on the user's location.
+///
+/// While follow mode is on ([isActive]) it fills solid blue; tapping it then
+/// turns follow mode back off.
 class MapRecenterButton extends StatelessWidget {
-  const MapRecenterButton({required this.onPressed, super.key});
+  const MapRecenterButton({
+    required this.onPressed,
+    this.isActive = false,
+    super.key,
+  });
 
   final VoidCallback onPressed;
+  final bool isActive;
 
   @override
   Widget build(BuildContext context) {
@@ -22,19 +30,21 @@ class MapRecenterButton extends StatelessWidget {
         ),
       ],
       child: Material(
-        color: Colors.transparent,
+        color: isActive ? BayHopColors.aiBlue : Colors.transparent,
         child: InkWell(
           key: const ValueKey('map-recenter-button'),
           borderRadius: BorderRadius.circular(999),
           onTap: onPressed,
-          child: const Tooltip(
-            message: 'Recenter on my location',
+          child: Tooltip(
+            message: isActive
+                ? 'Following your location'
+                : 'Recenter on my location',
             child: SizedBox.square(
               dimension: 44,
               child: Icon(
                 Icons.near_me_rounded,
                 size: 20,
-                color: BayHopColors.aiBlue,
+                color: isActive ? Colors.white : BayHopColors.aiBlue,
               ),
             ),
           ),

@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/directions_route_overlay.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/inception_model_client.dart';
@@ -29,11 +32,14 @@ class TransitModeController {
     this.placeOverlayController,
     TransitModelClientBuilder? modelClientBuilder,
     SavedItineraryTransitPlanner? transitPlanner,
+    DirectionsClient? directionsClient,
     DateTime Function()? currentTime,
   }) : _transitPlanner =
            transitPlanner ??
            SavedItineraryTransitPlanner(client: GoogleRoutesTransitClient()),
        _ownsTransitPlanner = transitPlanner == null,
+       _directionsClient = directionsClient ?? GoogleDirectionsClient(),
+       _ownsDirectionsClient = directionsClient == null,
        _currentTime = currentTime ?? DateTime.now {
     session = GenUiSession(
       modelClientBuilder: modelClientBuilder ?? InceptionModelClient.new,
@@ -47,7 +53,14 @@ class TransitModeController {
   final MapPlaceOverlayController? placeOverlayController;
   final SavedItineraryTransitPlanner _transitPlanner;
   final bool _ownsTransitPlanner;
+  final DirectionsClient _directionsClient;
+  final bool _ownsDirectionsClient;
   final DateTime Function() _currentTime;
+
+  /// Decoded journey geometry, keyed by overlay id (small LRU).
+  static const _geometryCacheLimit = 8;
+  final _journeyGeometryCache = <String, MapRouteOverlay>{};
+  final _geometryFetchesInFlight = <String>{};
 
   /// The transit GenUI session; lives as long as the controller.
   late final GenUiSession session;
@@ -75,13 +88,108 @@ class TransitModeController {
   }
 
   /// Draws the tapped journey on the map, or flags that no preview exists.
+  ///
+  /// The synthesized (stop-table) overlay publishes immediately and doubles
+  /// as the fallback; a Google Routes fetch then swaps in real street/track
+  /// geometry when it succeeds.
   void handleJourneySelected(TransitJourney journey) {
+    final currentLocation = _locationListenable.value.fix?.coordinate;
     final overlay = buildTransitJourneyRouteOverlay(
       journey,
-      currentLocation: _locationListenable.value.fix?.coordinate,
+      currentLocation: currentLocation,
     );
     routeOverlay.value = overlay;
     routePreviewUnavailable.value = overlay == null;
+    if (overlay == null) return;
+
+    final cached = _journeyGeometryCache[overlay.id];
+    if (cached != null) {
+      routeOverlay.value = cached;
+      return;
+    }
+    if (!_geometryFetchesInFlight.add(overlay.id)) return;
+    unawaited(_upgradeJourneyGeometry(journey, overlay, currentLocation));
+  }
+
+  Future<void> _upgradeJourneyGeometry(
+    TransitJourney journey,
+    MapRouteOverlay synthesized,
+    LocationCoordinate? currentLocation,
+  ) async {
+    try {
+      final origin = transitRouteCoordinateFor(
+        journey.from,
+        lineId: journey.firstRide?.line,
+        currentLocation: currentLocation,
+      );
+      final destination = transitRouteCoordinateFor(
+        journey.to,
+        lineId: journey.lastRide?.line,
+        currentLocation: currentLocation,
+      );
+      if (origin == null || destination == null) return;
+
+      final route = await _directionsClient.fetchRoute(
+        origin: origin,
+        destination: destination,
+        mode: DirectionsTravelMode.transit,
+        departureTime: _currentTime(),
+      );
+
+      final upgraded = buildDirectionsRouteOverlay(
+        route,
+        origin: origin,
+        originLabel: _markerLabel(
+          synthesized,
+          MapRouteMarkerKind.origin,
+          journey.from,
+        ),
+        destination: DirectionsPlace(
+          label: _markerLabel(
+            synthesized,
+            MapRouteMarkerKind.destination,
+            journey.to,
+          ),
+          coordinate: destination,
+        ),
+        // The synthesized overlay's id, so the camera signature (and this
+        // cache entry) stay stable across the geometry swap.
+        overlayId: synthesized.id,
+      );
+      if (upgraded.segments.isEmpty) return;
+
+      _cacheJourneyGeometry(synthesized.id, upgraded);
+      // Publish only if this journey is still the one on the map.
+      if (routeOverlay.value?.id == synthesized.id) {
+        routeOverlay.value = upgraded;
+      }
+    } on Exception catch (error) {
+      // The synthesized overlay stays on screen — real geometry is only an
+      // upgrade, never a requirement.
+      debugPrint('Transit route geometry upgrade failed: $error');
+    } finally {
+      _geometryFetchesInFlight.remove(synthesized.id);
+    }
+  }
+
+  String _markerLabel(
+    MapRouteOverlay overlay,
+    MapRouteMarkerKind kind,
+    String fallback,
+  ) {
+    for (final marker in overlay.markers) {
+      if (marker.kind == kind && marker.label.isNotEmpty) return marker.label;
+    }
+    return fallback;
+  }
+
+  void _cacheJourneyGeometry(String id, MapRouteOverlay overlay) {
+    _journeyGeometryCache
+      ..remove(id)
+      ..[id] = overlay;
+    if (_journeyGeometryCache.length > _geometryCacheLimit) {
+      _journeyGeometryCache.remove(_journeyGeometryCache.keys.first);
+    }
   }
 
   /// Plans the saved itinerary with real transit data, then asks the model to
@@ -109,6 +217,7 @@ class TransitModeController {
     routeOverlay.dispose();
     routePreviewUnavailable.dispose();
     if (_ownsTransitPlanner) _transitPlanner.close();
+    if (_ownsDirectionsClient) _directionsClient.close();
   }
 
   String _contextForModel() {

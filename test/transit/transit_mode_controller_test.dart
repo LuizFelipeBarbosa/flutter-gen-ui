@@ -1,9 +1,12 @@
+import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/model_client.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
+import 'package:bayhop/transit/transit_route_geometry.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/foundation.dart';
@@ -94,7 +97,101 @@ void main() {
 
       expect(harness.modelClient.promptLog, isEmpty);
     });
+
+    test('journey selection upgrades to decoded geometry on success', () async {
+      final harness = _Harness();
+      addTearDown(harness.dispose);
+      harness.directionsClient.result = _decodedTransitRoute();
+
+      final journey = _journey(from: 'Downtown Berkeley', to: 'SFO');
+      harness.controller.handleJourneySelected(journey);
+
+      // The synthesized overlay publishes immediately.
+      final synthesized = harness.controller.routeOverlay.value;
+      expect(synthesized, isNotNull);
+
+      await harness.pumpQueue();
+
+      final upgraded = harness.controller.routeOverlay.value!;
+      expect(upgraded, isNot(same(synthesized)));
+      expect(upgraded.id, transitJourneyOverlayId(journey));
+      expect(harness.directionsClient.fetchCount, 1);
+      expect(
+        harness.directionsClient.requestedModes,
+        [DirectionsTravelMode.transit],
+      );
+      // The decoded step geometry replaced the stop-table path.
+      expect(
+        upgraded.segments.single.points.first.latitude,
+        closeTo(38.5, 1e-9),
+      );
+    });
+
+    test(
+      'journey selection keeps the synthesized overlay on fetch failure',
+      () async {
+        final harness = _Harness();
+        addTearDown(harness.dispose);
+        harness.directionsClient.result = const GoogleDirectionsException(
+          'quota exceeded',
+        );
+
+        harness.controller.handleJourneySelected(
+          _journey(from: 'Downtown Berkeley', to: 'SFO'),
+        );
+        final synthesized = harness.controller.routeOverlay.value;
+        await harness.pumpQueue();
+
+        expect(harness.controller.routeOverlay.value, same(synthesized));
+        expect(harness.controller.routePreviewUnavailable.value, isFalse);
+      },
+    );
+
+    test(
+      're-selecting a journey serves decoded geometry from the cache',
+      () async {
+        final harness = _Harness();
+        addTearDown(harness.dispose);
+        harness.directionsClient.result = _decodedTransitRoute();
+
+        final journey = _journey(from: 'Downtown Berkeley', to: 'SFO');
+        harness.controller.handleJourneySelected(journey);
+        await harness.pumpQueue();
+        final upgraded = harness.controller.routeOverlay.value;
+
+        harness.controller.handleJourneySelected(journey);
+        await harness.pumpQueue();
+
+        expect(harness.directionsClient.fetchCount, 1);
+        expect(harness.controller.routeOverlay.value, same(upgraded));
+      },
+    );
   });
+}
+
+DirectionsRoute _decodedTransitRoute() {
+  return const DirectionsRoute(
+    mode: DirectionsTravelMode.transit,
+    durationMinutes: 58,
+    distanceMeters: 42000,
+    overviewPoints: [
+      LocationCoordinate(latitude: 38.5, longitude: -120.2),
+      LocationCoordinate(latitude: 40.7, longitude: -120.95),
+    ],
+    steps: [
+      DirectionsRouteStep(
+        travelMode: 'TRANSIT',
+        durationMinutes: 58,
+        transitLineId: 'bart-red',
+        departureStopName: 'Downtown Berkeley',
+        arrivalStopName: 'SFO',
+        points: [
+          LocationCoordinate(latitude: 38.5, longitude: -120.2),
+          LocationCoordinate(latitude: 40.7, longitude: -120.95),
+        ],
+      ),
+    ],
+  );
 }
 
 const _savedStops = [
@@ -125,6 +222,7 @@ class _Harness {
       transitPlanner: SavedItineraryTransitPlanner(
         client: _FakeTransitRouteClient(),
       ),
+      directionsClient: directionsClient,
       currentTime: _testNow,
       modelClientBuilder: ({required systemPrompt}) {
         return modelClient = _PromptLogModelClient(systemPrompt: systemPrompt);
@@ -136,6 +234,7 @@ class _Harness {
     LocationSnapshot.idle(capturedAt: DateTime(2026, 6, 27, 9)),
   );
   final placeOverlay = MapPlaceOverlayController();
+  final directionsClient = _FakeDirectionsClient();
   late final ItineraryController itinerary;
   late final TransitModeController controller;
   late final _PromptLogModelClient modelClient;
@@ -212,6 +311,30 @@ class _PromptLogModelClient extends ModelClient {
 
   @override
   void dispose() {}
+}
+
+/// Scripted directions client: throws until [result] holds a route (an
+/// Exception result rethrows), mirroring the no-network test default.
+class _FakeDirectionsClient implements DirectionsClient {
+  Object result = const GoogleDirectionsException('not scripted');
+  int fetchCount = 0;
+  final requestedModes = <DirectionsTravelMode>[];
+
+  @override
+  Future<DirectionsRoute> fetchRoute({
+    required LocationCoordinate origin,
+    required LocationCoordinate destination,
+    required DirectionsTravelMode mode,
+    DateTime? departureTime,
+  }) async {
+    fetchCount++;
+    requestedModes.add(mode);
+    if (result case final Exception error) throw error;
+    return result as DirectionsRoute;
+  }
+
+  @override
+  void close() {}
 }
 
 class _FakeTransitRouteClient implements TransitRouteClient {

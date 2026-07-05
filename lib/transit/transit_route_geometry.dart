@@ -269,6 +269,25 @@ String _originLabel(
   return label;
 }
 
+/// Resolves a free-text journey endpoint to a coordinate via the stop tables
+/// and landmark anchors; grounds Routes API geometry fetches.
+LocationCoordinate? transitRouteCoordinateFor(
+  String text, {
+  String? lineId,
+  LocationCoordinate? currentLocation,
+}) {
+  return _routePointForText(
+    text,
+    lineId: lineId,
+    currentLocation: currentLocation,
+  )?.coordinate;
+}
+
+/// The stable overlay id for a journey. The decoded-geometry upgrade reuses
+/// it so the map camera doesn't re-frame when real geometry swaps in.
+String transitJourneyOverlayId(TransitJourney journey) =>
+    _overlayIdFor(journey);
+
 String _overlayIdFor(TransitJourney journey) {
   final legs = journey.legs
       .map(

@@ -22,6 +22,7 @@ void main() {
     required ItineraryController controller,
     MapFocusController? mapFocus,
     VoidCallback? onRoute,
+    ValueChanged<ItineraryStop>? onDirections,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -35,6 +36,7 @@ void main() {
                     controller: controller,
                     mapFocus: mapFocus,
                     onRoute: onRoute,
+                    onDirections: onDirections,
                   ),
                   child: const Text('Open'),
                 ),
@@ -112,6 +114,30 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'directions button closes the sheet and reports the tapped stop',
+    (tester) async {
+      final controller = seededController();
+      addTearDown(controller.dispose);
+      ItineraryStop? requested;
+
+      await pumpAndOpenSheet(
+        tester,
+        controller: controller,
+        onDirections: (stop) => requested = stop,
+      );
+
+      // Only stops with coordinates offer directions.
+      expect(find.byTooltip('Directions'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Directions'));
+      await tester.pumpAndSettle();
+
+      expect(requested?.title, 'Coffee');
+      expect(find.byKey(const ValueKey('itinerary-sheet')), findsNothing);
+    },
+  );
 
   testWidgets('drag handle reorders stops', (tester) async {
     final controller = seededController();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:bayhop/transit/bayhop_tokens.dart';
@@ -32,7 +33,12 @@ enum MapPinKind {
 /// Everything needed to draw one pin. Used as the icon cache key.
 @immutable
 class MapPinSpec {
-  const MapPinSpec(this.kind, {this.sequence, this.ringColor});
+  const MapPinSpec(
+    this.kind, {
+    this.sequence,
+    this.ringColor,
+    this.headingBucket,
+  });
 
   final MapPinKind kind;
 
@@ -42,6 +48,11 @@ class MapPinSpec {
   /// The incoming line color for [MapPinKind.transfer].
   final Color? ringColor;
 
+  /// Travel direction for [MapPinKind.userDot] in 15-degree buckets (0-23,
+  /// 0 = north), or null for the plain dot. Baked into the raster because
+  /// the web plugin ignores marker rotation for bitmap icons.
+  final int? headingBucket;
+
   /// Teardrops anchor at their tip; discs at their center.
   Offset get anchor => switch (kind) {
     MapPinKind.destination || MapPinKind.searchResult => const Offset(0.5, 1),
@@ -50,18 +61,19 @@ class MapPinSpec {
 
   String cacheKey(double devicePixelRatio) =>
       '${kind.name}:${sequence ?? ''}:${ringColor?.toARGB32() ?? ''}'
-      ':$devicePixelRatio';
+      ':${headingBucket ?? ''}:$devicePixelRatio';
 
   @override
   bool operator ==(Object other) {
     return other is MapPinSpec &&
         other.kind == kind &&
         other.sequence == sequence &&
-        other.ringColor == ringColor;
+        other.ringColor == ringColor &&
+        other.headingBucket == headingBucket;
   }
 
   @override
-  int get hashCode => Object.hash(kind, sequence, ringColor);
+  int get hashCode => Object.hash(kind, sequence, ringColor, headingBucket);
 }
 
 /// Rasterizes the pin vocabulary into [BitmapDescriptor]s so markers render
@@ -135,7 +147,9 @@ class MapPinIconCache extends ChangeNotifier {
   }
 
   static Size _sizeFor(MapPinKind kind) => switch (kind) {
-    MapPinKind.userDot => const Size(26, 26),
+    // Sized for the heading wedge; the plain dot centers in the same canvas
+    // so the marker anchor never shifts as the user starts/stops moving.
+    MapPinKind.userDot => const Size(42, 42),
     MapPinKind.origin => const Size(22, 22),
     MapPinKind.destination => const Size(30, 40),
     MapPinKind.transfer => const Size(17, 17),
@@ -148,6 +162,9 @@ class MapPinIconCache extends ChangeNotifier {
       case MapPinKind.userDot:
         final center = size.center(Offset.zero);
         _shadow(canvas, center, 11);
+        if (spec.headingBucket case final bucket?) {
+          _headingWedge(canvas, center, bucket);
+        }
         canvas
           ..drawCircle(center, 11, ui.Paint()..color = const Color(0xFFFFFFFF))
           ..drawCircle(center, 8, ui.Paint()..color = BayHopColors.aiBlue);
@@ -205,6 +222,32 @@ class MapPinIconCache extends ChangeNotifier {
           dotRadius: 3.5,
         );
     }
+  }
+
+  /// Blue chevron just outside the dot's ring, pointing along the user's
+  /// travel direction ([bucket] * 15 degrees clockwise from north).
+  static void _headingWedge(ui.Canvas canvas, Offset center, int bucket) {
+    final wedge = ui.Path()
+      ..moveTo(center.dx, center.dy - 19.5)
+      ..lineTo(center.dx - 6, center.dy - 9.5)
+      ..lineTo(center.dx + 6, center.dy - 9.5)
+      ..close();
+
+    canvas
+      ..save()
+      ..translate(center.dx, center.dy)
+      ..rotate(bucket * 15 * math.pi / 180)
+      ..translate(-center.dx, -center.dy)
+      ..drawPath(
+        wedge,
+        ui.Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeJoin = ui.StrokeJoin.round,
+      )
+      ..drawPath(wedge, ui.Paint()..color = BayHopColors.aiBlue)
+      ..restore();
   }
 
   static void _shadow(ui.Canvas canvas, Offset center, double radius) {
