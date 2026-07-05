@@ -3,6 +3,21 @@ import 'package:flutter/foundation.dart';
 /// The author of a single conversation turn.
 enum MessageRole { user, model }
 
+/// Thrown when the model hit its token limit before completing a response.
+///
+/// A truncated A2UI response is unusable (the JSON never balances), so the
+/// session counts it as a failed attempt and retries with a shorter budget.
+class ModelResponseTruncatedException implements Exception {
+  const ModelResponseTruncatedException([
+    this.message = 'The model response was cut off before it finished.',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'ModelResponseTruncatedException: $message';
+}
+
 /// One turn of conversation history, independent of any model SDK.
 class ModelMessage {
   const ModelMessage.user(this.text) : role = MessageRole.user;
@@ -37,11 +52,12 @@ abstract class ModelClient {
 
   /// Sends [text] as the user's turn and streams the model's response chunks.
   ///
-  /// Records the user turn before calling the model and the model turn once the
-  /// stream completes, so the full conversation context is sent on every turn
-  /// and later requests create new surfaces instead of colliding with existing
-  /// ones. Subclasses don't touch [history] or [latestResponse]; they only
-  /// produce chunks in [generateResponse].
+  /// Records the user turn before calling the model and the model turn once
+  /// the stream ends — even when it ends in an error, so any surfaces a
+  /// partial response managed to create stay explained in the context sent on
+  /// later turns. The session rolls both entries back itself when it discards
+  /// an attempt. Subclasses don't touch [history] or [latestResponse]; they
+  /// only produce chunks in [generateResponse].
   Stream<String> sendMessage(String text) async* {
     // Record the user's turn so the model has the full conversation context.
     history.add(ModelMessage.user(text));
@@ -50,16 +66,18 @@ abstract class ModelClient {
     latestResponse.value = '';
 
     final responseBuffer = StringBuffer();
-    await for (final chunk in generateResponse()) {
-      responseBuffer.write(chunk);
-      // Expose the raw A2UI JSON live so the UI can render it as it streams.
-      latestResponse.value = responseBuffer.toString();
-      yield chunk;
-    }
-
-    // Persist the model turn so later requests know which surfaces exist.
-    if (responseBuffer.isNotEmpty) {
-      history.add(ModelMessage.model(responseBuffer.toString()));
+    try {
+      await for (final chunk in generateResponse()) {
+        responseBuffer.write(chunk);
+        // Expose the raw A2UI JSON live so the UI can render it as it streams.
+        latestResponse.value = responseBuffer.toString();
+        yield chunk;
+      }
+    } finally {
+      // Persist the model turn so later requests know which surfaces exist.
+      if (responseBuffer.isNotEmpty) {
+        history.add(ModelMessage.model(responseBuffer.toString()));
+      }
     }
   }
 

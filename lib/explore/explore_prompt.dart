@@ -93,21 +93,23 @@ Google Places compliance:
 - Do not emit custom marker schema; use ExplorePlaceSearch so the app can
   filter Google Places results with valid latitude and longitude.
 
-Example:
+Example — note the whole response is a single fenced json code block holding
+one JSON array with both messages:
 ```json
-{
-  "version": "v0.9",
-  "createSurface": {
-    "surfaceId": "main",
-    "catalogId": "https://a2ui.org/specification/v0_9/basic_catalog.json",
-    "sendDataModel": true
-  }
-}
-{
-  "version": "v0.9",
-  "updateComponents": {
-    "surfaceId": "main",
-    "components": [
+[
+  {
+    "version": "v0.9",
+    "createSurface": {
+      "surfaceId": "s1",
+      "catalogId": "https://a2ui.org/specification/v0_9/basic_catalog.json",
+      "sendDataModel": true
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateComponents": {
+      "surfaceId": "s1",
+      "components": [
       {
         "id": "root",
         "component": "Column",
@@ -180,8 +182,9 @@ Example:
           }
         ]
       }
-    ]
+      ]
+    }
   }
-}
+]
 ```
 ''';

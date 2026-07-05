@@ -1,35 +1,8 @@
 import 'package:bayhop/explore/itinerary.dart';
-import 'package:flutter/foundation.dart';
 
-class TransitRouteHandoff {
-  const TransitRouteHandoff({
-    required this.id,
-    required this.query,
-    required this.stops,
-  });
-
-  final int id;
-  final String query;
-  final List<ItineraryStop> stops;
-}
-
-class TransitRouteHandoffController
-    extends ValueNotifier<TransitRouteHandoff?> {
-  TransitRouteHandoffController() : super(null);
-
-  int _nextId = 1;
-
-  void routeItinerary(List<ItineraryStop> stops) {
-    final query = transitRouteRequestFor(stops);
-    if (query == null) return;
-    value = TransitRouteHandoff(
-      id: _nextId++,
-      query: query,
-      stops: List.unmodifiable(stops),
-    );
-  }
-}
-
+/// Builds the transit-planner request text for routing the saved itinerary.
+///
+/// Returns null when there is nothing to route.
 String? transitRouteRequestFor(List<ItineraryStop> stops) {
   if (stops.isEmpty) return null;
 

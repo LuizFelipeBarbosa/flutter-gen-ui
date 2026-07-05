@@ -182,5 +182,82 @@ void main() {
         contains('coordinate-bearing results can appear as Google Map markers'),
       );
     });
+
+    test('reorder moves stops between adjusted list positions', () {
+      final controller = ItineraryController();
+      addTearDown(controller.dispose);
+
+      controller
+        ..addFromAction({'title': 'A'})
+        ..addFromAction({'title': 'B'})
+        ..addFromAction({'title': 'C'})
+        ..reorder(0, 2);
+      expect(controller.value.map((stop) => stop.title), ['B', 'C', 'A']);
+
+      controller.reorder(2, 0);
+      expect(controller.value.map((stop) => stop.title), ['A', 'B', 'C']);
+
+      controller.reorder(1, 1);
+      expect(controller.value.map((stop) => stop.title), ['A', 'B', 'C']);
+
+      controller.reorder(0, 99);
+      expect(controller.value.map((stop) => stop.title), ['B', 'C', 'A']);
+    });
+
+    test('removeStop returns the stop and index for undo via insertStop', () {
+      final controller = ItineraryController();
+      addTearDown(controller.dispose);
+
+      controller
+        ..addFromAction({'title': 'A'})
+        ..addFromAction({'title': 'B'})
+        ..addFromAction({'title': 'C'});
+
+      final removed = controller.removeStop(controller.value[1].localId);
+      expect(removed, isNotNull);
+      expect(removed!.$1.title, 'B');
+      expect(removed.$2, 1);
+      expect(controller.value.map((stop) => stop.title), ['A', 'C']);
+
+      expect(controller.insertStop(removed.$2, removed.$1), isTrue);
+      expect(controller.value.map((stop) => stop.title), ['A', 'B', 'C']);
+
+      // A second undo of the same stop is a duplicate and is rejected.
+      expect(controller.insertStop(1, removed.$1), isFalse);
+      expect(controller.value, hasLength(3));
+
+      expect(controller.removeStop('missing'), isNull);
+    });
+
+    test('insertStop clamps out-of-range indexes', () {
+      final controller = ItineraryController()..addFromAction({'title': 'A'});
+      addTearDown(controller.dispose);
+
+      final removed = controller.removeStop(controller.value.single.localId)!;
+      expect(controller.insertStop(99, removed.$1), isTrue);
+      expect(controller.value.single.title, 'A');
+    });
+
+    test('containsActionContext matches by dedupe key', () {
+      final controller = ItineraryController();
+      addTearDown(controller.dispose);
+
+      controller.addFromAction({
+        'title': 'Ferry Building',
+        'address': '1 Ferry Building, San Francisco, CA',
+      });
+
+      expect(
+        controller.containsActionContext({
+          'title': ' ferry building ',
+          'address': '1 FERRY BUILDING, San Francisco, CA',
+        }),
+        isTrue,
+      );
+      expect(
+        controller.containsActionContext({'title': 'Dolores Park'}),
+        isFalse,
+      );
+    });
   });
 }

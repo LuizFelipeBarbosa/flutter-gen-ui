@@ -7,15 +7,15 @@
 
 It's a **Generative UI (GenUI)** app built on Flutter and the [`genui`](https://pub.dev/packages/genui) package, and it started life as the [Very Good Ventures GenUI Hackathon Starter](https://github.com/VGVentures/genui_hackathon_starter). This README covers both: **what BayHop is** and **how to build on the GenUI architecture underneath it**.
 
-<!-- Add screenshots/GIFs of the Transit and Explore tabs here. -->
+<!-- Add screenshots/GIFs of the Transit and Explore modes here. -->
 
 ---
 
 ## What's inside
 
-BayHop is a two-tab experience (a bottom `NavigationBar` over an `IndexedStack`, in `lib/shell_page.dart`):
+BayHop is a map-first shell (`lib/shell_page.dart`): one full-bleed Google Map, one floating search pill, and one draggable sheet that hosts **Transit** and **Explore** as modes behind a compact segmented toggle — no bottom navigation bar. A floating badge over the map opens the saved itinerary as a modal sheet.
 
-### 🚆 Transit tab (`lib/home_page.dart`)
+### 🚆 Transit mode (`lib/transit/transit_sheet_content.dart` + `transit_mode_controller.dart`)
 
 A full-bleed Google Map with a draggable, frosted bottom sheet that hosts the live generated UI on Android, iOS, and web. Ask for a route or departures and the model replies with:
 
@@ -25,21 +25,21 @@ A full-bleed Google Map with a draggable, frosted bottom sheet that hosts the li
 
 On web, exposed map areas support panning and zooming. The Transit sheet still supports mouse dragging to raise/lower the generated UI, and wheel scrolling over the sheet stays with the UI instead of zooming the map.
 
-### 🧭 Explore tab (`lib/explore/explore_page.dart`)
+### 🧭 Explore mode (`lib/explore/explore_sheet_content.dart` + `explore_mode_controller.dart`)
 
 A "Bay Area Explorer" surface that turns a vibe or neighborhood into a transit-friendly mini-adventure:
 
 - **Exploration branches** the model suggests to drill into ideas.
 - **Place cards** grounded in **Google Places (New)** — real venues with ratings, price, hours, and photos.
 - **Coordinate-bearing Places results** and saved itinerary stops can appear as Google Map POI markers.
-- A persistent **itinerary** you build by adding places (saved locally via `shared_preferences`), which you can then **hand off to the Transit tab** to be routed in order.
+- A persistent **itinerary** you build by adding places (saved locally via `shared_preferences`). Add buttons flip to a check once a place is saved, the floating badge "hops" to confirm, and the itinerary sheet supports drag-to-reorder, remove-with-undo, and **Route this trip** back in Transit mode.
 
 ### ⚙️ Under the hood
 
 - **Generative UI core** — every card is described by the model as **A2UI** (agent-to-UI) JSON and rendered live into a `genui` `Surface`. The model can only ever ask for widgets you've registered in a **catalog**, so it can never request something the app can't draw.
 - **Pluggable model clients** — ships with **Inception Labs Mercury 2** as the default LLM, plus ready-to-swap Google Gemini and Featherless clients behind one `ModelClient` interface.
 - **Real device location** — `geolocator` finds your position and the nearest Bay Area transit stop, which is fed to the model as context.
-- **Google Maps overlays** — route polylines, current-location/nearest-stop markers, Google Places markers, and saved-itinerary markers are rendered through `google_maps_flutter` on native platforms. Web draws BayHop pins as a Flutter overlay on top of a locally styled Google Map, keeping Google's default place pins hidden.
+- **Google Maps overlays** — route polylines plus a compact custom pin language (blue user dot, ink-ringed origin dot, blue destination teardrop, line-colored transfer dots, purple numbered itinerary discs, red search teardrops) drawn at runtime into marker bitmaps, so pins render identically — and stay tappable — on web and native.
 - **BayHop design system** — a light-mode "generative transit" look: a fixed palette, a blue→purple AI gradient, transit-line bullets, and Space Grotesk / Hanken Grotesk / JetBrains Mono typography (`lib/transit/bayhop_tokens.dart`, `bayhop_atoms.dart`).
 
 ---
@@ -227,7 +227,9 @@ lib/
 ├── app.dart                  # MaterialApp "BayHop": theme + BayHop design tokens
 ├── shell_page.dart           # two-tab shell; owns shared location & itinerary state
 │
-├── conversation.dart         # GenUiSession — the GenUI pipeline (the heart)
+├── conversation.dart         # GenUiSession — app-owned GenUI turn loop (retry, rollback)
+├── a2ui_response_parser.dart # synchronous A2UI extraction from a full model reply
+├── genui_system_prompt.dart  # assembles the system prompt + strict output contract
 ├── catalog.dart              # default (Transit) catalog = Basic widgets + transit items
 ├── prompt.dart               # default (Transit) system prompt — Bay Area transit rules
 │
@@ -237,25 +239,30 @@ lib/
 │   ├── gemini_model_client.dart      # alternate (opt in)
 │   └── featherless_model_client.dart # alternate (opt in)
 │
-├── home_page.dart            # Transit tab: Google map + bottom sheet hosting the Surface
+├── shell_page.dart           # the map-first shell: map + search pill + one sheet + badge
+├── shell/                    # shell chrome: sheet + mode toggle, search bar, itinerary
+│   │                         #   badge/sheet, recenter button, GenUI error card
 ├── transit/                  # transit GenUI cards, live departures (BART + 511),
 │   │                         #   line palette, route geometry, BayHop design system
 │   ├── transit_catalog.dart  #   8 transit components the model can emit
 │   ├── transit_widgets.dart  #   the card widgets + journey/leg/departure models
+│   ├── transit_mode_controller.dart  # transit session + route overlay state
+│   ├── transit_sheet_content.dart    # transit sheet body (idle/skeleton/result)
 │   ├── bart_departures_client.dart   # BART real-time + 511 Open Data client
 │   ├── transit_lines.dart    #   line colors, BART aliases, public demo key
 │   ├── transit_route_geometry.dart   # journey → map route overlay
 │   ├── bayhop_tokens.dart    #   palette, AI gradient, typography
 │   └── bayhop_atoms.dart     #   shared primitives (bullets, journey strip, frosted surface…)
 │
-├── explore/                  # Explore tab
-│   ├── explore_page.dart     #   composer + generated content + itinerary panel
+├── explore/                  # Explore mode
+│   ├── explore_mode_controller.dart  # explore session + browse-history snapshots
+│   ├── explore_sheet_content.dart    # explore sheet body (chips + generated content)
 │   ├── explore_catalog.dart  #   7 explore components (hero, summary, mosaic, plan, option, place search, note)
 │   ├── explore_prompt.dart   #   Explore system prompt
 │   ├── explore_widgets.dart  #   explore card widgets (incl. live Places search)
 │   ├── itinerary.dart        #   ItineraryStop model + controller (add/reorder/dedupe)
-│   ├── itinerary_store.dart  #   shared_preferences persistence
-│   └── *_handoff_controller.dart     # cross-tab handoff (Transit ⇄ Explore)
+│   ├── itinerary_scope.dart  #   InheritedNotifier so cards show saved state
+│   └── itinerary_store.dart  #   shared_preferences persistence
 │
 ├── location/                 # geolocation + map
 │   ├── user_location_controller.dart # geolocator-backed location state

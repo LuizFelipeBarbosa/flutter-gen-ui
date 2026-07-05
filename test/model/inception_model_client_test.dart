@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/model/inception_model_client.dart';
+import 'package:bayhop/model/model_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -68,7 +70,114 @@ void main() {
       emitsError(isA<InceptionConfigurationException>()),
     );
   });
+
+  test('times out when the connection never responds', () async {
+    final client = InceptionModelClient(
+      systemPrompt: 'System prompt',
+      apiKey: 'test-key',
+      connectTimeout: const Duration(milliseconds: 50),
+      httpClient: MockClient.streaming((request, bodyStream) {
+        return Completer<http.StreamedResponse>().future;
+      }),
+    );
+    addTearDown(client.dispose);
+
+    await expectLater(
+      client.sendMessage('Hello'),
+      emitsError(isA<TimeoutException>()),
+    );
+  });
+
+  test('times out when the SSE stream stalls mid-response', () async {
+    final stalled = StreamController<List<int>>();
+    addTearDown(stalled.close);
+
+    final client = InceptionModelClient(
+      systemPrompt: 'System prompt',
+      apiKey: 'test-key',
+      idleTimeout: const Duration(milliseconds: 50),
+      httpClient: MockClient.streaming((request, bodyStream) async {
+        return http.StreamedResponse(stalled.stream, 200);
+      }),
+    );
+    addTearDown(client.dispose);
+
+    await expectLater(
+      client.sendMessage('Hello'),
+      emitsError(isA<TimeoutException>()),
+    );
+  });
+
+  test(
+    'throws a truncation error when Mercury stops at the token limit',
+    () async {
+      final httpClient = MockClient((request) async {
+        return http.Response(
+          [
+            'data: ${jsonEncode(_chunk('Partial'))}',
+            '',
+            'data: ${jsonEncode(_finishChunk('length'))}',
+            '',
+            'data: [DONE]',
+            '',
+          ].join('\n'),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+
+      final client = InceptionModelClient(
+        systemPrompt: 'System prompt',
+        apiKey: 'test-key',
+        httpClient: httpClient,
+      );
+      addTearDown(client.dispose);
+
+      await expectLater(
+        client.sendMessage('Hello'),
+        emitsInOrder([
+          'Partial',
+          emitsError(isA<ModelResponseTruncatedException>()),
+        ]),
+      );
+    },
+  );
+
+  test('completes normally when Mercury stops naturally', () async {
+    final httpClient = MockClient((request) async {
+      return http.Response(
+        [
+          'data: ${jsonEncode(_chunk('Done'))}',
+          '',
+          'data: ${jsonEncode(_finishChunk('stop'))}',
+          '',
+          'data: [DONE]',
+          '',
+        ].join('\n'),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+
+    final client = InceptionModelClient(
+      systemPrompt: 'System prompt',
+      apiKey: 'test-key',
+      httpClient: httpClient,
+    );
+    addTearDown(client.dispose);
+
+    expect(await client.sendMessage('Hello').join(), 'Done');
+  });
 }
+
+Map<String, dynamic> _finishChunk(String reason) => {
+  'choices': [
+    {
+      'delta': <String, dynamic>{},
+      'finish_reason': reason,
+    },
+  ],
+};
 
 Map<String, dynamic> _chunk(String content) => {
   'choices': [

@@ -39,18 +39,22 @@ void main() {
     );
 
     expect(loadingIndicator, findsOneWidget);
-    expect(find.text('Saved itinerary'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('itinerary-badge')),
+      findsNothing,
+    );
     expect(store.saveCalls, 0);
 
     store.completeLoad();
     await _pumpUntil(
       tester,
-      () => find.text('Saved itinerary').evaluate().isNotEmpty,
+      () => find.text('2').evaluate().isNotEmpty,
     );
 
     expect(loadingIndicator, findsNothing);
-    expect(find.text('Saved itinerary'), findsOneWidget);
-    expect(find.text('Coffee → Museum'), findsOneWidget);
+    // The floating badge reflects the two loaded stops.
+    expect(find.byKey(const ValueKey('itinerary-badge')), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
     expect(store.saveCalls, 0);
   });
 

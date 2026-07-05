@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:bayhop/a2ui_response_parser.dart';
 import 'package:bayhop/catalog.dart' as default_catalog;
+import 'package:bayhop/genui_system_prompt.dart';
 import 'package:bayhop/model/model_client.dart';
 import 'package:bayhop/prompt.dart' as default_prompt;
 import 'package:flutter/foundation.dart';
@@ -7,18 +12,87 @@ import 'package:genui/genui.dart';
 typedef GenUiCatalogBuilder = Catalog Function();
 typedef GenUiContextProvider = String? Function();
 
+/// Why a generation turn produced no usable surface.
+enum GenUiTurnErrorKind {
+  /// The model call timed out (connect or mid-stream stall).
+  timeout,
+
+  /// The model service could not be reached or rejected the request.
+  api,
+
+  /// The model answered, but not with renderable A2UI (prose, malformed
+  /// JSON, failed validation, or a truncated response).
+  invalidResponse,
+}
+
+/// Terminal failure of a generation turn, reported after retries ran out.
+@immutable
+class GenUiTurnError {
+  const GenUiTurnError({required this.kind, required this.message});
+
+  final GenUiTurnErrorKind kind;
+  final String message;
+}
+
+/// Snapshot of a session: active surfaces, waiting flag, the latest prose the
+/// model produced instead of UI, and the last turn's terminal error (if any).
+@immutable
+class GenUiSessionState {
+  const GenUiSessionState({
+    this.surfaces = const [],
+    this.isWaiting = false,
+    this.latestText = '',
+    this.error,
+  });
+
+  /// Ids of the currently active surfaces, oldest first.
+  final List<String> surfaces;
+
+  /// Whether a generation turn (including its retry) is in flight.
+  final bool isWaiting;
+
+  /// Prose text from the most recent turn, kept when the model answered in
+  /// plain text instead of A2UI so the UI can still show the answer.
+  final String latestText;
+
+  /// The most recent turn's terminal failure; null after a usable turn.
+  final GenUiTurnError? error;
+
+  GenUiSessionState copyWith({
+    List<String>? surfaces,
+    bool? isWaiting,
+    String? latestText,
+    GenUiTurnError? error,
+    bool clearError = false,
+  }) {
+    return GenUiSessionState(
+      surfaces: surfaces ?? this.surfaces,
+      isWaiting: isWaiting ?? this.isWaiting,
+      latestText: latestText ?? this.latestText,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
 /// Owns the GenUI pipeline for a single screen and disposes it as a unit.
 ///
-/// The pipeline pieces — the [SurfaceController], the A2UI transport, the
-/// [Conversation] that combines them, and the [ModelClient] — have independent
-/// lifecycles, and [Conversation.dispose] does not cascade to the controller
-/// or transport. This holder keeps them together so the UI can construct and
-/// tear everything down with a single call, instead of tracking four disposable
-/// objects itself.
+/// This deliberately does NOT use the genui package's `Conversation` +
+/// `A2uiTransportAdapter` facades. They share one parser buffer across the
+/// whole session (a truncated turn poisons every later turn), drop parser
+/// errors on an unlistened stream, and wire `SurfaceController.onSubmit`
+/// straight back into a new model request — so a validation failure fires an
+/// invisible "repair" turn that bypasses the send queue and can loop. Instead
+/// the session runs an app-owned turn loop:
 ///
-/// It deliberately stays thin: surface tracking and waiting state are read
-/// straight from [Conversation]'s [Conversation.state], not re-implemented
-/// here. The session takes ownership of the model client and disposes it too.
+/// - each attempt parses its complete response in one synchronous pass
+///   ([parseA2uiResponse]), so parse state can never leak between turns;
+/// - a turn only counts as usable when the model stream completed and the
+///   whole response was valid A2UI yielding a surface with a "root"
+///   component that validates against the catalog;
+/// - a failed attempt is rolled back (model history and any half-created
+///   surfaces) and silently retried once with a corrective instruction;
+/// - a failed retry surfaces a [GenUiTurnError] the UI can render with a
+///   "Try again" affordance, instead of silently reverting to idle.
 class GenUiSession {
   GenUiSession({
     required ModelClient Function({required String systemPrompt})
@@ -27,95 +101,352 @@ class GenUiSession {
     String systemPrompt = default_prompt.systemPrompt,
     GenUiContextProvider? contextProvider,
     DateTime Function()? currentTime,
-  }) : _contextProvider = contextProvider ?? _emptyContext,
+    this.maxAttemptsPerTurn = 2,
+  }) : assert(maxAttemptsPerTurn >= 1, 'A turn needs at least one attempt.'),
+       _contextProvider = contextProvider ?? _emptyContext,
        _currentTime = currentTime ?? DateTime.now {
-    /// The catalog defines the surfaces the model can render and how to
-    /// render them.
-    final catalog = (catalogBuilder ?? default_catalog.buildCatalog)();
-
-    // The controller renders surfaces from the catalog and tracks which ones
-    // currently exist.
-    _controller = SurfaceController(catalogs: [catalog]);
-
-    /// Combining the system prompt (which teaches the model how to produce
-    /// valid A2UI JSON) with the catalog and the user defined system prompt
-    /// (which guides the overall interaction) into a single system prompt for
-    /// the LLM
-    final combinedPrompt = PromptBuilder.chat(
-      catalog: catalog,
-      systemPromptFragments: [systemPrompt],
-    ).systemPromptJoined();
-
-    _modelClient = modelClientBuilder(systemPrompt: combinedPrompt);
-    // The transport is the bridge between the model and GenUI. When the
-    // conversation has a message to send, `onSend` forwards it to the model and
-    // feeds each streamed text chunk back via `addChunk`. The transport parses
-    // those chunks as A2UI and the controller turns them into live surfaces, so
-    // the UI updates as the JSON streams in.
-    _transport = A2uiTransportAdapter(
-      onSend: (message) async {
-        await _modelClient
-            .sendMessage(
-              _promptFor(
-                message,
-                currentTime: _currentTime(),
-                contextText: _contextProvider(),
-              ),
-            )
-            .forEach(_transport.addChunk);
-      },
+    _catalog = (catalogBuilder ?? default_catalog.buildCatalog)();
+    _controller = SurfaceController(catalogs: [_catalog]);
+    _modelClient = modelClientBuilder(
+      systemPrompt: buildGenUiSystemPrompt(
+        catalog: _catalog,
+        appPrompt: systemPrompt,
+      ),
     );
-    // The conversation ties the controller and transport together and exposes
-    // the combined state (active surfaces, waiting status) the UI listens to.
-    _conversation = Conversation(
-      controller: _controller,
-      transport: _transport,
-    );
+
+    _surfaceUpdatesSub = _controller.surfaceUpdates.listen(_onSurfaceUpdate);
+    _submitSub = _controller.onSubmit.listen(_onControllerSubmit);
   }
 
+  /// How many model attempts a single turn may use before reporting an error.
+  final int maxAttemptsPerTurn;
+
+  late final Catalog _catalog;
   late final SurfaceController _controller;
   late final ModelClient _modelClient;
-  late final A2uiTransportAdapter _transport;
-  late final Conversation _conversation;
   final GenUiContextProvider _contextProvider;
   final DateTime Function() _currentTime;
+
+  final _state = ValueNotifier<GenUiSessionState>(const GenUiSessionState());
+  StreamSubscription<SurfaceUpdate>? _surfaceUpdatesSub;
+  StreamSubscription<ChatMessage>? _submitSub;
   Future<void> _sendQueue = Future<void>.value();
+  ChatMessage? _lastMessage;
   bool _isDisposed = false;
 
-  /// The raw A2UI JSON of the current (or most recent) model turn, updated live
-  /// as the response streams in.
-  ValueListenable<String> get a2uiSource => _modelClient.latestResponse;
+  /// The current state of the session: surfaces, waiting flag, prose, error.
+  ValueListenable<GenUiSessionState> get conversationState => _state;
 
-  /// The current state of the conversation, including active surfaces and
-  /// waiting status.
-  ValueListenable<ConversationState> get conversationState =>
-      _conversation.state;
-
-  /// A stream of conversation events (surface changes, content, errors).
-  Stream<ConversationEvent> get events => _conversation.events;
-
-  /// Sends a user message to the model and starts the conversation.
+  /// Sends a user message to the model and starts a generation turn.
   ///
-  /// A single [A2uiTransportAdapter] parses the model stream for the whole
-  /// session. Serializing requests keeps simultaneous taps or handoffs from
-  /// interleaving chunks in that parser or mutating the shared model history at
-  /// the same time.
+  /// Turns are serialized through a queue so simultaneous taps or handoffs
+  /// never interleave two model streams into one parser or mutate the shared
+  /// model history concurrently. Surface-tap requests coming back through
+  /// [SurfaceController.onSubmit] go through the same queue.
   Future<void> sendMessage(String text) {
-    final currentSend = _sendQueue.then((_) async {
-      if (_isDisposed) return;
-      await _conversation.sendRequest(ChatMessage.user(text));
-    });
+    final request = text.trim();
+    if (request.isEmpty) return Future<void>.value();
+    return _enqueueTurn(ChatMessage.user(request));
+  }
 
-    _sendQueue = currentSend.catchError((Object error, StackTrace stackTrace) {
-      debugPrint('GenUI send failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
-    });
-
-    return currentSend;
+  /// Re-runs the most recent request (typed or surface tap) from scratch.
+  void retryLast() {
+    final message = _lastMessage;
+    if (message == null) return;
+    unawaited(_enqueueTurn(message));
   }
 
   /// Forwards a UI event into the live GenUI controller.
   void handleUiEvent(UiEvent event) => _controller.handleUiEvent(event);
+
+  /// Looks up the render context for a surface by its id.
+  ///
+  /// Pass the result to a [Surface] widget to render that surface. Surface
+  /// ids come from [GenUiSessionState.surfaces].
+  SurfaceContext contextFor(String surfaceId) =>
+      _controller.contextFor(surfaceId);
+
+  /// Disposes the whole pipeline: controller, subscriptions, model client.
+  void dispose() {
+    _isDisposed = true;
+    unawaited(_surfaceUpdatesSub?.cancel());
+    unawaited(_submitSub?.cancel());
+    _controller.dispose();
+    _modelClient.dispose();
+    _state.dispose();
+  }
+
+  // ---------------------------------------------------------------------
+  // Turn loop
+  // ---------------------------------------------------------------------
+
+  Future<void> _enqueueTurn(ChatMessage message) {
+    final send = _sendQueue.then((_) async {
+      if (_isDisposed) return;
+      await _runTurn(message);
+    });
+
+    _sendQueue = send.catchError((Object error, StackTrace stackTrace) {
+      debugPrint('GenUI send failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    });
+
+    return send;
+  }
+
+  Future<void> _runTurn(ChatMessage message) async {
+    _lastMessage = message;
+    _setState(
+      (s) => s.copyWith(isWaiting: true, latestText: '', clearError: true),
+    );
+
+    final prompt = _promptFor(
+      message,
+      currentTime: _currentTime(),
+      contextText: _contextProvider(),
+    );
+
+    final historyMark = _modelClient.history.length;
+    _TurnAttempt? attempt;
+
+    for (
+      var attemptIndex = 1;
+      attemptIndex <= maxAttemptsPerTurn;
+      attemptIndex++
+    ) {
+      final attemptPrompt = attemptIndex == 1
+          ? prompt
+          : _retryPromptFor(prompt, attempt!);
+      attempt = await _runAttempt(attemptPrompt);
+      if (_isDisposed) return;
+
+      if (attempt.isUsable) {
+        if (attemptIndex > 1) {
+          // The retry succeeded with a corrective suffix; keep the clean
+          // original request in history so it can't confuse later turns.
+          _modelClient.history[historyMark] = ModelMessage.user(prompt);
+        }
+        _setState(
+          (s) => s.copyWith(
+            surfaces: List.of(_controller.activeSurfaceIds),
+            isWaiting: false,
+            clearError: true,
+          ),
+        );
+        return;
+      }
+
+      final isLastAttempt = attemptIndex == maxAttemptsPerTurn;
+      if (isLastAttempt && attempt.hasRoot) {
+        // Rendered but imperfect (failed validation, leftover prose, or a
+        // stream that died after the root arrived): a degraded surface beats
+        // an error card, so accept it rather than discard visible content.
+        _setState(
+          (s) => s.copyWith(
+            surfaces: List.of(_controller.activeSurfaceIds),
+            isWaiting: false,
+            clearError: true,
+          ),
+        );
+        return;
+      }
+
+      // Roll back everything the failed attempt produced: half-created
+      // surfaces would render blank, and a broken model turn left in history
+      // teaches the model the wrong output format on every later turn.
+      for (final surfaceId in attempt.createdSurfaceIds) {
+        _controller.handleMessage(DeleteSurface(surfaceId: surfaceId));
+      }
+      _modelClient.history.removeRange(
+        historyMark,
+        _modelClient.history.length,
+      );
+    }
+
+    _setState(
+      (s) => s.copyWith(
+        surfaces: List.of(_controller.activeSurfaceIds),
+        isWaiting: false,
+        latestText: attempt!.text,
+        error: _errorFor(attempt),
+      ),
+    );
+  }
+
+  Future<_TurnAttempt> _runAttempt(String prompt) async {
+    final beforeIds = Set.of(_controller.activeSurfaceIds);
+    final touchedIds = <String>{};
+    final response = StringBuffer();
+
+    Object? streamError;
+    try {
+      await _modelClient.sendMessage(prompt).forEach(response.write);
+    } on Object catch (error) {
+      streamError = error;
+    }
+
+    // The UI shows a skeleton until the turn completes, so nothing is lost by
+    // parsing the finished response in one synchronous pass — and the outcome
+    // check below can read the registry directly with no stream races.
+    final parsed = parseA2uiResponse(response.toString());
+    for (final message in parsed.messages) {
+      touchedIds.add(_surfaceIdOf(message));
+      _controller.handleMessage(message);
+    }
+
+    var hasRoot = false;
+    String? validationMessage;
+    for (final surfaceId in touchedIds) {
+      final definition = _controller.registry.getSurface(surfaceId);
+      if (definition == null) continue;
+      if (definition.components.containsKey('root')) hasRoot = true;
+      try {
+        definition.validate(_catalog.definition);
+      } on A2uiValidationException catch (error) {
+        validationMessage ??= error.message;
+      }
+    }
+
+    return _TurnAttempt(
+      // Only surfaces this attempt opened can be rolled back safely; a reused
+      // surface keeps whatever the attempt merged into it.
+      createdSurfaceIds: touchedIds
+          .where((id) => !beforeIds.contains(id))
+          .toList(),
+      hasRoot: hasRoot,
+      validationMessage: validationMessage,
+      parseError: parsed.firstError,
+      streamError: streamError,
+      text: parsed.text.trim(),
+    );
+  }
+
+  static String _surfaceIdOf(A2uiMessage message) => switch (message) {
+    CreateSurface(:final surfaceId) => surfaceId,
+    UpdateComponents(:final surfaceId) => surfaceId,
+    UpdateDataModel(:final surfaceId) => surfaceId,
+    DeleteSurface(:final surfaceId) => surfaceId,
+  };
+
+  String _retryPromptFor(String prompt, _TurnAttempt failed) {
+    // Transient transport failures retry the request unchanged; only format
+    // failures get the corrective suffix.
+    if (failed.streamError is TimeoutException) return prompt;
+    if (failed.streamError != null &&
+        failed.streamError is! ModelResponseTruncatedException) {
+      return prompt;
+    }
+
+    final detail = StringBuffer();
+    if (failed.validationMessage != null) {
+      detail.write(' Validation error: ${failed.validationMessage}.');
+    }
+    if (failed.streamError is ModelResponseTruncatedException) {
+      detail.write(
+        ' The previous response was cut off; keep this one much shorter.',
+      );
+    }
+
+    return '$prompt\n\n'
+        'IMPORTANT: Your previous reply was not valid A2UI and was '
+        'discarded.$detail Reply with exactly one fenced json code block '
+        'containing a single JSON array: first a createSurface message with '
+        'a new unique surfaceId, then an updateComponents message whose '
+        'components include one with id "root". No text outside the code '
+        'block.';
+  }
+
+  GenUiTurnError _errorFor(_TurnAttempt attempt) {
+    final streamError = attempt.streamError;
+    if (streamError is TimeoutException) {
+      return const GenUiTurnError(
+        kind: GenUiTurnErrorKind.timeout,
+        message: 'The request timed out before a result arrived.',
+      );
+    }
+    if (streamError is ModelResponseTruncatedException) {
+      return const GenUiTurnError(
+        kind: GenUiTurnErrorKind.invalidResponse,
+        message: 'The response was cut off before it finished.',
+      );
+    }
+    if (streamError != null) {
+      return GenUiTurnError(
+        kind: GenUiTurnErrorKind.api,
+        message: '$streamError',
+      );
+    }
+    if (attempt.validationMessage != null) {
+      return GenUiTurnError(
+        kind: GenUiTurnErrorKind.invalidResponse,
+        message:
+            'The generated cards were invalid: '
+            '${attempt.validationMessage}',
+      );
+    }
+    if (attempt.parseError != null) {
+      return const GenUiTurnError(
+        kind: GenUiTurnErrorKind.invalidResponse,
+        message: 'The response contained malformed A2UI JSON.',
+      );
+    }
+    if (attempt.text.isNotEmpty) {
+      return const GenUiTurnError(
+        kind: GenUiTurnErrorKind.invalidResponse,
+        message: 'The model answered in text instead of cards.',
+      );
+    }
+    return const GenUiTurnError(
+      kind: GenUiTurnErrorKind.invalidResponse,
+      message: 'The model returned an empty response.',
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Controller plumbing
+  // ---------------------------------------------------------------------
+
+  void _onSurfaceUpdate(SurfaceUpdate update) {
+    if (_isDisposed) return;
+    _setState(
+      (s) => s.copyWith(surfaces: List.of(_controller.activeSurfaceIds)),
+    );
+  }
+
+  /// Routes [SurfaceController.onSubmit] payloads.
+  ///
+  /// User taps (an `action` payload) become normal queued turns. Validation
+  /// reports (an `error` payload, produced by the controller's auto-repair
+  /// path) are logged and dropped: the turn loop already detects invalid
+  /// surfaces itself and retries with a corrective prompt, so forwarding the
+  /// repair request would fire a duplicate, queue-bypassing model turn.
+  void _onControllerSubmit(ChatMessage message) {
+    if (_isDisposed) return;
+    final isErrorReport = message.parts.uiInteractionParts.any((part) {
+      try {
+        final decoded = jsonDecode(part.interaction);
+        return decoded is Map && decoded.containsKey('error');
+      } on FormatException {
+        return false;
+      }
+    });
+
+    if (isErrorReport) {
+      debugPrint('GenUI validation report dropped: ${message.parts}');
+      return;
+    }
+
+    unawaited(_enqueueTurn(message));
+  }
+
+  void _setState(GenUiSessionState Function(GenUiSessionState) update) {
+    if (_isDisposed) return;
+    _state.value = update(_state.value);
+  }
+
+  // ---------------------------------------------------------------------
+  // Prompt assembly
+  // ---------------------------------------------------------------------
 
   /// Builds the text turn sent to the model from a conversation message.
   ///
@@ -124,10 +455,10 @@ class GenUiSession {
   /// [UiInteractionPart] whose JSON describes the action, and have no text.
   /// Forwarding only [ChatMessage.text] would send the model an empty turn,
   /// so it loses all context for the interaction and replies with plain text
-  /// instead of new A2UI. Falling back to the interaction JSON keeps the model
-  /// aware of what the user did. The same current-time wrapper is applied to
-  /// both paths so typed requests and surface interactions get matching
-  /// temporal context.
+  /// instead of new A2UI. Falling back to the interaction JSON keeps the
+  /// model aware of what the user did. The same current-time wrapper is
+  /// applied to both paths so typed requests and surface interactions get
+  /// matching temporal context.
   static String _promptFor(
     ChatMessage message, {
     required DateTime currentTime,
@@ -172,21 +503,35 @@ class GenUiSession {
   }
 
   static String? _emptyContext() => null;
+}
 
-  /// Looks up the render context for a surface by its id.
-  ///
-  /// Pass the result to a [Surface] widget to render that surface. Surface ids
-  /// come from [ConversationState.surfaces].
-  SurfaceContext contextFor(String surfaceId) =>
-      _conversation.controller.contextFor(surfaceId);
+/// What one model attempt produced, used to decide success, retry, or error.
+class _TurnAttempt {
+  const _TurnAttempt({
+    required this.createdSurfaceIds,
+    required this.hasRoot,
+    required this.validationMessage,
+    required this.parseError,
+    required this.streamError,
+    required this.text,
+  });
 
-  /// Disposes the whole pipeline. Cancels conversation subscriptions, closes
-  /// the transport and controller, and releases the model client's resources.
-  void dispose() {
-    _isDisposed = true;
-    _conversation.dispose();
-    _transport.dispose();
-    _controller.dispose();
-    _modelClient.dispose();
-  }
+  final List<String> createdSurfaceIds;
+  final bool hasRoot;
+  final String? validationMessage;
+  final Object? parseError;
+  final Object? streamError;
+  final String text;
+
+  /// A usable attempt streamed to completion and contained nothing but valid
+  /// A2UI that produced a rooted, catalog-valid surface. Anything less — a
+  /// stream failure, an invalid message envelope, leftover prose — means part
+  /// of the intended UI may be missing, so the turn loop rolls the attempt
+  /// back and retries instead of reporting success on a partial surface.
+  bool get isUsable =>
+      streamError == null &&
+      parseError == null &&
+      validationMessage == null &&
+      text.isEmpty &&
+      hasRoot;
 }

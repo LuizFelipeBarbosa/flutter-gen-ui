@@ -1,3 +1,4 @@
+import 'package:bayhop/genui_system_prompt.dart';
 import 'package:bayhop/transit/transit_catalog.dart';
 import 'package:genui/genui.dart';
 
@@ -10,12 +11,13 @@ import 'package:genui/genui.dart';
 ///
 /// [BasicCatalogItems] is a ready-made set of common widgets (text, buttons,
 /// lists, and so on) — enough to start without defining anything. `copyWith`
-/// keeps those basics and adds your own widgets on top.
-Catalog buildCatalog() =>
-    BasicCatalogItems.asCatalog(
-      systemPromptFragments: [transitCatalogRules],
-    ).copyWith(
-      newItems: [
-        ...transitCatalogItems,
-      ],
-    );
+/// keeps those basics and adds your own widgets on top. The prompt fragments
+/// are replaced wholesale: the framework's `basicCatalogRules` contains fenced
+/// examples the A2UI parser cannot decode if imitated, so the app supplies
+/// [bayhopCatalogRules] instead.
+Catalog buildCatalog() => BasicCatalogItems.asCatalog().copyWith(
+  newItems: [
+    ...transitCatalogItems,
+  ],
+  systemPromptFragments: [bayhopCatalogRules, transitCatalogRules],
+);

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:bayhop/location/google_maps_javascript_loader.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/location/location_snapshot.dart';
+import 'package:bayhop/location/map_focus_controller.dart';
+import 'package:bayhop/location/map_pin_icons.dart';
 import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/location/map_route_overlay.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
@@ -18,6 +20,7 @@ class GoogleMapBackground extends StatefulWidget {
     this.onRequestLocation,
     this.routeOverlayListenable,
     this.placeOverlayListenable,
+    this.focusListenable,
     super.key,
   });
 
@@ -25,6 +28,9 @@ class GoogleMapBackground extends StatefulWidget {
   final Future<void> Function()? onRequestLocation;
   final ValueListenable<MapRouteOverlay?>? routeOverlayListenable;
   final ValueListenable<List<MapPlaceMarker>>? placeOverlayListenable;
+
+  /// One-shot camera requests (itinerary stop taps, the recenter button).
+  final ValueListenable<MapFocusRequest?>? focusListenable;
 
   @override
   State<GoogleMapBackground> createState() => _GoogleMapBackgroundState();
@@ -60,18 +66,32 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
 ]
 ''';
 
+  final MapPinIconCache _iconCache = MapPinIconCache();
   GoogleMapController? _controller;
   Future<String?>? _mapsJavaScriptLoadFuture;
   String? _mapsJavaScriptLoadError;
-  CameraPosition? _webCameraPosition;
   _CameraTarget? _pendingCameraTarget;
   String? _lastScheduledCameraSignature;
   String? _lastAppliedCameraSignature;
+  int _lastConsumedFocusId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _iconCache.addListener(_onIconsReady);
+  }
 
   @override
   void dispose() {
+    _iconCache
+      ..removeListener(_onIconsReady)
+      ..dispose();
     _controller?.dispose();
     super.dispose();
+  }
+
+  void _onIconsReady() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -79,16 +99,41 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     return ValueListenableBuilder<LocationSnapshot>(
       valueListenable: widget.location,
       builder: (context, snapshot, _) {
-        final routeListenable = widget.routeOverlayListenable;
-        if (routeListenable == null) {
-          return _buildWithPlaces(snapshot: snapshot);
-        }
+        return _buildWithFocus(snapshot: snapshot);
+      },
+    );
+  }
 
-        return ValueListenableBuilder<MapRouteOverlay?>(
-          valueListenable: routeListenable,
-          builder: (context, overlay, _) {
-            return _buildWithPlaces(snapshot: snapshot, overlay: overlay);
-          },
+  Widget _buildWithFocus({required LocationSnapshot snapshot}) {
+    final focusListenable = widget.focusListenable;
+    if (focusListenable == null) {
+      return _buildWithRoute(snapshot: snapshot);
+    }
+
+    return ValueListenableBuilder<MapFocusRequest?>(
+      valueListenable: focusListenable,
+      builder: (context, focus, _) {
+        return _buildWithRoute(snapshot: snapshot, focus: focus);
+      },
+    );
+  }
+
+  Widget _buildWithRoute({
+    required LocationSnapshot snapshot,
+    MapFocusRequest? focus,
+  }) {
+    final routeListenable = widget.routeOverlayListenable;
+    if (routeListenable == null) {
+      return _buildWithPlaces(snapshot: snapshot, focus: focus);
+    }
+
+    return ValueListenableBuilder<MapRouteOverlay?>(
+      valueListenable: routeListenable,
+      builder: (context, overlay, _) {
+        return _buildWithPlaces(
+          snapshot: snapshot,
+          focus: focus,
+          overlay: overlay,
         );
       },
     );
@@ -96,12 +141,14 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
 
   Widget _buildWithPlaces({
     required LocationSnapshot snapshot,
+    MapFocusRequest? focus,
     MapRouteOverlay? overlay,
   }) {
     final placeListenable = widget.placeOverlayListenable;
     if (placeListenable == null) {
       return _buildMapStack(
         snapshot: snapshot,
+        focus: focus,
         overlay: overlay,
         placeMarkers: const [],
       );
@@ -112,6 +159,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       builder: (context, placeMarkers, _) {
         return _buildMapStack(
           snapshot: snapshot,
+          focus: focus,
           overlay: overlay,
           placeMarkers: placeMarkers,
         );
@@ -122,6 +170,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   Widget _buildMapStack({
     required LocationSnapshot snapshot,
     required List<MapPlaceMarker> placeMarkers,
+    MapFocusRequest? focus,
     MapRouteOverlay? overlay,
   }) {
     final activeOverlay = overlay == null || overlay.isEmpty ? null : overlay;
@@ -130,6 +179,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       snapshot,
       activeOverlay,
       placeMarkers,
+      focus,
     );
     final mapPins = _mapPinsFor(
       snapshot: snapshot,
@@ -151,8 +201,7 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
               zoom: cameraTarget.zoom,
             ),
             onMapCreated: _handleMapCreated,
-            onCameraMove: _handleCameraMove,
-            markers: kIsWeb ? const <Marker>{} : _markersFor(mapPins),
+            markers: _markersFor(mapPins),
             polylines: _polylinesFor(activeOverlay),
             padding: _mapPadding,
             style: _appPinsOnlyMapStyle,
@@ -172,18 +221,6 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
           )
         else
           const _MapBackdrop(),
-        if (fallback == null && kIsWeb)
-          IgnorePointer(
-            child: _WebMapPinsOverlay(
-              cameraPosition:
-                  _webCameraPosition ??
-                  CameraPosition(
-                    target: cameraTarget.center,
-                    zoom: cameraTarget.zoom,
-                  ),
-              pins: mapPins,
-            ),
-          ),
         const IgnorePointer(child: _MapScrim()),
         if (fallback ?? _locationFallbackFor(snapshot) case final banner?)
           Positioned(
@@ -203,14 +240,6 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     if (target != null) {
       unawaited(_applyCameraTarget(target));
     }
-  }
-
-  void _handleCameraMove(CameraPosition position) {
-    if (!kIsWeb || !mounted) return;
-
-    setState(() {
-      _webCameraPosition = position;
-    });
   }
 
   void _scheduleCameraUpdate(_CameraTarget target) {
@@ -243,7 +272,19 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     LocationSnapshot snapshot,
     MapRouteOverlay? overlay,
     List<MapPlaceMarker> placeMarkers,
+    MapFocusRequest? focus,
   ) {
+    // A fresh focus request (its id is a nonce) beats every passive target
+    // once; afterwards the passive priority order resumes.
+    if (focus != null && focus.id != _lastConsumedFocusId) {
+      _lastConsumedFocusId = focus.id;
+      return _CameraTarget(
+        center: _latLngFor(focus.target),
+        zoom: focus.zoom,
+        signature: 'focus:${focus.id}',
+      );
+    }
+
     final routePoints = _routePointsFor(overlay);
     if (routePoints.isNotEmpty) {
       return _CameraTarget.fromPoints(
@@ -301,34 +342,15 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     final fix = snapshot.fix;
     if (fix == null) return const [];
 
-    final pins = <_MapPin>[
+    return [
       _MapPin(
         id: 'user-location',
         position: _latLngFor(fix.coordinate),
         title: 'Current location',
-        hue: BitmapDescriptor.hueAzure,
-        color: const Color(0xFF1A73E8),
+        spec: const MapPinSpec(MapPinKind.userDot),
         zIndexInt: 4,
       ),
     ];
-
-    final nearest = snapshot.nearestStop;
-    if (nearest != null) {
-      pins.add(
-        _MapPin(
-          id: 'nearest-stop-${nearest.stop.id}',
-          position: _latLngFor(nearest.stop.coordinate),
-          title: nearest.stop.name,
-          subtitle: '${nearest.stop.modeLabel} · ${nearest.distanceLabel}',
-          hue: BitmapDescriptor.hueViolet,
-          color: const Color(0xFF7E57C2),
-          glyph: 'T',
-          zIndexInt: 3,
-        ),
-      );
-    }
-
-    return pins;
   }
 
   List<_MapPin> _routePinsFor(MapRouteOverlay overlay) {
@@ -338,12 +360,23 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
           id: 'route-${overlay.id}-$index',
           position: _latLngFor(overlay.markers[index].coordinate),
           title: overlay.markers[index].label,
-          hue: _routeMarkerHueFor(overlay.markers[index].kind),
-          color: _routeMarkerColorFor(overlay.markers[index].kind),
-          glyph: _routeMarkerGlyphFor(overlay.markers[index].kind),
+          spec: _routePinSpecFor(overlay.markers[index]),
           zIndexInt: 5,
         ),
     ];
+  }
+
+  MapPinSpec _routePinSpecFor(MapRouteMarker marker) {
+    return switch (marker.kind) {
+      MapRouteMarkerKind.origin => const MapPinSpec(MapPinKind.origin),
+      MapRouteMarkerKind.destination => const MapPinSpec(
+        MapPinKind.destination,
+      ),
+      MapRouteMarkerKind.transfer || MapRouteMarkerKind.stop => MapPinSpec(
+        MapPinKind.transfer,
+        ringColor: marker.color,
+      ),
+    };
   }
 
   List<_MapPin> _placePinsFor(List<MapPlaceMarker> markers) {
@@ -356,32 +389,34 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
               ? marker.label
               : '${marker.sequence}. ${marker.label}',
           subtitle: marker.subtitle,
-          hue: marker.kind == MapPlaceMarkerKind.savedItinerary
-              ? BitmapDescriptor.hueRose
-              : BitmapDescriptor.hueGreen,
-          color: marker.kind == MapPlaceMarkerKind.savedItinerary
-              ? const Color(0xFFDB4477)
-              : const Color(0xFF188038),
-          glyph: marker.sequence?.toString() ?? 'P',
-          zIndexInt: marker.kind == MapPlaceMarkerKind.savedItinerary ? 2 : 6,
+          spec: marker.kind == MapPlaceMarkerKind.savedItinerary
+              ? MapPinSpec(
+                  MapPinKind.itineraryStop,
+                  sequence: marker.sequence ?? 0,
+                )
+              : const MapPinSpec(MapPinKind.searchResult),
+          zIndexInt: marker.kind == MapPlaceMarkerKind.savedItinerary ? 3 : 6,
         ),
     ];
   }
 
   Set<Marker> _markersFor(List<_MapPin> pins) {
-    return {
-      for (final pin in pins) _marker(pin),
-    };
-  }
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
 
-  Marker _marker(_MapPin pin) {
-    return Marker(
-      markerId: MarkerId(pin.id),
-      position: pin.position,
-      infoWindow: InfoWindow(title: pin.title, snippet: pin.subtitle),
-      icon: BitmapDescriptor.defaultMarkerWithHue(pin.hue),
-      zIndexInt: pin.zIndexInt,
-    );
+    return {
+      for (final pin in pins)
+        // Omit markers whose icon has not rasterized yet; the cache notifies
+        // and the map rebuilds within a frame or two.
+        if (_iconCache.iconFor(pin.spec, devicePixelRatio) case final icon?)
+          Marker(
+            markerId: MarkerId(pin.id),
+            position: pin.position,
+            infoWindow: InfoWindow(title: pin.title, snippet: pin.subtitle),
+            icon: icon,
+            anchor: pin.spec.anchor,
+            zIndexInt: pin.zIndexInt,
+          ),
+    };
   }
 
   Set<Polyline> _polylinesFor(MapRouteOverlay? overlay) {
@@ -596,142 +631,17 @@ class _MapPin {
     required this.id,
     required this.position,
     required this.title,
-    required this.hue,
-    required this.color,
+    required this.spec,
     required this.zIndexInt,
     this.subtitle,
-    this.glyph = '',
   });
 
   final String id;
   final LatLng position;
   final String title;
   final String? subtitle;
-  final double hue;
-  final Color color;
-  final String glyph;
+  final MapPinSpec spec;
   final int zIndexInt;
-}
-
-class _WebMapPinsOverlay extends StatelessWidget {
-  const _WebMapPinsOverlay({
-    required this.cameraPosition,
-    required this.pins,
-  });
-
-  final CameraPosition cameraPosition;
-  final List<_MapPin> pins;
-
-  @override
-  Widget build(BuildContext context) {
-    if (pins.isEmpty) return const SizedBox.expand();
-
-    final sortedPins = [...pins]
-      ..sort((a, b) => a.zIndexInt.compareTo(b.zIndexInt));
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, constraints.maxHeight);
-
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            for (final pin in sortedPins)
-              if (_screenOffsetFor(pin.position, cameraPosition, size)
-                  case final offset?)
-                Positioned(
-                  left: offset.dx,
-                  top: offset.dy,
-                  child: FractionalTranslation(
-                    translation: const Offset(-0.5, -1),
-                    child: _WebMapPin(pin: pin),
-                  ),
-                ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _WebMapPin extends StatelessWidget {
-  const _WebMapPin({required this.pin});
-
-  final _MapPin pin;
-
-  @override
-  Widget build(BuildContext context) {
-    final glyph = pin.glyph.trim();
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: pin.color,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 2.6),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x45121C26),
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-          child: SizedBox.square(
-            dimension: 28,
-            child: Center(
-              child: glyph.isEmpty
-                  ? const DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: SizedBox.square(dimension: 8),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          glyph,
-                          maxLines: 1,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            height: 1,
-                          ),
-                        ),
-                      ),
-                    ),
-            ),
-          ),
-        ),
-        Transform.translate(
-          offset: const Offset(0, -4),
-          child: Transform.rotate(
-            angle: math.pi / 4,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: pin.color,
-                border: Border.all(color: Colors.white, width: 2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x33121C26),
-                    blurRadius: 6,
-                    offset: Offset(1, 2),
-                  ),
-                ],
-              ),
-              child: const SizedBox.square(dimension: 10),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _MapBackdrop extends StatelessWidget {
@@ -759,9 +669,9 @@ class _MapScrim extends StatelessWidget {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
+            Color(0x33FFFFFF),
+            Color(0x0DFFFFFF),
             Color(0x55FFFFFF),
-            Color(0x11FFFFFF),
-            Color(0x66FFFFFF),
           ],
           stops: [0, 0.48, 1],
         ),
@@ -859,43 +769,6 @@ LatLng _latLngFor(LocationCoordinate coordinate) {
   return LatLng(coordinate.latitude, coordinate.longitude);
 }
 
-Offset? _screenOffsetFor(
-  LatLng position,
-  CameraPosition cameraPosition,
-  Size viewportSize,
-) {
-  if (viewportSize.width <= 0 || viewportSize.height <= 0) return null;
-
-  final point = _worldPixelFor(position, cameraPosition.zoom);
-  final center = _worldPixelFor(cameraPosition.target, cameraPosition.zoom);
-  final offset = Offset(
-    point.dx - center.dx + viewportSize.width / 2,
-    point.dy - center.dy + viewportSize.height / 2,
-  );
-
-  const pinMargin = 64.0;
-  if (offset.dx < -pinMargin ||
-      offset.dx > viewportSize.width + pinMargin ||
-      offset.dy < -pinMargin ||
-      offset.dy > viewportSize.height + pinMargin) {
-    return null;
-  }
-
-  return offset;
-}
-
-Offset _worldPixelFor(LatLng position, double zoom) {
-  final scale = 256 * math.pow(2, zoom).toDouble();
-  final sineLatitude = math.sin(position.latitude * math.pi / 180);
-  final clampedSine = math.max(math.min(sineLatitude, 0.9999), -0.9999);
-
-  return Offset(
-    (position.longitude + 180) / 360 * scale,
-    (0.5 - math.log((1 + clampedSine) / (1 - clampedSine)) / (4 * math.pi)) *
-        scale,
-  );
-}
-
 LatLng _centerFor(List<LatLng> points) {
   final bounds = _boundsFor(points);
   return LatLng(
@@ -929,31 +802,4 @@ String _pointsSignature(List<LatLng> points) {
     longitudes.reduce(math.min).toStringAsFixed(4),
     longitudes.reduce(math.max).toStringAsFixed(4),
   ].join(',');
-}
-
-double _routeMarkerHueFor(MapRouteMarkerKind kind) {
-  return switch (kind) {
-    MapRouteMarkerKind.origin => BitmapDescriptor.hueAzure,
-    MapRouteMarkerKind.transfer => BitmapDescriptor.hueOrange,
-    MapRouteMarkerKind.destination => BitmapDescriptor.hueRed,
-    MapRouteMarkerKind.stop => BitmapDescriptor.hueViolet,
-  };
-}
-
-Color _routeMarkerColorFor(MapRouteMarkerKind kind) {
-  return switch (kind) {
-    MapRouteMarkerKind.origin => const Color(0xFF1A73E8),
-    MapRouteMarkerKind.transfer => const Color(0xFFF9AB00),
-    MapRouteMarkerKind.destination => const Color(0xFFDB4437),
-    MapRouteMarkerKind.stop => const Color(0xFF7E57C2),
-  };
-}
-
-String _routeMarkerGlyphFor(MapRouteMarkerKind kind) {
-  return switch (kind) {
-    MapRouteMarkerKind.origin => 'A',
-    MapRouteMarkerKind.transfer => 'X',
-    MapRouteMarkerKind.destination => 'B',
-    MapRouteMarkerKind.stop => 'S',
-  };
 }

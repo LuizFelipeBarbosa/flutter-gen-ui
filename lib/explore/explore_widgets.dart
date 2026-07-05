@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bayhop/explore/explore_image_resolver.dart';
+import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/places/places.dart';
@@ -1049,6 +1050,7 @@ class _ExploreAdventurePlanState extends State<ExploreAdventurePlan> {
                 stop: widget.stops[index],
                 enrichment: _enrichments[index],
                 index: index,
+                actionContext: _enrichedActionContext(index),
                 onExplore: () => widget.onAction(
                   'explore_place',
                   _enrichedActionContext(index),
@@ -1063,7 +1065,7 @@ class _ExploreAdventurePlanState extends State<ExploreAdventurePlan> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: widget.stops.isEmpty
+              onPressed: widget.stops.isEmpty || _allStopsAdded(context)
                   ? null
                   : () => widget.onAction(
                       'add_itinerary_stops',
@@ -1079,13 +1081,30 @@ class _ExploreAdventurePlanState extends State<ExploreAdventurePlan> {
                         ],
                       },
                     ),
-              icon: const Icon(Icons.playlist_add_check_rounded),
-              label: Text(widget.addAllLabel),
+              icon: Icon(
+                _allStopsAdded(context)
+                    ? Icons.check_rounded
+                    : Icons.playlist_add_check_rounded,
+              ),
+              label: Text(
+                _allStopsAdded(context) ? 'All added' : widget.addAllLabel,
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  bool _allStopsAdded(BuildContext context) {
+    final itinerary = ItineraryScope.maybeOf(context);
+    if (itinerary == null || widget.stops.isEmpty) return false;
+    for (var index = 0; index < widget.stops.length; index++) {
+      if (!itinerary.containsActionContext(_enrichedActionContext(index))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   JsonMap _enrichedActionContext(int index) {
@@ -1193,6 +1212,7 @@ class _AdventureStopTile extends StatelessWidget {
   const _AdventureStopTile({
     required this.stop,
     required this.index,
+    required this.actionContext,
     required this.onExplore,
     required this.onAdd,
     this.enrichment,
@@ -1200,6 +1220,7 @@ class _AdventureStopTile extends StatelessWidget {
 
   final ExploreAdventureStop stop;
   final int index;
+  final Map<String, Object?> actionContext;
   final VoidCallback onExplore;
   final VoidCallback onAdd;
   final _AdventurePlaceEnrichment? enrichment;
@@ -1288,10 +1309,10 @@ class _AdventureStopTile extends StatelessWidget {
               ),
             ),
           ),
-          IconButton.filledTonal(
+          _ItineraryAddButton(
+            actionContext: actionContext,
+            onAdd: onAdd,
             tooltip: 'Add stop',
-            onPressed: onAdd,
-            icon: const Icon(Icons.add_rounded),
           ),
         ],
       ),
@@ -2265,17 +2286,11 @@ class _PlaceResultMosaicCard extends StatelessWidget {
                   Positioned(
                     top: 8,
                     right: 8,
-                    child: IconButton.filledTonal(
+                    child: _ItineraryAddButton(
+                      actionContext: place.toJson(),
+                      onAdd: onAdd,
                       tooltip: 'Add to itinerary',
-                      onPressed: onAdd,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.88),
-                        foregroundColor: BayHopColors.ink,
-                        fixedSize: const Size(38, 38),
-                        minimumSize: const Size(38, 38),
-                        padding: EdgeInsets.zero,
-                      ),
-                      icon: const Icon(Icons.add_rounded, size: 21),
+                      overlayStyle: true,
                     ),
                   ),
                   Positioned.fill(
@@ -2482,10 +2497,10 @@ class _PlaceResultCard extends StatelessWidget {
                   ),
                 ),
               ),
-              IconButton.filledTonal(
+              _ItineraryAddButton(
+                actionContext: place.toJson(),
+                onAdd: onAdd,
                 tooltip: 'Add to itinerary',
-                onPressed: onAdd,
-                icon: const Icon(Icons.add_rounded),
               ),
             ],
           ),
@@ -2977,6 +2992,106 @@ class _EdgeFade extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The add-to-itinerary affordance on generated cards.
+///
+/// When an [ItineraryScope] is present and the place is already saved, the
+/// button flips to a filled purple check and disables, so the saved state is
+/// visible right where the user acted. Without a scope (cards pumped
+/// standalone in widget tests) it always renders the plain add button. Only
+/// implicit, finite animation is used — catalog cards must stay free of
+/// AnimationControllers so widget tests can render them without pending
+/// timers.
+class _ItineraryAddButton extends StatelessWidget {
+  const _ItineraryAddButton({
+    required this.actionContext,
+    required this.onAdd,
+    required this.tooltip,
+    this.overlayStyle = false,
+  });
+
+  final Map<String, Object?> actionContext;
+  final VoidCallback onAdd;
+  final String tooltip;
+
+  /// Compact translucent-white styling for buttons floating over photos.
+  final bool overlayStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final itinerary = ItineraryScope.maybeOf(context);
+    final isAdded = itinerary?.containsActionContext(actionContext) ?? false;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      transitionBuilder: (child, animation) {
+        return ScaleTransition(scale: animation, child: child);
+      },
+      child: isAdded
+          ? _AddedCheckBadge(
+              key: const ValueKey('added'),
+              overlayStyle: overlayStyle,
+            )
+          : overlayStyle
+          ? IconButton.filledTonal(
+              key: const ValueKey('not-added'),
+              tooltip: tooltip,
+              onPressed: onAdd,
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.white.withValues(alpha: 0.88),
+                foregroundColor: BayHopColors.ink,
+                fixedSize: const Size(38, 38),
+                minimumSize: const Size(38, 38),
+                padding: EdgeInsets.zero,
+              ),
+              icon: const Icon(Icons.add_rounded, size: 21),
+            )
+          : IconButton.filledTonal(
+              key: const ValueKey('not-added'),
+              tooltip: tooltip,
+              onPressed: onAdd,
+              icon: const Icon(Icons.add_rounded),
+            ),
+    );
+  }
+}
+
+class _AddedCheckBadge extends StatelessWidget {
+  const _AddedCheckBadge({required this.overlayStyle, super.key});
+
+  final bool overlayStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = Container(
+      width: overlayStyle ? 38.0 : 40.0,
+      height: overlayStyle ? 38.0 : 40.0,
+      decoration: const BoxDecoration(
+        color: BayHopColors.aiPurple,
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x2E5A4BE0),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: const Icon(
+        Icons.check_rounded,
+        size: 21,
+        color: Colors.white,
+      ),
+    );
+
+    return Tooltip(
+      message: 'In itinerary',
+      child: overlayStyle
+          ? badge
+          : SizedBox.square(dimension: 48, child: Center(child: badge)),
     );
   }
 }

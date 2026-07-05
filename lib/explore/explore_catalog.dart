@@ -1,23 +1,25 @@
 import 'dart:convert';
 
 import 'package:bayhop/explore/explore_widgets.dart';
+import 'package:bayhop/genui_system_prompt.dart';
 import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
-Catalog buildExploreCatalog() =>
-    BasicCatalogItems.asCatalog(
-      systemPromptFragments: const [_exploreCatalogPromptRules],
-    ).copyWith(
-      newItems: [
-        exploreHeroItem,
-        exploreSummaryItem,
-        exploreImageMosaicItem,
-        exploreAdventurePlanItem,
-        explorerOptionCardItem,
-        explorePlaceSearchItem,
-        exploreNoteItem,
-      ],
-    );
+Catalog buildExploreCatalog() => BasicCatalogItems.asCatalog().copyWith(
+  newItems: [
+    exploreHeroItem,
+    exploreSummaryItem,
+    exploreImageMosaicItem,
+    exploreAdventurePlanItem,
+    explorerOptionCardItem,
+    explorePlaceSearchItem,
+    exploreNoteItem,
+  ],
+  systemPromptFragments: const [
+    bayhopCatalogRules,
+    _exploreCatalogPromptRules,
+  ],
+);
 
 const String _exploreCatalogPromptRules = '''
 Use ExploreHero, ExploreSummary, ExploreImageMosaic, ExploreAdventurePlan,

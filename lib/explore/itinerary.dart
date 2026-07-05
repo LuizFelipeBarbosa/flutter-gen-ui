@@ -243,6 +243,52 @@ class ItineraryController extends ValueNotifier<List<ItineraryStop>> {
     value = current;
   }
 
+  /// Moves the stop at [oldIndex] to [newIndex].
+  ///
+  /// Both indexes refer to positions in the current list, matching
+  /// `ReorderableListView.onReorderItem`'s adjusted-index convention.
+  void reorder(int oldIndex, int newIndex) {
+    final current = [...value];
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+
+    final target = newIndex.clamp(0, current.length - 1);
+    if (target == oldIndex) return;
+
+    final stop = current.removeAt(oldIndex);
+    current.insert(target, stop);
+    value = current;
+  }
+
+  /// Removes the stop with [localId] and returns it with the index it held,
+  /// so callers can offer an undo that restores it in place.
+  (ItineraryStop stop, int index)? removeStop(String localId) {
+    final index = value.indexWhere((stop) => stop.localId == localId);
+    if (index < 0) return null;
+
+    final current = [...value];
+    final removed = current.removeAt(index);
+    value = current;
+    return (removed, index);
+  }
+
+  /// Restores [stop] at [index] (clamped to the list bounds).
+  ///
+  /// Returns false without changes when an equivalent stop already exists.
+  bool insertStop(int index, ItineraryStop stop) {
+    final key = stop.dedupeKey;
+    if (value.any((existing) => existing.dedupeKey == key)) return false;
+
+    final current = [...value]..insert(index.clamp(0, value.length), stop);
+    value = current;
+    return true;
+  }
+
+  /// Whether the place described by a card's action payload is already saved.
+  bool containsActionContext(Map<String, Object?> context) {
+    final key = ItineraryStop.fromAction(context, localId: 'probe').dedupeKey;
+    return value.any((stop) => stop.dedupeKey == key);
+  }
+
   String toPromptContext() {
     if (value.isEmpty) {
       return 'Itinerary: empty. Avoid assuming saved stops.';

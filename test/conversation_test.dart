@@ -9,10 +9,10 @@ import 'package:genui/genui.dart';
 void main() {
   group('GenUiSession', () {
     test('uses the transit catalog and prompt by default', () {
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
           );
         },
@@ -25,7 +25,7 @@ void main() {
 
     test('accepts a custom catalog builder and system prompt', () {
       var builtCatalog = false;
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         catalogBuilder: () {
           builtCatalog = true;
@@ -35,7 +35,7 @@ void main() {
         },
         systemPrompt: 'You are a custom GenUI assistant.',
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
           );
         },
@@ -55,69 +55,329 @@ void main() {
     });
 
     test('adds the current-time prefix to typed messages', () async {
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         currentTime: () => DateTime(2026, 6, 26, 9, 5),
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
+            responses: [_surfaceResponse('s1')],
           );
         },
       );
       addTearDown(session.dispose);
 
-      unawaited(session.sendMessage(' Next trains from Embarcadero '));
-      await _waitForHistoryLength(modelClient, 1);
+      await session.sendMessage(' Next trains from Embarcadero ');
 
       expect(
-        modelClient.history.single.text,
+        modelClient.promptLog.single,
         'Current time is 09:05. Request: Next trains from Embarcadero',
       );
     });
 
     test('adds normalized context text to typed messages', () async {
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         currentTime: () => DateTime(2026, 6, 26, 9, 5),
         contextProvider: () => '  Nearby:   Powell St\nMode: train\t ',
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
+            responses: [_surfaceResponse('s1')],
           );
         },
       );
       addTearDown(session.dispose);
 
-      unawaited(session.sendMessage('Next trains from Embarcadero'));
-      await _waitForHistoryLength(modelClient, 1);
+      await session.sendMessage('Next trains from Embarcadero');
 
       expect(
-        modelClient.history.single.text,
+        modelClient.promptLog.single,
         'Current time is 09:05. Context: Nearby: Powell St Mode: train. '
         'Request: Next trains from Embarcadero',
       );
     });
 
     test('omits blank context text from typed messages', () async {
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         currentTime: () => DateTime(2026, 6, 26, 9, 5),
         contextProvider: () => ' \n\t ',
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
+            responses: [_surfaceResponse('s1')],
           );
         },
       );
       addTearDown(session.dispose);
 
-      unawaited(session.sendMessage('Next trains from Embarcadero'));
-      await _waitForHistoryLength(modelClient, 1);
+      await session.sendMessage('Next trains from Embarcadero');
 
       expect(
-        modelClient.history.single.text,
+        modelClient.promptLog.single,
         'Current time is 09:05. Request: Next trains from Embarcadero',
       );
+    });
+
+    test('renders a surface from an array-in-one-fence response', () async {
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [_surfaceResponse('s1')],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, ['s1']);
+      expect(state.isWaiting, isFalse);
+      expect(state.error, isNull);
+    });
+
+    test('retries once with a corrective prompt after a prose reply, '
+        'then restores the clean request in history', () async {
+      late final _ScriptedModelClient modelClient;
+      final session = GenUiSession(
+        currentTime: () => DateTime(2026, 6, 26, 9, 5),
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [
+              'The Red Line goes straight there.',
+              _surfaceResponse('s1'),
+            ],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      expect(modelClient.promptLog, hasLength(2));
+      expect(
+        modelClient.promptLog[1],
+        contains('Your previous reply was not valid A2UI'),
+      );
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, ['s1']);
+      expect(state.error, isNull);
+
+      // History keeps the clean original request, not the corrective one,
+      // and the failed prose turn is gone.
+      expect(modelClient.history, hasLength(2));
+      expect(
+        modelClient.history.first.text,
+        'Current time is 09:05. Request: Downtown Berkeley to SFO',
+      );
+    });
+
+    test('reports an error, exposes the prose, and rolls history back '
+        'after two failed attempts', () async {
+      late final _ScriptedModelClient modelClient;
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: ['plain text one', 'plain text two'],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, isEmpty);
+      expect(state.isWaiting, isFalse);
+      expect(state.error, isNotNull);
+      expect(state.error!.kind, GenUiTurnErrorKind.invalidResponse);
+      expect(state.latestText, 'plain text two');
+      expect(modelClient.promptLog, hasLength(2));
+      // The broken turn must not stay in history to teach the wrong format.
+      expect(modelClient.history, isEmpty);
+    });
+
+    test('a truncated turn does not poison the next turn', () async {
+      final session = GenUiSession(
+        maxAttemptsPerTurn: 1,
+        modelClientBuilder: ({required systemPrompt}) {
+          return _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [
+              // Truncated mid-JSON: the fence never closes.
+              '```json\n[{"version":"v0.9","createSurface":{"surfaceId":"s1"',
+              _surfaceResponse('s2'),
+            ],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('First request');
+      expect(session.conversationState.value.error, isNotNull);
+      expect(session.conversationState.value.surfaces, isEmpty);
+
+      await session.sendMessage('Second request');
+      final state = session.conversationState.value;
+      expect(state.error, isNull);
+      expect(state.surfaces, ['s2']);
+    });
+
+    test('a stream that fails after emitting a valid surface is rolled '
+        'back and retried, not accepted', () async {
+      late final _FailingStreamModelClient modelClient;
+      final session = GenUiSession(
+        currentTime: () => DateTime(2026, 6, 26, 9, 5),
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _FailingStreamModelClient(
+            systemPrompt: systemPrompt,
+            turns: [
+              (
+                chunks: [_surfaceResponse('s1')],
+                error: const ModelResponseTruncatedException(),
+              ),
+              (chunks: [_surfaceResponse('s2')], error: null),
+            ],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, ['s2']);
+      expect(state.error, isNull);
+      expect(modelClient.promptLog, hasLength(2));
+      expect(modelClient.promptLog[1], contains('cut off'));
+      // The failed attempt is fully rolled back: history keeps the clean
+      // request and the successful reply, nothing from the partial stream.
+      expect(
+        modelClient.history.map((message) => message.text),
+        [
+          'Current time is 09:05. Request: Downtown Berkeley to SFO',
+          _surfaceResponse('s2'),
+        ],
+      );
+    });
+
+    test('a failed stream on the final attempt keeps the rendered surface '
+        'and records its partial reply in history', () async {
+      late final _FailingStreamModelClient modelClient;
+      final session = GenUiSession(
+        maxAttemptsPerTurn: 1,
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _FailingStreamModelClient(
+            systemPrompt: systemPrompt,
+            turns: [
+              (
+                chunks: [_surfaceResponse('s1')],
+                error: const ModelResponseTruncatedException(),
+              ),
+            ],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, ['s1']);
+      expect(state.error, isNull);
+      // Later turns must know s1 exists, or the model may reuse its id.
+      expect(modelClient.history, hasLength(2));
+      expect(modelClient.history.last.text, contains('"surfaceId":"s1"'));
+    });
+
+    test('prose around a valid surface fails the attempt and retries',
+        () async {
+      late final _ScriptedModelClient modelClient;
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [
+              'Here is your trip!\n${_surfaceResponse('s1')}',
+              _surfaceResponse('s2'),
+            ],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+
+      expect(modelClient.promptLog, hasLength(2));
+      expect(
+        modelClient.promptLog[1],
+        contains('Your previous reply was not valid A2UI'),
+      );
+      final state = session.conversationState.value;
+      expect(state.surfaces, ['s2']);
+      expect(state.error, isNull);
+    });
+
+    test('retryLast re-sends the failed request', () async {
+      late final _ScriptedModelClient modelClient;
+      final session = GenUiSession(
+        maxAttemptsPerTurn: 1,
+        currentTime: () => DateTime(2026, 6, 26, 9, 5),
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: ['prose answer', _surfaceResponse('s1')],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+      expect(session.conversationState.value.error, isNotNull);
+
+      session.retryLast();
+      await _waitFor(() => session.conversationState.value.error == null);
+
+      expect(session.conversationState.value.surfaces, ['s1']);
+      expect(modelClient.promptLog, hasLength(2));
+      expect(modelClient.promptLog[1], modelClient.promptLog[0]);
+    });
+
+    test('an invalid-but-rendered surface is retried once, then accepted '
+        'without an auto-repair loop', () async {
+      late final _ScriptedModelClient modelClient;
+      final invalidSurface = _responseFor(
+        's1',
+        components: [
+          '{"id":"root","component":"NotARealWidget"}',
+        ],
+      );
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [invalidSurface, invalidSurface],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Downtown Berkeley to SFO');
+      // Give a hypothetical repair loop time to fire a third request.
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      // One retry, no controller-driven repair turns beyond it.
+      expect(modelClient.promptLog, hasLength(2));
+      final state = session.conversationState.value;
+      expect(state.surfaces, isNotEmpty);
+      expect(state.error, isNull);
     });
 
     test('serializes back-to-back sends through one model stream', () async {
@@ -142,7 +402,7 @@ void main() {
         ['Current time is 09:05. Request: First request'],
       );
 
-      modelClient.completeCurrent('first response');
+      modelClient.completeCurrent(_surfaceResponse('s1'));
       await firstSend;
       await modelClient.waitForStartedCount(2);
 
@@ -151,26 +411,26 @@ void main() {
         modelClient.history.map((message) => message.text),
         [
           'Current time is 09:05. Request: First request',
-          'first response',
+          _surfaceResponse('s1'),
           'Current time is 09:05. Request: Second request',
         ],
       );
 
-      modelClient.completeCurrent('second response');
+      modelClient.completeCurrent(_surfaceResponse('s2'));
       await secondSend;
     });
 
     testWidgets('adds the current-time prefix to button interactions', (
       tester,
     ) async {
-      late final _CapturingModelClient modelClient;
+      late final _ScriptedModelClient modelClient;
       final session = GenUiSession(
         currentTime: () => DateTime(2026, 6, 26, 21, 7),
         contextProvider: () => '  Nearby: Embarcadero\n ',
         modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _CapturingModelClient(
+          return modelClient = _ScriptedModelClient(
             systemPrompt: systemPrompt,
-            firstResponse: _buttonSurfaceResponse,
+            responses: [_buttonSurfaceResponse, _surfaceResponse('s2')],
           );
         },
       );
@@ -192,9 +452,9 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byType(ElevatedButton));
-      await _pumpUntil(tester, () => modelClient.history.length >= 3);
+      await _pumpUntil(tester, () => modelClient.promptLog.length >= 2);
 
-      final prompt = modelClient.history[2].text;
+      final prompt = modelClient.promptLog[1];
       expect(
         prompt,
         startsWith(
@@ -207,43 +467,75 @@ void main() {
   });
 }
 
-Future<void> _waitForHistoryLength(
-  _CapturingModelClient modelClient,
-  int length,
-) async {
-  for (var attempts = 0; attempts < 20; attempts++) {
-    if (modelClient.history.length >= length) return;
+Future<void> _waitFor(bool Function() condition) async {
+  for (var attempts = 0; attempts < 50; attempts++) {
+    if (condition()) return;
     await Future<void>.delayed(Duration.zero);
   }
 
-  fail('Expected at least $length model history entries.');
+  fail('Condition was not met before the wait limit.');
 }
 
 Future<void> _pumpUntil(
   WidgetTester tester,
   bool Function() condition,
 ) async {
-  for (var attempts = 0; attempts < 20; attempts++) {
+  for (var attempts = 0; attempts < 40; attempts++) {
     if (condition()) return;
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
   }
 
   fail('Condition was not met before the pump limit.');
 }
 
-class _CapturingModelClient extends ModelClient {
-  _CapturingModelClient({
+/// A model client that replays scripted responses and records every prompt.
+///
+/// Turns beyond the scripted list answer with a fresh valid surface, so tests
+/// only script the turns they care about.
+class _ScriptedModelClient extends ModelClient {
+  _ScriptedModelClient({
     required super.systemPrompt,
-    this.firstResponse,
+    this.responses = const [],
   });
 
-  final String? firstResponse;
+  final List<String> responses;
+  final promptLog = <String>[];
+  var _turn = 0;
 
   @override
   Stream<String> generateResponse() async* {
-    if (history.length == 1 && firstResponse != null) {
-      yield firstResponse!;
+    promptLog.add(history.last.text);
+    final turn = _turn++;
+    yield turn < responses.length
+        ? responses[turn]
+        : _surfaceResponse('auto-$turn');
+  }
+
+  @override
+  void dispose() {}
+}
+
+/// A model client whose scripted turns can throw mid-stream after yielding
+/// their chunks, to simulate timeouts and truncation on a partial response.
+class _FailingStreamModelClient extends ModelClient {
+  _FailingStreamModelClient({
+    required super.systemPrompt,
+    required this.turns,
+  });
+
+  final List<({List<String> chunks, Exception? error})> turns;
+  final promptLog = <String>[];
+  var _turn = 0;
+
+  @override
+  Stream<String> generateResponse() async* {
+    promptLog.add(history.last.text);
+    final turn = turns[_turn++];
+    for (final chunk in turn.chunks) {
+      yield chunk;
     }
+    final error = turn.error;
+    if (error != null) throw error;
   }
 
   @override
@@ -308,12 +600,31 @@ class _BlockingModelClient extends ModelClient {
   void dispose() {}
 }
 
+String _surfaceResponse(String surfaceId) => _responseFor(
+  surfaceId,
+  components: ['{"id":"root","component":"Text","text":"ok"}'],
+);
+
+String _responseFor(
+  String surfaceId, {
+  required List<String> components,
+}) {
+  return '''
+```json
+[
+  {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"$basicCatalogId","sendDataModel":true}},
+  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[${components.join(',')}]}}
+]
+```
+''';
+}
+
 const _buttonSurfaceResponse =
     '''
 ```json
-{"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"$basicCatalogId"}}
-```
-```json
-{"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"label","action":{"event":{"name":"refresh_departures"}}},{"id":"label","component":"Text","text":"Refresh departures"}]}}
+[
+  {"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"$basicCatalogId","sendDataModel":true}},
+  {"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"label","action":{"event":{"name":"refresh_departures"}}},{"id":"label","component":"Text","text":"Refresh departures"}]}}
+]
 ```
 ''';

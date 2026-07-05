@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/model/model_client.dart';
@@ -27,12 +28,16 @@ class InceptionModelClient extends ModelClient {
     double? temperature,
     int? maxTokens,
     http.Client? httpClient,
+    Duration? connectTimeout,
+    Duration? idleTimeout,
   }) : _model = model ?? _defaultModel,
        _reasoningEffort = reasoningEffort ?? _defaultReasoningEffort,
        _temperature = temperature ?? _defaultTemperature,
        _maxTokens = maxTokens ?? _defaultMaxTokens,
        _apiKey = apiKey ?? _defaultApiKey,
-       _httpClient = httpClient ?? http.Client();
+       _httpClient = httpClient ?? http.Client(),
+       _connectTimeout = connectTimeout ?? _defaultConnectTimeout,
+       _idleTimeout = idleTimeout ?? _defaultIdleTimeout;
 
   static const String _baseUrl = 'https://api.inceptionlabs.ai/v1';
   static const String _defaultModel = 'mercury-2';
@@ -40,6 +45,8 @@ class InceptionModelClient extends ModelClient {
       InceptionReasoningEffort.medium;
   static const double _defaultTemperature = 0.75;
   static const int _defaultMaxTokens = 8192;
+  static const Duration _defaultConnectTimeout = Duration(seconds: 12);
+  static const Duration _defaultIdleTimeout = Duration(seconds: 20);
 
   // API key supplied at build time via
   // `flutter run --dart-define=INCEPTION_API_KEY=...`.
@@ -53,6 +60,8 @@ class InceptionModelClient extends ModelClient {
   final int _maxTokens;
   final String _apiKey;
   final http.Client _httpClient;
+  final Duration _connectTimeout;
+  final Duration _idleTimeout;
 
   @override
   Stream<String> generateResponse() async* {
@@ -87,7 +96,16 @@ class InceptionModelClient extends ModelClient {
             'temperature': _temperature,
           });
 
-    final response = await _httpClient.send(request);
+    final response = await _httpClient
+        .send(request)
+        .timeout(
+          _connectTimeout,
+          onTimeout: () => throw TimeoutException(
+            'No response from Inception within '
+            '${_connectTimeout.inSeconds}s.',
+            _connectTimeout,
+          ),
+        );
     if (response.statusCode >= 400) {
       final body = await response.stream.bytesToString();
       throw InceptionApiException(
@@ -97,8 +115,32 @@ class InceptionModelClient extends ModelClient {
       );
     }
 
-    await for (final delta in _contentDeltasFrom(response.stream)) {
+    final finishReason = _FinishReasonHolder();
+    // The idle timeout wraps the raw byte stream, not the delta generator: a
+    // generator parked on `await for` over a silent stream cannot process
+    // cancellation, so an outer timeout would deadlock instead of erroring.
+    // Erroring the source completes the generator's pending await instead.
+    final bytes = response.stream.timeout(
+      _idleTimeout,
+      onTimeout: (sink) {
+        sink
+          ..addError(
+            TimeoutException(
+              'The Inception stream stalled for '
+              '${_idleTimeout.inSeconds}s.',
+              _idleTimeout,
+            ),
+          )
+          ..close();
+      },
+    );
+
+    await for (final delta in _contentDeltasFrom(bytes, finishReason)) {
       yield delta;
+    }
+
+    if (finishReason.value == 'length') {
+      throw const ModelResponseTruncatedException();
     }
   }
 
@@ -110,7 +152,10 @@ class InceptionModelClient extends ModelClient {
     'content': message.text,
   };
 
-  Stream<String> _contentDeltasFrom(Stream<List<int>> bytes) async* {
+  Stream<String> _contentDeltasFrom(
+    Stream<List<int>> bytes,
+    _FinishReasonHolder finishReason,
+  ) async* {
     final dataLines = <String>[];
 
     await for (final line
@@ -120,7 +165,7 @@ class InceptionModelClient extends ModelClient {
               const LineSplitter(),
             )) {
       if (line.isEmpty) {
-        final delta = _contentDeltaFrom(dataLines.join('\n'));
+        final delta = _contentDeltaFrom(dataLines.join('\n'), finishReason);
         dataLines.clear();
         if (delta == null) continue;
         yield delta;
@@ -133,20 +178,29 @@ class InceptionModelClient extends ModelClient {
     }
 
     if (dataLines.isNotEmpty) {
-      final delta = _contentDeltaFrom(dataLines.join('\n'));
+      final delta = _contentDeltaFrom(dataLines.join('\n'), finishReason);
       if (delta != null) yield delta;
     }
   }
 
-  String? _contentDeltaFrom(String data) {
+  String? _contentDeltaFrom(String data, _FinishReasonHolder finishReason) {
     if (data.isEmpty || data == '[DONE]') return null;
 
-    final decoded = jsonDecode(data) as Map<String, dynamic>;
+    final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(data) as Map<String, dynamic>;
+    } on FormatException {
+      // Skip undecodable SSE payloads instead of failing the whole stream.
+      return null;
+    }
     final choices = decoded['choices'];
     if (choices is! List || choices.isEmpty) return null;
 
     final firstChoice = choices.first;
     if (firstChoice is! Map<String, dynamic>) return null;
+
+    final reason = firstChoice['finish_reason'];
+    if (reason is String && reason.isNotEmpty) finishReason.value = reason;
 
     final delta = firstChoice['delta'];
     if (delta is! Map<String, dynamic>) return null;
@@ -177,6 +231,10 @@ class InceptionModelClient extends ModelClient {
     latestResponse.dispose();
     _httpClient.close();
   }
+}
+
+class _FinishReasonHolder {
+  String? value;
 }
 
 class InceptionConfigurationException implements Exception {

@@ -171,21 +171,24 @@ Location context:
   a station or use a warning TransitNote instead of inventing a current
   location.
 
-Example for "Downtown Berkeley to SFO, leave now" at 9:05:
+Example for "Downtown Berkeley to SFO, leave now" at 9:05 — note the whole
+response is a single fenced json code block holding one JSON array with both
+messages:
 ```json
-{
-  "version": "v0.9",
-  "createSurface": {
-    "surfaceId": "main",
-    "catalogId": "https://a2ui.org/specification/v0_9/basic_catalog.json",
-    "sendDataModel": true
-  }
-}
-{
-  "version": "v0.9",
-  "updateComponents": {
-    "surfaceId": "main",
-    "components": [
+[
+  {
+    "version": "v0.9",
+    "createSurface": {
+      "surfaceId": "s1",
+      "catalogId": "https://a2ui.org/specification/v0_9/basic_catalog.json",
+      "sendDataModel": true
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateComponents": {
+      "surfaceId": "s1",
+      "components": [
       {
         "id": "root",
         "component": "Column",
@@ -240,8 +243,9 @@ Example for "Downtown Berkeley to SFO, leave now" at 9:05:
         "includedType": "cafe",
         "maxResultCount": 4
       }
-    ]
+      ]
+    }
   }
-}
+]
 ```
 ''';
