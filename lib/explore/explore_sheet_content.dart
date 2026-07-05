@@ -427,14 +427,6 @@ class _ExploreIntro extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const ExploreSummaryCard(
-          title: 'Bay Area Explorer',
-          summary:
-              'Pick a quest, ground real places with Google, save the best '
-              'stops, then route the day in Transit.',
-          badge: 'Explore',
-        ),
-        const SizedBox(height: 14),
         Text(
           'TRY EXPLORING',
           style: BayHopText.body(

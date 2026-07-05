@@ -532,7 +532,6 @@ class _TransitIdleContentGenerator {
 
     if (nearest != null && hasItinerary) {
       return TransitIdleContent(
-        headline: 'Ready near ${nearest.stop.name}',
         actions: [
           _routeSavedItinerary(itineraryStops),
           _nearbyDepartures(nearest),
@@ -543,7 +542,6 @@ class _TransitIdleContentGenerator {
 
     if (nearest != null) {
       return TransitIdleContent(
-        headline: 'Ready near ${nearest.stop.name}',
         actions: [
           _nearbyDepartures(nearest),
           _starterRoute,
@@ -554,7 +552,6 @@ class _TransitIdleContentGenerator {
 
     if (hasItinerary) {
       return TransitIdleContent(
-        headline: 'Saved itinerary ready',
         actions: [
           _routeSavedItinerary(itineraryStops),
           _starterDepartures,
@@ -564,8 +561,6 @@ class _TransitIdleContentGenerator {
     }
 
     return const TransitIdleContent(
-      headline: 'Where are you headed?',
-      subhead: 'Ask for trips, live departures, or service status.',
       actions: [
         _starterRoute,
         _starterDepartures,
@@ -611,14 +606,8 @@ class _TransitIdleContentGenerator {
 }
 
 class TransitIdleContent {
-  const TransitIdleContent({
-    required this.headline,
-    required this.actions,
-    this.subhead,
-  });
+  const TransitIdleContent({required this.actions});
 
-  final String headline;
-  final String? subhead;
   final List<TransitIdleAction> actions;
 }
 
@@ -655,39 +644,9 @@ class TransitIdleResult extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subhead = content.subhead;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            const BayHopAiSpark(size: 30),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    content.headline,
-                    style: BayHopText.display(size: 19),
-                  ),
-                  if (subhead != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subhead,
-                      style: BayHopText.body(
-                        size: 13,
-                        color: BayHopColors.muted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
         Text(
           'TRY ASKING',
           style: BayHopText.body(

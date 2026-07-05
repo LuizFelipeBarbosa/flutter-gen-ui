@@ -181,7 +181,7 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     switch (_mode.value) {
       case BayHopMode.transit:
         _transitController.sendMessage(request);
-        _expandSheet(ShellSheet.halfSize);
+        _expandSheet(ShellSheet.midSize);
       case BayHopMode.explore:
         _exploreController.sendMessage(request);
         _expandSheet(ShellSheet.fullSize);
@@ -193,7 +193,7 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
   void _sendTransit(String text) {
     _mode.value = BayHopMode.transit;
     _transitController.sendMessage(text);
-    _expandSheet(ShellSheet.halfSize);
+    _expandSheet(ShellSheet.midSize);
   }
 
   void _openExplore(String query) {
@@ -206,7 +206,7 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     if (_itineraryController.value.isEmpty) return;
     _mode.value = BayHopMode.transit;
     unawaited(_transitController.routeSavedItinerary());
-    _expandSheet(ShellSheet.halfSize);
+    _expandSheet(ShellSheet.midSize);
   }
 
   void _openItinerary() {

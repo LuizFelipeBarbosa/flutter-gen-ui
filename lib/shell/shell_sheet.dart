@@ -22,8 +22,10 @@ class ShellSheet extends StatelessWidget {
   });
 
   /// Snap sizes shared with the shell (send actions animate between them).
+  /// The mid detent stays below half height so it doesn't cover the user's
+  /// location puck on the map.
   static const double minSize = 0.16;
-  static const double halfSize = 0.52;
+  static const double midSize = 0.40;
   static const double fullSize = 0.92;
 
   final DraggableScrollableController sheetController;
@@ -38,11 +40,11 @@ class ShellSheet extends StatelessWidget {
       behavior: const ShellSheetScrollBehavior(),
       child: DraggableScrollableSheet(
         controller: sheetController,
-        initialChildSize: halfSize,
+        initialChildSize: midSize,
         minChildSize: minSize,
         maxChildSize: fullSize,
         snap: true,
-        snapSizes: const [minSize, halfSize, fullSize],
+        snapSizes: const [minSize, midSize, fullSize],
         builder: (context, scrollController) {
           return PointerInterceptor(
             intercepting: kIsWeb,

@@ -34,7 +34,8 @@ void main() {
       await raiseSheet(tester);
 
       expect(find.text('TRY EXPLORING'), findsOneWidget);
-      expect(find.text('Bay Area Explorer'), findsOneWidget);
+      // The intro summary card was removed to keep the compact sheet lean.
+      expect(find.text('Bay Area Explorer'), findsNothing);
 
       final field = tester.widget<TextField>(
         find.byKey(const ValueKey('shell-search-field')),

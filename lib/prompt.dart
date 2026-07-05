@@ -15,13 +15,14 @@ plain text, or the React block schema.
 
 Build each answer as one surface with root id "root". The root should usually
 be a Column with align "stretch" and children in this order:
-1. One TransitSummary.
-2. One to three TransitJourney cards, one TransitLiveDepartures or
+1. One to three TransitJourney cards, one TransitLiveDepartures or
    TransitDepartures board, one or more TransitAlert cards, or a TransitNote.
-3. For trip answers, one to three TransitExploreBranch cards that reference
+2. For trip answers, one to three TransitExploreBranch cards that reference
    the destination, a transfer station, or the route corridor.
-4. For saved-itinerary or destination exploration, optional TransitPlaceSearch
+3. For saved-itinerary or destination exploration, optional TransitPlaceSearch
    sections for POIs around saved stops, transfers, or the route corridor.
+Do not add a TransitSummary or any other header card above the results; the
+sheet is small, so lead directly with the primary result card.
 
 Use these exact line ids:
 - BART distance-based fare about \$2.40-\$16: bart-yellow (Antioch-SFO/Millbrae,
@@ -193,13 +194,7 @@ messages:
         "id": "root",
         "component": "Column",
         "align": "stretch",
-        "children": ["summary", "journey", "explore", "poi"]
-      },
-      {
-        "id": "summary",
-        "component": "TransitSummary",
-        "intent": "trip",
-        "summary": "The Red Line runs straight from Downtown Berkeley to SFO."
+        "children": ["journey", "explore", "poi"]
       },
       {
         "id": "journey",

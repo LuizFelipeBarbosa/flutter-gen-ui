@@ -19,7 +19,8 @@ final CatalogItem transitSummaryItem = CatalogItem(
   name: 'TransitSummary',
   dataSchema: S.object(
     description:
-        'A compact summary for a Bay Area transit result. Use once at the top.',
+        'A compact summary header. Only use when the user explicitly asks '
+        'for a recap; normal answers lead with the primary result card.',
     properties: {
       'intent': S.string(
         description: 'The request type.',
@@ -411,7 +412,7 @@ final Schema _departureSchema = S.object(
 
 const String transitCatalogRules = '''
 Prefer the custom Bay Area transit components over generic cards or text:
-- Use TransitSummary once at the top of each answer.
+- Do not use TransitSummary; lead directly with the primary result card.
 - Use TransitJourney for trip options.
 - Use TransitExploreBranch after trip routes when there is useful destination,
   transfer-station, or route-corridor exploration context.
