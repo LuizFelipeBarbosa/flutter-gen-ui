@@ -6,4 +6,6 @@ export 'map_focus_controller.dart';
 export 'map_pin_icons.dart';
 export 'map_place_overlay.dart';
 export 'map_route_overlay.dart';
+export 'open_meteo_geocoding_client.dart';
+export 'reverse_geocoding_client.dart';
 export 'user_location_controller.dart';

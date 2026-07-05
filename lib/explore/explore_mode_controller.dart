@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:bayhop/conversation.dart';
 import 'package:bayhop/explore/explore_catalog.dart';
+import 'package:bayhop/explore/explore_city.dart';
+import 'package:bayhop/explore/explore_context.dart';
 import 'package:bayhop/explore/explore_prompt.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
@@ -23,12 +25,15 @@ class ExploreModeController extends ChangeNotifier {
     required this._locationListenable,
     required this.itineraryController,
     this.placeOverlayController,
+    this.exploreContext,
+    DateTime Function()? currentTime,
     ModelClient Function({required String systemPrompt})? modelClientBuilder,
   }) {
     session = GenUiSession(
       catalogBuilder: () => _catalog,
       systemPrompt: exploreSystemPrompt,
       contextProvider: _contextForModel,
+      currentTime: currentTime,
       modelClientBuilder: modelClientBuilder ?? InceptionModelClient.new,
     );
 
@@ -36,6 +41,12 @@ class ExploreModeController extends ChangeNotifier {
     // isWaiting, so reading definitions straight from the registry on state
     // changes is deterministic - no stream-event races.
     session.conversationState.addListener(_syncHistoryWithConversation);
+
+    final cityController = exploreContext?.cityController;
+    if (cityController != null) {
+      _lastCityKey = _cityKeyFor(cityController.value);
+      cityController.addListener(_handleCityChanged);
+    }
   }
 
   final ValueListenable<LocationSnapshot> _locationListenable;
@@ -45,7 +56,13 @@ class ExploreModeController extends ChangeNotifier {
   final ItineraryController itineraryController;
   final MapPlaceOverlayController? placeOverlayController;
 
-  late final Catalog _catalog = buildExploreCatalog();
+  /// The live explore context (city, weather, prefs); null keeps the legacy
+  /// location+itinerary context.
+  final ExploreContextController? exploreContext;
+
+  late final Catalog _catalog = buildExploreCatalog(
+    routeOriginProvider: () => _locationListenable.value.fix?.coordinate,
+  );
 
   /// The explore GenUI session; lives as long as the controller.
   late final GenUiSession session;
@@ -54,6 +71,9 @@ class ExploreModeController extends ChangeNotifier {
   int _historyIndex = -1;
   String _latestRequest = '';
   bool _isDisposed = false;
+  bool _isActive = false;
+  String? _lastCityKey;
+  String? _autoOverviewKey;
 
   /// The session state the sheet renders from.
   ValueListenable<GenUiSessionState> get state => session.conversationState;
@@ -87,10 +107,38 @@ class ExploreModeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether explore is the visible mode. Activating triggers the automatic
+  /// overview when the conversation is still empty.
+  bool get isActive => _isActive;
+  set isActive(bool value) {
+    if (_isActive == value) return;
+    _isActive = value;
+    if (value) ensureOverview();
+  }
+
+  /// Auto-generates the personalized overview for the current city when the
+  /// conversation is empty and nothing is in flight.
+  ///
+  /// Fires at most once per city (or once with no city) so a failed overview
+  /// shows its error card instead of retrying in a loop; the user can still
+  /// retry or type a request.
+  void ensureOverview() {
+    final key = _overviewKey();
+    if (_autoOverviewKey == key) return;
+    if (_history.isNotEmpty) {
+      _autoOverviewKey = key;
+      return;
+    }
+    if (state.value.isWaiting) return;
+    _autoOverviewKey = key;
+    sendMessage(_overviewRequestText());
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
     session.conversationState.removeListener(_syncHistoryWithConversation);
+    exploreContext?.cityController.removeListener(_handleCityChanged);
     for (final snapshot in _history) {
       snapshot.dispose();
     }
@@ -99,10 +147,72 @@ class ExploreModeController extends ChangeNotifier {
   }
 
   String _contextForModel() {
+    final context = exploreContext;
     return [
-      _locationContextForModel(),
+      if (context != null)
+        context.toPromptContext()
+      else
+        _locationContextForModel(),
       itineraryController.toPromptContext(),
     ].join(' ');
+  }
+
+  /// Wipes the per-city conversation when the selected city changes: the old
+  /// city's snapshots, surfaces, and model history would only mislead later
+  /// turns. When explore is visible, a fresh overview generates immediately.
+  void _handleCityChanged() {
+    final key = _cityKeyFor(exploreContext?.cityController.value);
+    if (key == _lastCityKey) return;
+    _lastCityKey = key;
+
+    _latestRequest = '';
+    _autoOverviewKey = null;
+    placeOverlayController?.clearSearchResults();
+    _clearAllHistory();
+    notifyListeners();
+
+    // An old-city turn may still be in flight; when it completes it appends
+    // its snapshot AFTER the eager clear above. The reset waits for it in
+    // the send queue, so clearing again in its continuation catches that
+    // trailing snapshot before the fresh overview generates.
+    unawaited(
+      session.resetConversation().then((_) {
+        if (_isDisposed) return;
+        // A newer city change supersedes this continuation.
+        if (_cityKeyFor(exploreContext?.cityController.value) != key) return;
+        _clearAllHistory();
+        notifyListeners();
+        if (_isActive) {
+          _autoOverviewKey = _overviewKey();
+          sendMessage(_overviewRequestText());
+        }
+      }),
+    );
+  }
+
+  void _clearAllHistory() {
+    _historyIndex = -1;
+    _disposeForwardHistory();
+  }
+
+  String _overviewKey() =>
+      _cityKeyFor(exploreContext?.cityController.value) ?? 'no-city';
+
+  String _overviewRequestText() {
+    final city = exploreContext?.cityController.value;
+    if (city == null) {
+      return 'Generate my personalized Explore overview. No city is selected '
+          'yet, so include options asking me to pick a city or use my '
+          'location.';
+    }
+    return 'Generate my personalized Explore overview for '
+        '${city.displayLabel} right now, using my context.';
+  }
+
+  static String? _cityKeyFor(SelectedCity? city) {
+    if (city == null) return null;
+    return '${city.name}|${city.latitude.toStringAsFixed(3)}|'
+        '${city.longitude.toStringAsFixed(3)}';
   }
 
   String _locationContextForModel() {

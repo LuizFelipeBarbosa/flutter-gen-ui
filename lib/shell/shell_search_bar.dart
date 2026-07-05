@@ -1,3 +1,4 @@
+import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_sheet_content.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
@@ -5,6 +6,7 @@ import 'package:bayhop/shell/bayhop_mode.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_sheet_content.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// The one floating search pill over the map.
@@ -21,6 +23,8 @@ class ShellSearchBar extends StatefulWidget {
     required this.onRouteSavedItinerary,
     required this.locationController,
     required this.itineraryController,
+    this.cityListenable,
+    this.onPickCity,
     super.key,
   });
 
@@ -31,6 +35,12 @@ class ShellSearchBar extends StatefulWidget {
   final VoidCallback onRouteSavedItinerary;
   final UserLocationController locationController;
   final ItineraryController? itineraryController;
+
+  /// The selected explore city; drives the explore hint text.
+  final ValueListenable<SelectedCity?>? cityListenable;
+
+  /// Opens the city picker from the explore suggestions dropdown.
+  final VoidCallback? onPickCity;
 
   @override
   State<ShellSearchBar> createState() => _ShellSearchBarState();
@@ -44,6 +54,7 @@ class _ShellSearchBarState extends State<ShellSearchBar> {
     super.initState();
     _focus.addListener(_onChanged);
     widget.controller.addListener(_onChanged);
+    widget.cityListenable?.addListener(_onChanged);
   }
 
   @override
@@ -53,11 +64,16 @@ class _ShellSearchBarState extends State<ShellSearchBar> {
       oldWidget.controller.removeListener(_onChanged);
       widget.controller.addListener(_onChanged);
     }
+    if (oldWidget.cityListenable != widget.cityListenable) {
+      oldWidget.cityListenable?.removeListener(_onChanged);
+      widget.cityListenable?.addListener(_onChanged);
+    }
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onChanged);
+    widget.cityListenable?.removeListener(_onChanged);
     _focus
       ..removeListener(_onChanged)
       ..dispose();
@@ -82,9 +98,12 @@ class _ShellSearchBarState extends State<ShellSearchBar> {
 
   @override
   Widget build(BuildContext context) {
+    final city = widget.cityListenable?.value;
     final hint = widget.mode == BayHopMode.transit
         ? 'Where to?'
-        : 'Explore food, views, vibes…';
+        : city == null
+        ? 'Explore anywhere…'
+        : 'Explore ${city.name}…';
 
     return TextFieldTapRegion(
       child: Column(
@@ -153,7 +172,16 @@ class _ShellSearchBarState extends State<ShellSearchBar> {
                 onPick: _pickAction,
               )
             else
-              _ExploreSuggestions(onPick: _pick),
+              _ExploreSuggestions(
+                onPick: _pick,
+                city: city,
+                onPickCity: widget.onPickCity == null
+                    ? null
+                    : () {
+                        _focus.unfocus();
+                        widget.onPickCity!();
+                      },
+              ),
           ],
         ],
       ),
@@ -233,15 +261,47 @@ class _TransitSuggestions extends StatelessWidget {
 }
 
 class _ExploreSuggestions extends StatelessWidget {
-  const _ExploreSuggestions({required this.onPick});
+  const _ExploreSuggestions({
+    required this.onPick,
+    this.city,
+    this.onPickCity,
+  });
 
   final ValueChanged<String> onPick;
+  final SelectedCity? city;
+  final VoidCallback? onPickCity;
 
   @override
   Widget build(BuildContext context) {
     return _SuggestionsPanel(
       label: 'TRY EXPLORING',
       children: [
+        if (onPickCity != null)
+          ListTile(
+            key: const ValueKey('search-suggestion-pick-city'),
+            dense: true,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+            leading: const Icon(
+              Icons.location_city_rounded,
+              size: 20,
+              color: BayHopColors.aiBlue,
+            ),
+            title: Text(
+              city == null
+                  ? 'Choose a city'
+                  : 'Exploring ${city!.displayLabel}',
+              style: BayHopText.body(size: 14.5, weight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              city == null
+                  ? 'Search any city in the world'
+                  : 'Tap to switch city',
+              style: BayHopText.body(size: 12, color: BayHopColors.muted),
+            ),
+            onTap: onPickCity,
+          ),
         for (final suggestion in exploreStarterSuggestions)
           Material(
             color: Colors.transparent,

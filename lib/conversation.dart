@@ -159,6 +159,32 @@ class GenUiSession {
   /// Forwards a UI event into the live GenUI controller.
   void handleUiEvent(UiEvent event) => _controller.handleUiEvent(event);
 
+  /// Clears the conversation: model history, active surfaces, and state.
+  ///
+  /// Used when the conversation's grounding context changes wholesale (e.g.
+  /// the explore city switches), so stale places, routes, and surfaces can't
+  /// leak into later turns. Runs through the send queue so it never
+  /// interleaves with an in-flight turn, and keeps the session itself alive —
+  /// callers hold on to their catalog, model client, and listeners.
+  Future<void> resetConversation() {
+    final reset = _sendQueue.then((_) async {
+      if (_isDisposed) return;
+      for (final surfaceId in List.of(_controller.activeSurfaceIds)) {
+        _controller.handleMessage(DeleteSurface(surfaceId: surfaceId));
+      }
+      _modelClient.history.clear();
+      _lastMessage = null;
+      _setState((_) => const GenUiSessionState());
+    });
+
+    _sendQueue = reset.catchError((Object error, StackTrace stackTrace) {
+      debugPrint('GenUI reset failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    });
+
+    return reset;
+  }
+
   /// Looks up the render context for a surface by its id.
   ///
   /// Pass the result to a [Surface] widget to render that surface. Surface

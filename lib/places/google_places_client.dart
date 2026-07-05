@@ -63,7 +63,9 @@ class GooglePlacesClient {
       'places.websiteUri,'
       'places.nationalPhoneNumber,'
       'places.currentOpeningHours.openNow,'
-      'places.regularOpeningHours.openNow';
+      'places.regularOpeningHours.openNow,'
+      'places.regularOpeningHours.weekdayDescriptions,'
+      'places.accessibilityOptions';
 
   final http.Client _httpClient;
   final bool _ownsClient;

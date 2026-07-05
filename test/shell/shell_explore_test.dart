@@ -20,27 +20,50 @@ void main() {
   }
 
   group('shell explore mode', () {
-    testWidgets('mode toggle swaps to explore content and hint', (
+    testWidgets('switching to explore auto-generates the overview', (
       tester,
     ) async {
       await setPhoneSize(tester);
-      final harness = ShellHarness();
+      final harness = ShellHarness(
+        exploreResponses: [_summarySurface('s1', 'Overview branch')],
+      );
       addTearDown(harness.dispose);
       await harness.pump(tester);
 
-      expect(find.text('TRY EXPLORING'), findsNothing);
+      expect(harness.exploreModel.promptLog, isEmpty);
 
       await switchToExplore(tester);
-      await raiseSheet(tester);
+      await pumpUntilShell(
+        tester,
+        () => find.text('Overview branch').evaluate().isNotEmpty,
+      );
 
-      expect(find.text('TRY EXPLORING'), findsOneWidget);
-      // The intro summary card was removed to keep the compact sheet lean.
-      expect(find.text('Bay Area Explorer'), findsNothing);
+      expect(harness.exploreModel.promptLog, hasLength(1));
+      final prompt = harness.exploreModel.promptLog.single;
+      expect(
+        prompt,
+        contains('personalized Explore overview for San Francisco, US'),
+      );
+      // The live context travels with the overview request.
+      expect(prompt, contains('City: San Francisco, US'));
+      expect(prompt, contains('Weather in city: 18C rain.'));
+      expect(prompt, contains('Grounding:'));
+
+      // The static intro is only a fallback now; the overview replaced it.
+      await raiseSheet(tester);
+      expect(find.text('TRY EXPLORING'), findsNothing);
 
       final field = tester.widget<TextField>(
         find.byKey(const ValueKey('shell-search-field')),
       );
-      expect(field.decoration!.hintText, 'Explore food, views, vibes…');
+      expect(field.decoration!.hintText, 'Explore San Francisco…');
+
+      // The nav strip leads with the city pill and preferences button.
+      expect(find.byKey(const ValueKey('explore-city-pill')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('explore-tune-button')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('navigation chips send expected prompts', (tester) async {
@@ -51,16 +74,18 @@ void main() {
       await switchToExplore(tester);
       await raiseSheet(tester);
 
-      await tester.tap(find.text('Food'));
+      await tester.tap(find.text('One Shot'));
       await pumpUntilShell(
         tester,
-        () => harness.exploreModel.promptLog.isNotEmpty,
+        () => harness.exploreModel.promptLog.length >= 2,
       );
 
+      // Index 0 is the automatic overview turn.
       expect(
-        harness.exploreModel.promptLog.first,
+        harness.exploreModel.promptLog[1],
         contains(
-          'Request: Explore food stops, snack crawls, and coffee nearby.',
+          'Request: Build a one shot transit-friendly adventure in my '
+          'selected city.',
         ),
       );
       expect(harness.transitModel.promptLog, isEmpty);
@@ -69,39 +94,43 @@ void main() {
     testWidgets('remix chips send current result prompts', (tester) async {
       await setPhoneSize(tester);
       final harness = ShellHarness(
-        exploreResponses: [_summarySurface('s1', 'Nearby branch')],
+        exploreResponses: [
+          _summarySurface('s0', 'Overview branch'),
+          _summarySurface('s1', 'Nearby branch'),
+        ],
       );
       addTearDown(harness.dispose);
       await harness.pump(tester);
       await switchToExplore(tester);
       await raiseSheet(tester);
 
-      await tester.tap(find.text('Nearby'));
+      await tester.tap(find.text('For You'));
       await pumpUntilShell(
         tester,
-        () => find.text('More scenic').evaluate().isNotEmpty,
+        () => find.text('Nearby branch').evaluate().isNotEmpty,
       );
 
-      await tester.ensureVisible(find.text('More scenic'));
-      await tester.tap(find.text('More scenic'));
+      await tester.ensureVisible(find.text('Cheaper'));
+      await tester.tap(find.text('Cheaper'));
       await pumpUntilShell(
         tester,
-        () => harness.exploreModel.promptLog.length >= 2,
+        () => harness.exploreModel.promptLog.length >= 3,
       );
 
-      final prompt = harness.exploreModel.promptLog[1];
+      final prompt = harness.exploreModel.promptLog[2];
       expect(prompt, contains('Remix the current Explore result/request'));
       expect(
         prompt,
-        contains('Find nearby mini adventures and grounded places.'),
+        contains('Show personalized exploration ideas for my selected city.'),
       );
-      expect(prompt, contains('Make it more scenic'));
+      expect(prompt, contains('Make it cheaper'));
     });
 
     testWidgets('back renders an earlier generated surface', (tester) async {
       await setPhoneSize(tester);
       final harness = ShellHarness(
         exploreResponses: [
+          _summarySurface('s0', 'Overview branch'),
           _summarySurface('s1', 'First branch'),
           _summarySurface('s2', 'Second branch'),
         ],
@@ -111,28 +140,19 @@ void main() {
       await switchToExplore(tester);
       await raiseSheet(tester);
 
-      await tester.tap(find.text('Nearby'));
+      await tester.tap(find.text('One Shot'));
       await pumpUntilShell(
         tester,
         () => find.text('First branch').evaluate().isNotEmpty,
       );
 
-      await tester.ensureVisible(find.text('Food'));
-      await tester.tap(find.text('Food'));
+      // Use a chip at the front of the strip so the lazy list never scrolls
+      // and the Back button builds at index 0 as soon as it exists.
+      await tester.tap(find.text('For You'));
       await pumpUntilShell(
         tester,
         () => find.text('Second branch').evaluate().isNotEmpty,
       );
-      // ensureVisible left the lazy chip strip scrolled; slow-drag it back
-      // (no fling) so its first item (the Back button) is rebuilt and fully
-      // on-screen.
-      await tester.timedDrag(
-        find.text('Nearby'),
-        const Offset(400, 0),
-        const Duration(milliseconds: 600),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pump(const Duration(milliseconds: 200));
       await pumpUntilShell(
         tester,
         () => find.byTooltip('Back').evaluate().isNotEmpty,
@@ -145,12 +165,15 @@ void main() {
       expect(find.text('Second branch'), findsNothing);
     });
 
-    testWidgets('ExploreAdventurePlan bulk-adds stops in order', (
+    testWidgets('GeneratedItineraryTimeline bulk-adds stops in order', (
       tester,
     ) async {
       await setPhoneSize(tester);
       final harness = ShellHarness(
-        exploreResponses: [_adventureSurface],
+        exploreResponses: [
+          _summarySurface('s0', 'Overview branch'),
+          _adventureSurface,
+        ],
       );
       addTearDown(harness.dispose);
       await harness.pump(tester);
@@ -160,11 +183,11 @@ void main() {
       await tester.tap(find.text('One Shot'));
       await pumpUntilShell(
         tester,
-        () => find.text('Add all').evaluate().isNotEmpty,
+        () => find.text('Add all stops').evaluate().isNotEmpty,
       );
 
-      await tester.ensureVisible(find.text('Add all'));
-      await tester.tap(find.text('Add all'));
+      await tester.ensureVisible(find.text('Add all stops'));
+      await tester.tap(find.text('Add all stops'));
       await tester.pump();
 
       expect(
@@ -191,7 +214,7 @@ String _summarySurface(String surfaceId, String title) {
 ```json
 [
   {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"$basicCatalogId","sendDataModel":true}},
-  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[{"id":"root","component":"ExploreSummary","title":"$title","summary":"Pick the next branch."}]}}
+  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[{"id":"root","component":"GeneratedExperienceCard","title":"$title","description":"Pick the next branch.","query":"continue"}]}}
 ]
 ```
 ''';
@@ -202,7 +225,7 @@ const _adventureSurface =
 ```json
 [
   {"version":"v0.9","createSurface":{"surfaceId":"adv","catalogId":"$basicCatalogId","sendDataModel":true}},
-  {"version":"v0.9","updateComponents":{"surfaceId":"adv","components":[{"id":"root","component":"ExploreAdventurePlan","title":"One-shot test","summary":"A complete preview.","durationLabel":"3h","priceLabel":"Free","transitHint":"BART + walking","stops":[{"title":"Coffee Stop","category":"Coffee","durationMinutes":30},{"title":"Coffee Stop","category":"Coffee","durationMinutes":30},{"title":"View Stop","category":"Views","durationMinutes":45},{"title":"Museum Stop","category":"Culture","durationMinutes":60}]}]}}
+  {"version":"v0.9","updateComponents":{"surfaceId":"adv","components":[{"id":"root","component":"GeneratedItineraryTimeline","title":"One-shot test","summary":"A complete preview.","durationLabel":"3h","budgetLabel":"Free","transitHint":"BART + walking","stops":[{"title":"Coffee Stop","category":"Coffee","durationMinutes":30},{"title":"Coffee Stop","category":"Coffee","durationMinutes":30},{"title":"View Stop","category":"Views","durationMinutes":45},{"title":"Museum Stop","category":"Culture","durationMinutes":60}]}]}}
 ]
 ```
 ''';

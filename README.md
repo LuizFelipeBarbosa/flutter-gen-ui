@@ -27,12 +27,15 @@ On web, exposed map areas support panning and zooming. The Transit sheet still s
 
 ### 🧭 Explore mode (`lib/explore/explore_sheet_content.dart` + `explore_mode_controller.dart`)
 
-A "Bay Area Explorer" surface that turns a vibe or neighborhood into a transit-friendly mini-adventure:
+A generative, transit-aware experience engine for **any city in the world** — it answers "what can I experience by transit right now, given my context, mood, constraints, and selected city?":
 
-- **Exploration branches** the model suggests to drill into ideas.
-- **Place cards** grounded in **Google Places (New)** — real venues with ratings, price, hours, and photos.
-- **Coordinate-bearing Places results** and saved itinerary stops can appear as Google Map POI markers.
-- A persistent **itinerary** you build by adding places (saved locally via `shared_preferences`). Add buttons flip to a check once a place is saved, the floating badge "hops" to confirm, and the itinerary sheet supports drag-to-reorder, remove-with-undo, and **Route this trip** back in Transit mode.
+- **Auto-generated overview** the moment you open Explore or switch city: a hero card with live weather/local time, context chips, and personalized experience suggestions — each explaining *why* it fits your context.
+- **City picker** (keyless Open-Meteo geocoding) and a **Tune sheet** for interests, budget, walking tolerance, accessibility needs, trip length, mood, and whether you're local / visiting / planning / browsing. Your city and preferences persist.
+- **Grounded cards, honest gaps** — photos, ratings, prices, and hours come from **Google Places (New)**; transit times, transfers, and fares from the **Google Routes API**; weather and city-local time from **Open-Meteo**. Anything the app can't verify renders as an explicit *Unknown* with a per-card confidence badge — the model is forbidden from inventing schedules, fares, or safety facts.
+- **Experience shapes**: one-line transit crawls, no-transfer adventures, rainy-day indoor routes, food crawls, architecture walks, end-of-line adventures, layover plans, hidden gems, family-friendly and accessibility-aware routes, and more.
+- **Transit games** — Transit Bingo, Mystery Station, Route Roulette, Neighborhood Quest, Line Crawl, Trivia, and City Passport, with tappable checkpoints and persisted badges.
+- **Refinement chips** on every result (cheaper, less walking, no transfers, add food, indoor, safer at night…), plus model-generated regeneration actions.
+- A persistent **itinerary** you build by adding places (saved locally via `shared_preferences`). Add buttons flip to a check once a place is saved, the floating badge "hops" to confirm, and the itinerary sheet supports drag-to-reorder, remove-with-undo, and **Route this trip** back in Transit mode. Generated timelines also offer **Start navigation**, which routes the stops in Transit without saving them.
 
 ### ⚙️ Under the hood
 
@@ -257,7 +260,7 @@ lib/
 ├── explore/                  # Explore mode
 │   ├── explore_mode_controller.dart  # explore session + browse-history snapshots
 │   ├── explore_sheet_content.dart    # explore sheet body (chips + generated content)
-│   ├── explore_catalog.dart  #   7 explore components (hero, summary, mosaic, plan, option, place search, note)
+│   ├── explore_catalog.dart  #   10 explore components (hero, chips, experience, story, route preview, timeline, game, info panel, regen actions, place search)
 │   ├── explore_prompt.dart   #   Explore system prompt
 │   ├── explore_widgets.dart  #   explore card widgets (incl. live Places search)
 │   ├── itinerary.dart        #   ItineraryStop model + controller (add/reorder/dedupe)

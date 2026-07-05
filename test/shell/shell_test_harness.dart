@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:bayhop/explore/explore_city.dart';
+import 'package:bayhop/explore/explore_context_store.dart';
+import 'package:bayhop/explore/explore_preferences.dart';
+import 'package:bayhop/explore/game_progress.dart';
+import 'package:bayhop/explore/game_progress_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/explore/itinerary_store.dart';
 import 'package:bayhop/location/location.dart';
@@ -8,9 +13,20 @@ import 'package:bayhop/shell/itinerary_badge.dart';
 import 'package:bayhop/shell_page.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
+import 'package:bayhop/weather/weather.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
+
+/// The city seeded into the explore context store by default, so switching
+/// to explore fires a deterministic auto-overview turn.
+const SelectedCity shellTestCity = SelectedCity(
+  name: 'San Francisco',
+  countryCode: 'US',
+  latitude: 37.7749,
+  longitude: -122.4194,
+  timezone: 'America/Los_Angeles',
+);
 
 /// Shared harness for pumping the map-first shell with injected fakes.
 class ShellHarness {
@@ -19,9 +35,18 @@ class ShellHarness {
     List<ItineraryStop> stops = const [],
     List<String> transitResponses = const [],
     List<String> exploreResponses = const [],
+    bool seedCity = true,
+    SelectedCity? city,
+    ExplorePreferences preferences = const ExplorePreferences(),
+    GameProgressState? gameProgress,
   }) : locationController = UserLocationController() {
     if (location != null) locationController.value = location;
     store = InstantItineraryStore(stops: stops);
+    contextStore = InstantExploreContextStore(
+      city: seedCity ? (city ?? shellTestCity) : null,
+      preferences: preferences,
+    );
+    gameStore = InstantGameProgressStore(state: gameProgress);
     page = BayHopShellPage(
       itineraryStore: store,
       locationController: locationController,
@@ -29,6 +54,11 @@ class ShellHarness {
         client: FakeTransitRouteClient(),
       ),
       currentTime: shellTestNow,
+      forecastClient: FakeForecastClient(),
+      geocodingClient: FakeGeocodingClient(),
+      reverseGeocodingClient: FakeReverseGeocodingClient(),
+      exploreContextStore: contextStore,
+      gameProgressStore: gameStore,
       transitModelClientBuilder: ({required systemPrompt}) {
         return transitModel = ScriptedModelClient(
           systemPrompt: systemPrompt,
@@ -46,6 +76,8 @@ class ShellHarness {
 
   final UserLocationController locationController;
   late final InstantItineraryStore store;
+  late final InstantExploreContextStore contextStore;
+  late final InstantGameProgressStore gameStore;
   late final BayHopShellPage page;
   late ScriptedModelClient transitModel;
   late ScriptedModelClient exploreModel;
@@ -82,6 +114,83 @@ class InstantItineraryStore extends ItineraryStore {
   Future<void> save(List<ItineraryStop> stops) async {
     saveCalls += 1;
   }
+}
+
+/// An explore-context store that loads instantly with a seeded city/prefs.
+class InstantExploreContextStore extends ExploreContextStore {
+  InstantExploreContextStore({
+    this.city,
+    this.preferences = const ExplorePreferences(),
+  });
+
+  final SelectedCity? city;
+  final ExplorePreferences preferences;
+  int saveCalls = 0;
+  StoredExploreContext? lastSaved;
+
+  @override
+  Future<StoredExploreContext?> load() async =>
+      StoredExploreContext(city: city, preferences: preferences);
+
+  @override
+  Future<void> save(StoredExploreContext value) async {
+    saveCalls += 1;
+    lastSaved = value;
+  }
+}
+
+/// A game-progress store that loads instantly with a seeded state.
+class InstantGameProgressStore extends GameProgressStore {
+  InstantGameProgressStore({this.state});
+
+  final GameProgressState? state;
+  int saveCalls = 0;
+  GameProgressState? lastSaved;
+
+  @override
+  Future<GameProgressState?> load() async => state;
+
+  @override
+  Future<void> save(GameProgressState value) async {
+    saveCalls += 1;
+    lastSaved = value;
+  }
+}
+
+/// Fixed weather so explore prompts and hero strips are deterministic.
+class FakeForecastClient extends OpenMeteoForecastClient {
+  @override
+  Future<WeatherSnapshot> fetchCurrent({
+    required double latitude,
+    required double longitude,
+  }) async {
+    return WeatherSnapshot(
+      fetchedAt: shellTestNow(),
+      temperatureC: 18,
+      weatherCode: 61,
+      timezone: 'America/Los_Angeles',
+      utcOffsetSeconds: -25200,
+    );
+  }
+}
+
+/// Returns no cities; tests that need results should subclass.
+class FakeGeocodingClient extends OpenMeteoGeocodingClient {
+  @override
+  Future<List<GeocodedCity>> searchCities(
+    String query, {
+    int count = 8,
+    String language = 'en',
+  }) async => const [];
+}
+
+/// Resolves nothing, exercising the "Your area" fallback path.
+class FakeReverseGeocodingClient extends ReverseGeocodingClient {
+  @override
+  Future<ReverseGeocodedPlace?> lookup({
+    required double latitude,
+    required double longitude,
+  }) async => null;
 }
 
 /// Replays scripted responses and records every prompt.

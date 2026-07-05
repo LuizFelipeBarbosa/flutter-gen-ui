@@ -308,6 +308,52 @@ void main() {
       );
     });
 
+    test(
+      'parses weekday descriptions and wheelchair accessibility and '
+      'round-trips them through toJson',
+      () {
+        final place = PlaceResult.fromJson({
+          'id': 'park-1',
+          'displayName': {'text': 'Dolores Park'},
+          'regularOpeningHours': {
+            'weekdayDescriptions': [
+              'Monday: 6:00 AM – 10:00 PM',
+              'Tuesday: 6:00 AM – 10:00 PM',
+            ],
+          },
+          'accessibilityOptions': {'wheelchairAccessibleEntrance': true},
+        });
+
+        expect(place.weekdayDescriptions, [
+          'Monday: 6:00 AM – 10:00 PM',
+          'Tuesday: 6:00 AM – 10:00 PM',
+        ]);
+        expect(place.wheelchairAccessibleEntrance, isTrue);
+
+        final roundTripped = PlaceResult.fromJson(place.toJson());
+        expect(roundTripped.weekdayDescriptions, place.weekdayDescriptions);
+        expect(
+          roundTripped.wheelchairAccessibleEntrance,
+          place.wheelchairAccessibleEntrance,
+        );
+      },
+    );
+
+    test(
+      'omits weekday descriptions and wheelchair accessibility when absent',
+      () {
+        final place = PlaceResult.fromJson({
+          'id': 'park-2',
+          'displayName': {'text': 'Some Park'},
+        });
+
+        expect(place.weekdayDescriptions, isEmpty);
+        expect(place.wheelchairAccessibleEntrance, isNull);
+        expect(place.toJson(), isNot(contains('regularOpeningHours')));
+        expect(place.toJson(), isNot(contains('accessibilityOptions')));
+      },
+    );
+
     test('builds list data without marker coordinates', () {
       final list = PlaceResultListData.fromResults(
         [

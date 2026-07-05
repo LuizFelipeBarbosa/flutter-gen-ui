@@ -14,6 +14,8 @@ class PlaceResult {
     this.longitude,
     this.types = const [],
     this.photos = const [],
+    this.weekdayDescriptions = const [],
+    this.wheelchairAccessibleEntrance,
   });
 
   factory PlaceResult.fromJson(Map<String, Object?> json) {
@@ -21,6 +23,7 @@ class PlaceResult {
     final currentHours = _map(json['currentOpeningHours']);
     final regularHours = _map(json['regularOpeningHours']);
     final location = _map(json['location']);
+    final accessibilityOptions = _map(json['accessibilityOptions']);
 
     return PlaceResult(
       id: _placeId(json),
@@ -42,6 +45,10 @@ class PlaceResult {
       longitude: _nullableDouble(location['longitude']),
       types: _stringList(json['types']),
       photos: _photoList(json['photos']),
+      weekdayDescriptions: _stringList(regularHours['weekdayDescriptions']),
+      wheelchairAccessibleEntrance: _nullableBool(
+        accessibilityOptions['wheelchairAccessibleEntrance'],
+      ),
     );
   }
 
@@ -59,6 +66,8 @@ class PlaceResult {
   final double? longitude;
   final List<String> types;
   final List<PlacePhoto> photos;
+  final List<String> weekdayDescriptions;
+  final bool? wheelchairAccessibleEntrance;
 
   PlaceResultCardData toCardData() => PlaceResultCardData.fromPlace(this);
 
@@ -81,6 +90,12 @@ class PlaceResult {
       if (types.isNotEmpty) 'types': types,
       if (photos.isNotEmpty)
         'photos': [for (final photo in photos) photo.toJson()],
+      if (weekdayDescriptions.isNotEmpty)
+        'regularOpeningHours': {'weekdayDescriptions': weekdayDescriptions},
+      if (wheelchairAccessibleEntrance != null)
+        'accessibilityOptions': {
+          'wheelchairAccessibleEntrance': wheelchairAccessibleEntrance,
+        },
     };
   }
 }

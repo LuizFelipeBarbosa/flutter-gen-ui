@@ -1,11 +1,21 @@
 import 'dart:async';
 
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/explore/city_search_sheet.dart';
+import 'package:bayhop/explore/explore_city.dart';
+import 'package:bayhop/explore/explore_context.dart';
+import 'package:bayhop/explore/explore_context_scope.dart';
+import 'package:bayhop/explore/explore_context_store.dart';
 import 'package:bayhop/explore/explore_mode_controller.dart';
+import 'package:bayhop/explore/explore_preferences.dart';
 import 'package:bayhop/explore/explore_sheet_content.dart';
+import 'package:bayhop/explore/game_progress.dart';
+import 'package:bayhop/explore/game_progress_scope.dart';
+import 'package:bayhop/explore/game_progress_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/explore/itinerary_store.dart';
+import 'package:bayhop/explore/preferences_sheet.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/shell/bayhop_mode.dart';
 import 'package:bayhop/shell/itinerary_badge.dart';
@@ -17,6 +27,7 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
 import 'package:bayhop/transit/transit_sheet_content.dart';
+import 'package:bayhop/weather/weather.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
@@ -34,6 +45,11 @@ class BayHopShellPage extends StatefulWidget {
     this.exploreModelClientBuilder,
     this.transitPlanner,
     this.currentTime,
+    this.forecastClient,
+    this.geocodingClient,
+    this.reverseGeocodingClient,
+    this.exploreContextStore,
+    this.gameProgressStore,
   });
 
   final ItineraryStore? itineraryStore;
@@ -43,6 +59,21 @@ class BayHopShellPage extends StatefulWidget {
   final TransitModelClientBuilder? exploreModelClientBuilder;
   final SavedItineraryTransitPlanner? transitPlanner;
   final DateTime Function()? currentTime;
+
+  /// Weather source for the explore context; injectable for tests.
+  final OpenMeteoForecastClient? forecastClient;
+
+  /// City search source for the explore city picker; injectable for tests.
+  final OpenMeteoGeocodingClient? geocodingClient;
+
+  /// Coords-to-city fallback for the default explore city.
+  final ReverseGeocodingClient? reverseGeocodingClient;
+
+  /// Persistence for the selected city and explore preferences.
+  final ExploreContextStore? exploreContextStore;
+
+  /// Persistence for game checkpoints and earned badges.
+  final GameProgressStore? gameProgressStore;
 
   @override
   State<BayHopShellPage> createState() => _BayHopShellPageState();
@@ -64,6 +95,28 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     BayHopMode.transit,
   );
 
+  late final SelectedCityController _cityController = SelectedCityController();
+  late final ExplorePreferencesController _preferencesController =
+      ExplorePreferencesController();
+  late final GameProgressController _gameProgressController =
+      GameProgressController(now: widget.currentTime);
+  late final ExploreContextStore _exploreContextStore =
+      widget.exploreContextStore ?? ExploreContextStore();
+  late final GameProgressStore _gameProgressStore =
+      widget.gameProgressStore ?? GameProgressStore();
+  late final OpenMeteoGeocodingClient _geocodingClient =
+      widget.geocodingClient ?? OpenMeteoGeocodingClient();
+  late final bool _ownsGeocodingClient = widget.geocodingClient == null;
+  late final ExploreContextController _exploreContext =
+      ExploreContextController(
+        cityController: _cityController,
+        preferencesController: _preferencesController,
+        locationListenable: _locationController,
+        forecastClient: widget.forecastClient,
+        gameProgress: _gameProgressController,
+        now: widget.currentTime,
+      );
+
   late final TransitModeController _transitController = TransitModeController(
     locationListenable: _locationController,
     itineraryController: _itineraryController,
@@ -72,16 +125,23 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     transitPlanner: widget.transitPlanner,
     currentTime: widget.currentTime,
   );
+  // Listener registration order between _exploreContext and the mode
+  // controller is incidental: both city listeners run in the same
+  // synchronous notification dispatch, and the CITY CHANGED note is only
+  // consumed later by the queued model turn.
   late final ExploreModeController _exploreController = ExploreModeController(
     locationListenable: _locationController,
     itineraryController: _itineraryController,
     placeOverlayController: _placeOverlayController,
+    exploreContext: _exploreContext,
+    currentTime: widget.currentTime,
     modelClientBuilder: widget.exploreModelClientBuilder,
   );
 
   final _textController = TextEditingController();
   final _sheetController = DraggableScrollableController();
   bool _isLoadingItinerary = true;
+  bool _isLoadingExploreState = true;
 
   @override
   void initState() {
@@ -92,7 +152,12 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     _itineraryController
       ..addListener(_persistItinerary)
       ..addListener(_syncSavedItineraryMarkers);
+    _mode.addListener(_syncExploreActive);
+    _cityController.addListener(_persistExploreContext);
+    _preferencesController.addListener(_persistExploreContext);
+    _gameProgressController.addListener(_persistGameProgress);
     unawaited(_loadItinerary());
+    unawaited(_loadExploreState());
   }
 
   @override
@@ -100,11 +165,21 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     _itineraryController
       ..removeListener(_persistItinerary)
       ..removeListener(_syncSavedItineraryMarkers);
+    _mode.removeListener(_syncExploreActive);
+    _cityController.removeListener(_persistExploreContext);
+    _preferencesController.removeListener(_persistExploreContext);
+    _gameProgressController.removeListener(_persistGameProgress);
+    _locationController.removeListener(_defaultCityFromLocation);
     _transitController.dispose();
     _exploreController.dispose();
+    _exploreContext.dispose();
+    _cityController.dispose();
+    _preferencesController.dispose();
+    _gameProgressController.dispose();
     _itineraryController.dispose();
     if (_ownsPlaceOverlayController) _placeOverlayController.dispose();
     if (_ownsLocationController) _locationController.dispose();
+    if (_ownsGeocodingClient) _geocodingClient.close();
     _mapFocusController.dispose();
     _mode.dispose();
     _textController.dispose();
@@ -139,6 +214,110 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
         debugPrintStack(stackTrace: stackTrace);
       }),
     );
+  }
+
+  Future<void> _loadExploreState() async {
+    try {
+      final stored = await _exploreContextStore.load();
+      final games = await _gameProgressStore.load();
+      if (!mounted) return;
+
+      if (games != null) _gameProgressController.restore(games);
+      if (stored != null) {
+        _preferencesController.value = stored.preferences;
+        // An approximate (location-derived) city is a live fallback, not a
+        // user choice — never restore one, so Explore keeps following the
+        // user's actual location until they pick a city explicitly.
+        final storedCity = stored.city;
+        if (storedCity != null && !storedCity.isApproximate) {
+          _cityController.value = storedCity;
+        }
+      }
+    } on Object catch (error, stackTrace) {
+      debugPrint('Failed to load explore state: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    } finally {
+      _isLoadingExploreState = false;
+      // No stored city: derive a default from the user's location once a
+      // fix arrives.
+      if (mounted && _cityController.value == null) {
+        _locationController.addListener(_defaultCityFromLocation);
+        _defaultCityFromLocation();
+      }
+    }
+  }
+
+  void _persistExploreContext() {
+    if (_isLoadingExploreState) return;
+    final city = _cityController.value;
+    unawaited(
+      _exploreContextStore
+          .save(
+            StoredExploreContext(
+              // Approximate cities are re-derived from location each launch.
+              city: (city?.isApproximate ?? false) ? null : city,
+              preferences: _preferencesController.value,
+            ),
+          )
+          .catchError((Object error, StackTrace stackTrace) {
+            debugPrint('Failed to save explore context: $error');
+            debugPrintStack(stackTrace: stackTrace);
+          }),
+    );
+  }
+
+  void _persistGameProgress() {
+    if (_isLoadingExploreState) return;
+    unawaited(
+      _gameProgressStore.save(_gameProgressController.value).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        debugPrint('Failed to save game progress: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }),
+    );
+  }
+
+  bool _isResolvingDefaultCity = false;
+
+  /// Derives the default explore city from the user's fix by reverse
+  /// geocoding, labelling it "Your area" when no city name resolves. Never
+  /// invents a name; with no fix at all the city stays unselected and the
+  /// model asks.
+  void _defaultCityFromLocation() {
+    final fix = _locationController.value.fix;
+    if (fix == null || _cityController.value != null) return;
+    if (_isResolvingDefaultCity) return;
+    _isResolvingDefaultCity = true;
+    _locationController.removeListener(_defaultCityFromLocation);
+
+    unawaited(() async {
+      final client = widget.reverseGeocodingClient ?? ReverseGeocodingClient();
+      try {
+        final place = await client.lookup(
+          latitude: fix.coordinate.latitude,
+          longitude: fix.coordinate.longitude,
+        );
+        if (!mounted || _cityController.value != null) return;
+        _cityController.value = SelectedCity(
+          name: place?.bestCityLabel ?? 'Your area',
+          countryCode: place?.countryCode,
+          latitude: fix.coordinate.latitude,
+          longitude: fix.coordinate.longitude,
+          isApproximate: place?.bestCityLabel == null,
+        );
+      } finally {
+        if (widget.reverseGeocodingClient == null) client.close();
+        _isResolvingDefaultCity = false;
+      }
+    }());
+  }
+
+  void _syncExploreActive() {
+    final isExplore = _mode.value == BayHopMode.explore;
+    _exploreController.isActive = isExplore;
+    if (isExplore) unawaited(_exploreContext.ensureFreshWeather());
   }
 
   void _syncSavedItineraryMarkers() {
@@ -183,6 +362,9 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
         _transitController.sendMessage(request);
         _expandSheet(ShellSheet.midSize);
       case BayHopMode.explore:
+        // Warm the weather cache so the NEXT turn's context stays fresh;
+        // this turn uses whatever is already cached.
+        unawaited(_exploreContext.ensureFreshWeather());
         _exploreController.sendMessage(request);
         _expandSheet(ShellSheet.fullSize);
     }
@@ -209,6 +391,15 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
     _expandSheet(ShellSheet.midSize);
   }
 
+  /// Routes explore-generated stops in Transit mode WITHOUT saving them to
+  /// the itinerary — save and navigate stay orthogonal actions.
+  void _startNavigationStops(List<ItineraryStop> stops) {
+    if (stops.isEmpty) return;
+    _mode.value = BayHopMode.transit;
+    unawaited(_transitController.routeSavedItinerary(stops: stops));
+    _expandSheet(ShellSheet.midSize);
+  }
+
   void _openItinerary() {
     unawaited(
       showItinerarySheet(
@@ -216,6 +407,28 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
         controller: _itineraryController,
         mapFocus: _mapFocusController,
         onRoute: _routeItineraryInTransit,
+      ),
+    );
+  }
+
+  void _openCityPicker() {
+    unawaited(
+      showCitySearchSheet(
+        context,
+        cityController: _cityController,
+        geocodingClient: _geocodingClient,
+        reverseGeocodingClient: widget.reverseGeocodingClient,
+        location: _locationController,
+      ),
+    );
+  }
+
+  void _openPreferences() {
+    unawaited(
+      showExplorePreferencesSheet(
+        context,
+        controller: _preferencesController,
+        gameProgress: _gameProgressController,
       ),
     );
   }
@@ -261,13 +474,20 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
       controller: _placeOverlayController,
       child: ItineraryScope(
         controller: _itineraryController,
-        child: Scaffold(
-          resizeToAvoidBottomInset: false,
-          body: LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= BayHopResponsive.tabletMin;
-              return isWide ? _buildWide(context) : _buildPhone(context);
-            },
+        child: ExploreContextScope(
+          controller: _exploreContext,
+          child: GameProgressScope(
+            controller: _gameProgressController,
+            child: Scaffold(
+              resizeToAvoidBottomInset: false,
+              body: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isWide =
+                      constraints.maxWidth >= BayHopResponsive.tabletMin;
+                  return isWide ? _buildWide(context) : _buildPhone(context);
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -379,6 +599,8 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
               onRouteSavedItinerary: _routeItineraryInTransit,
               locationController: _locationController,
               itineraryController: _itineraryController,
+              cityListenable: _cityController,
+              onPickCity: _openCityPicker,
             );
           },
         );
@@ -418,6 +640,11 @@ class _BayHopShellPageState extends State<BayHopShellPage> {
       controller: _exploreController,
       onSend: _openExplore,
       onViewItinerary: _openItinerary,
+      onStartNavigation: _startNavigationStops,
+      gameProgress: _gameProgressController,
+      cityListenable: _cityController,
+      onEditCity: _openCityPicker,
+      onEditPreferences: _openPreferences,
     );
   }
 }

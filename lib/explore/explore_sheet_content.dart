@@ -1,41 +1,44 @@
+import 'dart:async';
+
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_mode_controller.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
+import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/shell/genui_error_card.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:genui/genui.dart';
 
-/// Starter ideas shown in the intro and the search bar's explore dropdown.
+/// Starter ideas shown in the fallback intro and the search bar's explore
+/// dropdown. City-agnostic: the generated overview normally replaces them.
 const List<ExploreStarterSuggestion> exploreStarterSuggestions = [
   ExploreStarterSuggestion(
     title: 'Surprise me with a transit-friendly mini adventure',
-    placeQuery: 'Lake Merritt Oakland',
   ),
   ExploreStarterSuggestion(
-    title: 'Build a snack quest with views near me',
-    placeQuery: 'Ferry Building San Francisco',
+    title: 'Build a rainy-day indoor route',
   ),
   ExploreStarterSuggestion(
-    title: 'Plan a playful Oakland food crawl',
-    placeQuery: "Swan's Market Oakland",
+    title: 'Plan a food crawl along one transit line',
   ),
   ExploreStarterSuggestion(
-    title: 'Turn Berkeley by BART into a side-quest',
-    placeQuery: 'Berkeley Art Museum and Pacific Film Archive',
+    title: 'Make me a transit game for today',
   ),
 ];
 
 class ExploreStarterSuggestion {
   const ExploreStarterSuggestion({
     required this.title,
-    required this.placeQuery,
+    this.placeQuery,
   });
 
   final String title;
-  final String placeQuery;
+  final String? placeQuery;
 }
 
 /// The explore mode's sheet body: category chips, then the generated content
@@ -48,6 +51,11 @@ class ExploreSheetContent extends StatelessWidget {
     required this.controller,
     required this.onSend,
     this.onViewItinerary,
+    this.onStartNavigation,
+    this.gameProgress,
+    this.cityListenable,
+    this.onEditCity,
+    this.onEditPreferences,
     super.key,
   });
 
@@ -57,12 +65,29 @@ class ExploreSheetContent extends StatelessWidget {
   /// Opens the itinerary sheet from the add-confirmation snackbar.
   final VoidCallback? onViewItinerary;
 
+  /// Routes the given stops in Transit mode without saving them.
+  final void Function(List<ItineraryStop> stops)? onStartNavigation;
+
+  /// Receives game start/check-off events from generated game cards.
+  final GameProgressController? gameProgress;
+
+  /// The selected explore city, shown on the leading city pill.
+  final ValueListenable<SelectedCity?>? cityListenable;
+
+  /// Opens the city picker sheet.
+  final VoidCallback? onEditCity;
+
+  /// Opens the preferences sheet.
+  final VoidCallback? onEditPreferences;
+
   @override
   Widget build(BuildContext context) {
     final sidePadding = BayHopResponsive.sidePaddingFor(context);
     final actionDelegate = ExploreActionDelegate(
       controller.itineraryController,
       onViewItinerary: onViewItinerary,
+      onStartNavigation: onStartNavigation,
+      gameProgress: gameProgress,
     );
 
     return ListenableBuilder(
@@ -76,11 +101,7 @@ class ExploreSheetContent extends StatelessWidget {
               children: [
                 Padding(
                   padding: EdgeInsets.fromLTRB(sidePadding, 4, sidePadding, 8),
-                  child: _ExploreNavigationBar(
-                    canGoBack: controller.canGoBack,
-                    onBack: controller.goBack,
-                    onPrompt: onSend,
-                  ),
+                  child: _buildNavigationBar(),
                 ),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
@@ -112,6 +133,35 @@ class ExploreSheetContent extends StatelessWidget {
               ],
             );
           },
+        );
+      },
+    );
+  }
+}
+
+extension on ExploreSheetContent {
+  Widget _buildNavigationBar() {
+    final cities = cityListenable;
+    if (cities == null) {
+      return _ExploreNavigationBar(
+        canGoBack: controller.canGoBack,
+        onBack: controller.goBack,
+        onPrompt: onSend,
+        onEditCity: onEditCity,
+        onEditPreferences: onEditPreferences,
+      );
+    }
+
+    return ValueListenableBuilder<SelectedCity?>(
+      valueListenable: cities,
+      builder: (context, city, _) {
+        return _ExploreNavigationBar(
+          canGoBack: controller.canGoBack,
+          onBack: controller.goBack,
+          onPrompt: onSend,
+          cityLabel: city?.name,
+          onEditCity: onEditCity,
+          onEditPreferences: onEditPreferences,
         );
       },
     );
@@ -217,26 +267,21 @@ class _ExploreResultWithRemixes extends StatelessWidget {
   }
 }
 
+/// Static fallback for the generated RegenerationActions card, mirroring
+/// the spec's refinement set so every result stays refinable even when the
+/// model omits the card.
 const List<_ExploreRemixItem> _exploreRemixItems = [
   _ExploreRemixItem(
-    label: 'More scenic',
+    label: 'More like this',
     instruction:
-        'Make it more scenic with views, waterfronts, overlooks, parks, or '
-        'memorable visual moments.',
-    icon: Icons.landscape_rounded,
+        'Generate more experiences with the same vibe but new places.',
+    icon: Icons.auto_awesome_rounded,
   ),
   _ExploreRemixItem(
     label: 'Cheaper',
     instruction:
         'Make it cheaper with free or low-cost stops and fewer paid tickets.',
     icon: Icons.savings_rounded,
-  ),
-  _ExploreRemixItem(
-    label: 'Foodier',
-    instruction:
-        'Make it foodier with snacks, cafes, bakeries, markets, or casual '
-        'meal stops.',
-    icon: Icons.restaurant_rounded,
   ),
   _ExploreRemixItem(
     label: 'Less walking',
@@ -246,10 +291,43 @@ const List<_ExploreRemixItem> _exploreRemixItems = [
     icon: Icons.directions_walk_rounded,
   ),
   _ExploreRemixItem(
-    label: 'Surprise twist',
+    label: 'No transfers',
     instruction:
-        'Add one playful surprise twist while keeping the plan practical.',
-    icon: Icons.auto_awesome_rounded,
+        'Rework it to avoid transfers; prefer single-line or single-vehicle '
+        'routes.',
+    icon: Icons.swap_horiz_rounded,
+  ),
+  _ExploreRemixItem(
+    label: 'Add food',
+    instruction:
+        'Add a fitting food or snack stop without derailing the plan.',
+    icon: Icons.restaurant_rounded,
+  ),
+  _ExploreRemixItem(
+    label: 'Indoor',
+    instruction:
+        'Make it indoor-friendly so bad weather does not spoil it.',
+    icon: Icons.umbrella_rounded,
+  ),
+  _ExploreRemixItem(
+    label: 'More scenic',
+    instruction:
+        'Make it more scenic with views, waterfronts, overlooks, parks, or '
+        'memorable visual moments.',
+    icon: Icons.landscape_rounded,
+  ),
+  _ExploreRemixItem(
+    label: 'Adventurous',
+    instruction:
+        'Make it more adventurous with a bolder, less obvious plan.',
+    icon: Icons.explore_rounded,
+  ),
+  _ExploreRemixItem(
+    label: 'Safer at night',
+    instruction:
+        'Optimize for late-night safety: well-lit busy stops, reliable late '
+        'service, and an easy return route.',
+    icon: Icons.nightlight_round,
   ),
 ];
 
@@ -300,8 +378,8 @@ class _ExploreRemixStrip extends StatelessWidget {
 
 String _remixPrompt(_ExploreRemixItem item, String request) {
   final subject = _remixSubject(request);
-  return 'Remix $subject. ${item.instruction} Keep it Bay Area and '
-      'transit-friendly, preserve what still works from the current result, '
+  return 'Remix $subject. ${item.instruction} Keep it transit-friendly for '
+      'the selected city, preserve what still works from the current result, '
       'and render a fresh Explore answer.';
 }
 
@@ -314,13 +392,19 @@ String _remixSubject(String request) {
 const List<_ExploreNavItem> _exploreNavItems = [
   _ExploreNavItem(
     label: 'For You',
-    prompt: 'Show personalized Bay Area exploration ideas for me.',
+    prompt: 'Show personalized exploration ideas for my selected city.',
   ),
   _ExploreNavItem(
     label: 'One Shot',
     prompt:
-        'Build a one shot transit-friendly Bay Area adventure. Preview every '
-        'stop before adding anything to my itinerary.',
+        'Build a one shot transit-friendly adventure in my selected city. '
+        'Preview every stop before adding anything to my itinerary.',
+  ),
+  _ExploreNavItem(
+    label: 'Games',
+    prompt:
+        'Create a transit game for my city: bingo, mystery station, line '
+        'crawl, or a passport challenge.',
   ),
   _ExploreNavItem(
     label: 'Nearby',
@@ -328,11 +412,11 @@ const List<_ExploreNavItem> _exploreNavItems = [
   ),
   _ExploreNavItem(
     label: 'Food',
-    prompt: 'Explore food stops, snack crawls, and coffee nearby.',
+    prompt: 'Explore food stops, snack crawls, and coffee by transit.',
   ),
   _ExploreNavItem(
     label: 'Views',
-    prompt: 'Find scenic Bay Area views and transit-friendly lookout stops.',
+    prompt: 'Find scenic views and transit-friendly lookout stops.',
   ),
   _ExploreNavItem(
     label: 'Culture',
@@ -340,7 +424,7 @@ const List<_ExploreNavItem> _exploreNavItems = [
   ),
   _ExploreNavItem(
     label: 'Outdoors',
-    prompt: 'Explore parks, waterfronts, hikes, and outdoor stops.',
+    prompt: 'Explore parks, waterfronts, walks, and outdoor stops.',
   ),
   _ExploreNavItem(
     label: 'Saved Stops',
@@ -363,31 +447,67 @@ class _ExploreNavigationBar extends StatelessWidget {
     required this.canGoBack,
     required this.onBack,
     required this.onPrompt,
+    this.cityLabel,
+    this.onEditCity,
+    this.onEditPreferences,
   });
 
   final bool canGoBack;
   final VoidCallback onBack;
   final ValueChanged<String> onPrompt;
+  final String? cityLabel;
+  final VoidCallback? onEditCity;
+  final VoidCallback? onEditPreferences;
 
   @override
   Widget build(BuildContext context) {
+    final leading = <Widget>[
+      if (canGoBack)
+        IconButton.filledTonal(
+          tooltip: 'Back',
+          onPressed: onBack,
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+      if (onEditCity != null)
+        ActionChip(
+          key: const ValueKey('explore-city-pill'),
+          avatar: const Icon(
+            Icons.location_city_rounded,
+            size: 16,
+            color: BayHopColors.aiBlue,
+          ),
+          label: Text(cityLabel ?? 'Choose city'),
+          labelStyle: BayHopText.body(
+            size: 13,
+            weight: FontWeight.w700,
+            color: BayHopColors.aiBlue,
+          ),
+          side: const BorderSide(color: Color(0x330091D2)),
+          backgroundColor: const Color(0x140091D2),
+          visualDensity: VisualDensity.compact,
+          onPressed: onEditCity,
+        ),
+      if (onEditPreferences != null)
+        IconButton.filledTonal(
+          key: const ValueKey('explore-tune-button'),
+          tooltip: 'Tune Explore',
+          onPressed: onEditPreferences,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.tune_rounded, size: 18),
+        ),
+    ];
+
     return BayHopEdgeFadeChipStrip(
       child: SizedBox(
         height: 42,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
-          itemCount: _exploreNavItems.length + (canGoBack ? 1 : 0),
+          itemCount: _exploreNavItems.length + leading.length,
           separatorBuilder: (_, _) => const SizedBox(width: 8),
           itemBuilder: (context, index) {
-            if (canGoBack && index == 0) {
-              return IconButton.filledTonal(
-                tooltip: 'Back',
-                onPressed: onBack,
-                icon: const Icon(Icons.arrow_back_rounded),
-              );
-            }
+            if (index < leading.length) return leading[index];
 
-            final item = _exploreNavItems[index - (canGoBack ? 1 : 0)];
+            final item = _exploreNavItems[index - leading.length];
             return ActionChip(
               label: Text(item.label),
               onPressed: () => onPrompt(item.prompt),
@@ -404,6 +524,7 @@ class _ExploreNavigationBar extends StatelessWidget {
     final icon = switch (label) {
       'For You' => Icons.auto_awesome_rounded,
       'One Shot' => Icons.bolt_rounded,
+      'Games' => Icons.videogame_asset_rounded,
       'Nearby' => Icons.near_me_rounded,
       'Food' => Icons.restaurant_rounded,
       'Views' => Icons.landscape_rounded,
@@ -475,15 +596,30 @@ class _ExploreLoadingState extends StatelessWidget {
   }
 }
 
-/// Handles explore-card add actions before they fall through to a new model
-/// turn.
+/// Handles explore-card actions client-side before they fall through to a
+/// new model turn.
+///
+/// Save/share/navigation/game actions never reach the model; branch taps
+/// (open_experience, open_place) and regenerate instructions intentionally
+/// fall through so the session runs a new generation turn.
 class ExploreActionDelegate implements ActionDelegate {
-  const ExploreActionDelegate(this.itinerary, {this.onViewItinerary});
+  const ExploreActionDelegate(
+    this.itinerary, {
+    this.onViewItinerary,
+    this.onStartNavigation,
+    this.gameProgress,
+  });
 
   final ItineraryController itinerary;
 
   /// Opens the itinerary sheet from the add-confirmation snackbar.
   final VoidCallback? onViewItinerary;
+
+  /// Routes the given stops in Transit mode without saving them.
+  final void Function(List<ItineraryStop> stops)? onStartNavigation;
+
+  /// Tracks game starts, checkpoint check-offs, and earned badges.
+  final GameProgressController? gameProgress;
 
   @override
   bool handleEvent(
@@ -497,6 +633,7 @@ class ExploreActionDelegate implements ActionDelegate {
 
     switch (event.name) {
       case 'add_itinerary_stop':
+      case 'save_experience':
         final added = itinerary.addFromAction(_itineraryContext(event.context));
         _showSnackBar(
           context,
@@ -515,9 +652,134 @@ class ExploreActionDelegate implements ActionDelegate {
           withView: result.added > 0,
         );
         return true;
+
+      case 'share':
+        unawaited(
+          Clipboard.setData(ClipboardData(text: _shareText(event.context))),
+        );
+        _showSnackBar(context, 'Copied to clipboard');
+        return true;
+
+      case 'start_navigation':
+        final stops = _navigationStops(event.context);
+        if (stops.isEmpty) {
+          _showSnackBar(context, 'Nothing to navigate to yet');
+        } else {
+          onStartNavigation?.call(stops);
+        }
+        return true;
+
+      case 'game_start':
+        final game = _gameFromContext(event.context);
+        final progress = gameProgress;
+        if (game != null && progress != null) {
+          progress.startGame(game);
+          _showSnackBar(context, 'Game on! Check off stops as you go.');
+        }
+        return true;
+
+      case 'game_check':
+        final progress = gameProgress;
+        final active = progress?.value.active;
+        final title = _contextString(event.context, 'title');
+        if (progress == null || active == null || active.title != title) {
+          _showSnackBar(context, 'Tap Start game first');
+          return true;
+        }
+        // Prefer matching by label: a regenerated card with the same title
+        // may order its checkpoints differently than the active game.
+        var index = _contextInt(event.context, 'index');
+        final label = _contextString(event.context, 'label');
+        if (label != null) {
+          final byLabel = active.checkpoints.indexWhere(
+            (checkpoint) => checkpoint.label == label,
+          );
+          if (byLabel != -1) index = byLabel;
+        }
+        if (index == null) return true;
+        final badge = progress.toggleCheckpoint(index);
+        if (badge != null) {
+          _showSnackBar(context, 'Badge earned: ${badge.label}');
+        }
+        return true;
     }
 
     return false;
+  }
+
+  /// Builds the un-saved route stops for a start_navigation action: either
+  /// the timeline's ordered `stops` list, or a single destination from a
+  /// route preview.
+  List<ItineraryStop> _navigationStops(JsonMap context) {
+    final rawStops = context['stops'];
+    if (rawStops is List) {
+      final contexts = _itineraryContexts(rawStops);
+      return [
+        for (var index = 0; index < contexts.length; index++)
+          ItineraryStop.fromAction(contexts[index], localId: 'nav-$index'),
+      ];
+    }
+
+    final destination = Map<String, Object?>.of(_itineraryContext(context));
+    final destinationLabel = _contextString(context, 'destinationLabel');
+    if (destinationLabel != null) destination['title'] = destinationLabel;
+    final stop = ItineraryStop.fromAction(destination, localId: 'nav-0');
+    if (stop.title == 'Stop' && stop.latitude == null) return const [];
+    return [stop];
+  }
+
+  ActiveGameProgress? _gameFromContext(JsonMap context) {
+    final title = _contextString(context, 'title');
+    final gameType = _contextString(context, 'gameType');
+    final rawCheckpoints = context['checkpoints'];
+    if (title == null || gameType == null || rawCheckpoints is! List) {
+      return null;
+    }
+
+    final checkpoints = <GameCheckpoint>[
+      for (final item in rawCheckpoints)
+        if (item is Map)
+          GameCheckpoint(
+            label: item['label']?.toString() ?? 'Checkpoint',
+            hint: item['hint']?.toString(),
+          ),
+    ];
+    if (checkpoints.isEmpty) return null;
+
+    return ActiveGameProgress(
+      gameType: gameType,
+      title: title,
+      reward: _contextString(context, 'reward'),
+      checkpoints: checkpoints,
+    );
+  }
+
+  String _shareText(JsonMap context) {
+    final parts = <String>[
+      for (final key in const [
+        'title',
+        'theme',
+        'description',
+        'story',
+        'whyRecommended',
+        'placeQuery',
+      ])
+        ?_contextString(context, key),
+    ];
+    if (parts.isEmpty) return 'Found with BayHop Explore';
+    return '${parts.join('\n')}\n— found with BayHop Explore';
+  }
+
+  String? _contextString(JsonMap context, String key) {
+    final value = context[key]?.toString().trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  int? _contextInt(JsonMap context, String key) {
+    final value = context[key];
+    if (value is int) return value;
+    if (value is num) return value.round();
+    return int.tryParse(value?.toString() ?? '');
   }
 
   Map<String, Object?> _itineraryContext(JsonMap context) {

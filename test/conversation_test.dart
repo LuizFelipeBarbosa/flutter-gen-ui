@@ -380,6 +380,65 @@ void main() {
       expect(state.error, isNull);
     });
 
+    test('resetConversation clears history, surfaces, and state', () async {
+      late final _ScriptedModelClient modelClient;
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _ScriptedModelClient(
+            systemPrompt: systemPrompt,
+            responses: [_surfaceResponse('s1'), _surfaceResponse('s1')],
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      await session.sendMessage('Explore Oakland');
+      expect(session.conversationState.value.surfaces, ['s1']);
+      expect(modelClient.history, hasLength(2));
+
+      await session.resetConversation();
+
+      final state = session.conversationState.value;
+      expect(state.surfaces, isEmpty);
+      expect(state.isWaiting, isFalse);
+      expect(state.latestText, isEmpty);
+      expect(state.error, isNull);
+      expect(modelClient.history, isEmpty);
+
+      // A fresh conversation may safely reuse surface ids from before the
+      // reset — nothing stale is left to collide with.
+      await session.sendMessage('Explore Tokyo');
+      expect(session.conversationState.value.surfaces, ['s1']);
+      expect(modelClient.history, hasLength(2));
+    });
+
+    test('resetConversation waits for an in-flight turn', () async {
+      late final _BlockingModelClient modelClient;
+      final session = GenUiSession(
+        modelClientBuilder: ({required systemPrompt}) {
+          return modelClient = _BlockingModelClient(
+            systemPrompt: systemPrompt,
+          );
+        },
+      );
+      addTearDown(session.dispose);
+
+      final send = session.sendMessage('First request');
+      await modelClient.waitForStartedCount(1);
+
+      var resetDone = false;
+      final reset = session.resetConversation().then((_) => resetDone = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(resetDone, isFalse);
+
+      modelClient.completeCurrent(_surfaceResponse('s1'));
+      await send;
+      await reset;
+
+      expect(session.conversationState.value.surfaces, isEmpty);
+      expect(modelClient.history, isEmpty);
+    });
+
     test('serializes back-to-back sends through one model stream', () async {
       late final _BlockingModelClient modelClient;
       final session = GenUiSession(
