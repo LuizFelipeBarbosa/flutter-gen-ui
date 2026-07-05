@@ -671,58 +671,28 @@ class TransitIdleResult extends StatelessWidget {
   }
 }
 
-/// The brief "composing" beat shown while the model streams its surface.
+/// The brief "composing" beat shown while the model streams its surface:
+/// a plain skeleton card, matching the header-less explore loading state.
 class TransitGeneratingResult extends StatelessWidget {
   const TransitGeneratingResult({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const BayHopAiSpark(),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Generating result…',
-                    style: BayHopText.body(size: 15, weight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    'Composing the best view across BART & Muni',
-                    style: BayHopText.body(
-                      size: 12,
-                      color: const Color(0xFF8A929A),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: bayHopCardDecoration(),
-          child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _SkeletonRow(widthFactor: 0.34, height: 13),
-              SizedBox(height: 14),
-              _SkeletonRow(widthFactor: 0.6, height: 42, radius: 11),
-              SizedBox(height: 20),
-              _SkeletonRow(widthFactor: 1, height: 9, radius: 5),
-              SizedBox(height: 9),
-              _SkeletonRow(widthFactor: 0.78, height: 9, radius: 5),
-            ],
-          ),
-        ),
-      ],
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: bayHopCardDecoration(),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SkeletonRow(widthFactor: 0.34, height: 13),
+          SizedBox(height: 14),
+          _SkeletonRow(widthFactor: 0.6, height: 42, radius: 11),
+          SizedBox(height: 20),
+          _SkeletonRow(widthFactor: 1, height: 9, radius: 5),
+          SizedBox(height: 9),
+          _SkeletonRow(widthFactor: 0.78, height: 9, radius: 5),
+        ],
+      ),
     );
   }
 }
