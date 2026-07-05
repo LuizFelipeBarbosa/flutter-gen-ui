@@ -2,6 +2,11 @@ import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 
+/// Beyond this distance the user's current location is not a useful transit
+/// origin (they are planning a remote city), so the plan starts at the first
+/// saved stop instead of forcing an impossible cross-region leg.
+const double _maxCurrentLocationOriginMeters = 100 * 1000;
+
 class SavedItineraryTransitPlanner {
   const SavedItineraryTransitPlanner({
     required this.client,
@@ -28,7 +33,13 @@ class SavedItineraryTransitPlanner {
 
     final segments = <SavedItineraryTransitSegment>[];
     final notes = <String>[];
-    DateTime? nextDeparture = departureTime;
+    // The running departure baseline. When a segment cannot be timed the
+    // baseline simply stops advancing instead of starving later segments:
+    // they are still routed with real Google data for their requested
+    // departure, and a note flags the linkage as an earliest estimate.
+    var nextDeparture = departureTime;
+    var baselineApproximate = false;
+    var plannedFromApproximateBaseline = false;
 
     if (currentLocation == null) {
       notes.add(
@@ -49,7 +60,16 @@ class SavedItineraryTransitPlanner {
                 'data-backed transit time is available.',
           ),
         );
-        nextDeparture = null;
+        baselineApproximate = true;
+      } else if (distanceMetersBetween(currentLocation, destination) >
+          _maxCurrentLocationOriginMeters) {
+        final distanceLabel = formatDistanceMeters(
+          distanceMetersBetween(currentLocation, destination),
+        );
+        notes.add(
+          'Current location is $distanceLabel from ${firstStop.title}, so '
+          'the plan starts at the first saved stop.',
+        );
       } else {
         final segment = await _planSegment(
           fromName: 'Current location',
@@ -59,18 +79,24 @@ class SavedItineraryTransitPlanner {
           departureTime: nextDeparture,
         );
         segments.add(segment);
-        nextDeparture = _nextDepartureAfterTravel(segment, nextDeparture);
+        final departureAfter = _nextDepartureAfterTravel(
+          segment,
+          nextDeparture,
+        );
+        if (departureAfter == null) {
+          baselineApproximate = true;
+        } else {
+          nextDeparture = departureAfter;
+        }
       }
     }
 
     for (var index = 0; index < stops.length - 1; index++) {
       final fromStop = stops[index];
       final toStop = stops[index + 1];
-      if (nextDeparture != null) {
-        nextDeparture = nextDeparture.add(
-          Duration(minutes: fromStop.durationMinutes),
-        );
-      }
+      nextDeparture = nextDeparture.add(
+        Duration(minutes: fromStop.durationMinutes),
+      );
 
       final origin = _coordinateFor(fromStop);
       final destination = _coordinateFor(toStop);
@@ -83,21 +109,11 @@ class SavedItineraryTransitPlanner {
             note: _missingCoordinateNote(fromStop, toStop),
           ),
         );
-        nextDeparture = null;
+        baselineApproximate = true;
         continue;
       }
 
-      if (nextDeparture == null) {
-        segments.add(
-          SavedItineraryTransitSegment.unavailable(
-            fromName: fromStop.title,
-            toName: toStop.title,
-            note: _unknownDepartureNote(fromStop.title, toStop.title),
-          ),
-        );
-        continue;
-      }
-
+      if (baselineApproximate) plannedFromApproximateBaseline = true;
       final segment = await _planSegment(
         fromName: fromStop.title,
         toName: toStop.title,
@@ -106,7 +122,20 @@ class SavedItineraryTransitPlanner {
         departureTime: nextDeparture,
       );
       segments.add(segment);
-      nextDeparture = _nextDepartureAfterTravel(segment, nextDeparture);
+      final departureAfter = _nextDepartureAfterTravel(segment, nextDeparture);
+      if (departureAfter == null) {
+        baselineApproximate = true;
+      } else {
+        nextDeparture = departureAfter;
+      }
+    }
+
+    if (plannedFromApproximateBaseline) {
+      notes.add(
+        'An earlier segment could not be timed, so later departures are '
+        'earliest estimates based on the requested departure shown for each '
+        'segment.',
+      );
     }
 
     final unavailableSegments = segments.where(
@@ -331,11 +360,6 @@ String _missingCoordinateNote(ItineraryStop fromStop, ItineraryStop toStop) {
   ];
   return 'Missing coordinates for ${missing.join(' and ')}; no data-backed '
       'transit time is available.';
-}
-
-String _unknownDepartureNote(String fromName, String toName) {
-  return 'Previous segment timing is unavailable, so no data-backed departure '
-      'time is available for $fromName to $toName.';
 }
 
 DateTime? _nextDepartureAfterTravel(

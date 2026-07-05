@@ -69,6 +69,11 @@ void main() {
         departureTime: DateTime.parse('2026-06-27T10:00:00'),
       );
 
+      const approximateNote =
+          'An earlier segment could not be timed, so later departures are '
+          'earliest estimates based on the requested departure shown for '
+          'each segment.';
+
       expect(plan.status, SavedItineraryTransitPlanStatus.partial);
       expect(
         plan.toStructuredJson(),
@@ -115,16 +120,38 @@ void main() {
             },
             {
               'index': 3,
-              'status': 'unavailable',
+              'status': 'available',
               'from': 'Museum',
               'to': 'Dinner',
-              'component': 'TransitNote',
-              'note':
-                  'Previous segment timing is unavailable, so no '
-                  'data-backed departure time is available for Museum to '
-                  'Dinner.',
+              // The failed segment's requested departure (10:30) plus the
+              // Museum dwell (60 min): the chain recovers with an earliest
+              // estimate instead of starving.
+              'requestedDeparture': '2026-06-27 11:30',
+              'component': 'TransitJourney',
+              'journey': {
+                'recommended': false,
+                'tag': 'Saved itinerary segment 3',
+                'from': 'Museum',
+                'to': 'Dinner',
+                'depart': '11:30',
+                'arrive': '11:40',
+                'duration': 10,
+                'changes': 0,
+                'fare': r'$2.75',
+                'crowd': 'Some seats',
+                'legs': [
+                  {
+                    'type': 'ride',
+                    'line': 'regional-transit',
+                    'from': 'Museum',
+                    'to': 'Dinner',
+                    'mins': 10,
+                  },
+                ],
+              },
             },
           ],
+          'notes': [approximateNote],
         },
       );
     });
@@ -225,7 +252,7 @@ void main() {
     });
 
     test(
-      'does not plan later timed segments after missing coordinates',
+      'recovers timing after missing coordinates with earliest estimates',
       () async {
         final client = _FakeTransitRouteClient();
         final planner = SavedItineraryTransitPlanner(client: client);
@@ -250,18 +277,63 @@ void main() {
         );
 
         expect(plan.status, SavedItineraryTransitPlanStatus.partial);
-        expect(client.requests, hasLength(1));
-        expect(client.requests.single.fromName, 'Current location');
+        // Current location -> Coffee, then Dinner -> Theater; the two legs
+        // touching the coordinate-less Museum stay unavailable.
+        expect(client.requests, hasLength(2));
+        expect(client.requests.first.fromName, 'Current location');
+        expect(client.requests.last.fromName, 'Dinner');
         expect(plan.segments, hasLength(4));
-        expect(plan.segments.last.fromName, 'Dinner');
-        expect(plan.segments.last.toName, 'Theater');
-        expect(plan.segments.last.requestedDepartureTime, isNull);
+        expect(plan.segments.last.available, isTrue);
+        // Arrival at Coffee 10:10 + 60 dwell = 11:10 baseline stalls through
+        // the two untimed legs, + Museum 60 + Dinner 60 dwell = 13:10.
         expect(
-          plan.segments.last.note,
-          contains('Previous segment timing is unavailable'),
+          plan.segments.last.requestedDepartureTime,
+          DateTime.parse('2026-06-27T13:10:00Z'),
+        );
+        expect(
+          plan.notes.single,
+          contains('earliest estimates'),
         );
       },
     );
+
+    test('starts at the first stop when current location is far away',
+        () async {
+      final client = _FakeTransitRouteClient();
+      final planner = SavedItineraryTransitPlanner(client: client);
+
+      final plan = await planner.plan(
+        stops: [
+          _stop(
+            'stop-1',
+            'Praca da Se',
+            latitude: -23.5503,
+            longitude: -46.6339,
+          ),
+          _stop(
+            'stop-2',
+            'Beco do Batman',
+            latitude: -23.5588,
+            longitude: -46.6889,
+          ),
+        ],
+        // San Francisco: ~10,000 km from the Sao Paulo itinerary.
+        currentLocation: const LocationCoordinate(
+          latitude: 37.78,
+          longitude: -122.41,
+        ),
+        departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
+      );
+
+      expect(plan.status, SavedItineraryTransitPlanStatus.available);
+      expect(client.requests, hasLength(1));
+      expect(client.requests.single.fromName, 'Praca da Se');
+      expect(client.requests.single.toName, 'Beco do Batman');
+      expect(
+        plan.notes.single,
+        contains('the plan starts at the first saved stop'),
+      );
+    });
 
     test('returns unavailable notes for planner failures', () async {
       final client = _FakeTransitRouteClient(
