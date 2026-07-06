@@ -20,7 +20,10 @@ class ContextChipRow extends StatelessWidget {
   factory ContextChipRow.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return ContextChipRow(
-      chips: _stringList(json['chips']).take(8).toList(growable: false),
+      chips: json_value
+          .stringList(json['chips'])
+          .take(8)
+          .toList(growable: false),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -81,8 +84,8 @@ class RegenerationAction {
   /// Parses a [RegenerationAction] from JSON.
   factory RegenerationAction.fromJson(JsonMap json) {
     return RegenerationAction(
-      label: _string(json['label']),
-      instruction: _string(json['instruction']),
+      label: json_value.string(json['label']),
+      instruction: json_value.string(json['instruction']),
     );
   }
 
@@ -107,7 +110,7 @@ class RegenerationActions extends StatelessWidget {
     final json = context.data as JsonMap;
     return RegenerationActions(
       actions: [
-        for (final item in _mapList(json['actions']))
+        for (final item in json_value.mapList(json['actions']))
           RegenerationAction.fromJson(item),
       ].take(8).toList(growable: false),
       onAction: (name, actionContext) {
@@ -233,15 +236,18 @@ class ContextInfoPanel extends StatelessWidget {
   factory ContextInfoPanel.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return ContextInfoPanel(
-      weatherLabel: _nullableString(json['weatherLabel']),
-      localTimeLabel: _nullableString(json['localTimeLabel']),
-      dayNote: _nullableString(json['dayNote']),
-      crowdNote: _nullableString(json['crowdNote']),
-      safetyNote: _nullableString(json['safetyNote']),
-      accessibilityNote: _nullableString(json['accessibilityNote']),
-      sources: _stringList(json['sources']).take(4).toList(growable: false),
-      tone: _string(json['tone'], 'info'),
-      text: _nullableString(json['text']),
+      weatherLabel: json_value.nullableString(json['weatherLabel']),
+      localTimeLabel: json_value.nullableString(json['localTimeLabel']),
+      dayNote: json_value.nullableString(json['dayNote']),
+      crowdNote: json_value.nullableString(json['crowdNote']),
+      safetyNote: json_value.nullableString(json['safetyNote']),
+      accessibilityNote: json_value.nullableString(json['accessibilityNote']),
+      sources: json_value
+          .stringList(json['sources'])
+          .take(4)
+          .toList(growable: false),
+      tone: json_value.string(json['tone'], 'info'),
+      text: json_value.nullableString(json['text']),
     );
   }
 
@@ -427,17 +433,3 @@ String _formatLocalDayTime(DateTime time) {
   final minute = time.minute.toString().padLeft(2, '0');
   return '${_weekdayAbbreviations[time.weekday - 1]} $hour:$minute';
 }
-
-String _string(Object? value, [String fallback = '']) =>
-    json_value.string(value, fallback);
-
-String? _nullableString(Object? value) => json_value.nullableString(value);
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value) ?_nullableString(item),
-  ];
-}
-
-List<JsonMap> _mapList(Object? value) => json_value.mapList(value);

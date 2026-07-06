@@ -1,3 +1,4 @@
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:flutter/foundation.dart';
 
 /// The user's rough budget preference for Explore suggestions.
@@ -83,16 +84,18 @@ class ExplorePreferences {
   /// their default.
   factory ExplorePreferences.fromJson(Map<String, Object?> json) {
     return ExplorePreferences(
-      interests: _stringList(json['interests']),
+      interests: json_util.trimmedStringList(json['interests']),
       budget: _enumByName(
         json['budget'],
         ExploreBudget.values,
         ExploreBudget.any,
       ),
       walking: _nullableEnumByName(json['walking'], ExploreWalking.values),
-      accessibilityNeeds: _stringList(json['accessibilityNeeds']),
-      durationTarget: _string(json['durationTarget']),
-      mood: _string(json['mood']),
+      accessibilityNeeds: json_util.trimmedStringList(
+        json['accessibilityNeeds'],
+      ),
+      durationTarget: json_util.nullableTrimmedString(json['durationTarget']),
+      mood: json_util.nullableTrimmedString(json['mood']),
       userModeOverride: _nullableEnumByName(
         json['userModeOverride'],
         ExploreUserMode.values,
@@ -198,19 +201,8 @@ class ExplorePreferencesController extends ValueNotifier<ExplorePreferences> {
   ExplorePreferencesController([super.value = const ExplorePreferences()]);
 }
 
-String? _string(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return [for (final item in value) ?_string(item)];
-}
-
 T _enumByName<T extends Enum>(Object? value, List<T> values, T fallback) {
-  final name = _string(value);
+  final name = json_util.nullableTrimmedString(value);
   if (name == null) return fallback;
   for (final candidate in values) {
     if (candidate.name == name) return candidate;
@@ -219,7 +211,7 @@ T _enumByName<T extends Enum>(Object? value, List<T> values, T fallback) {
 }
 
 T? _nullableEnumByName<T extends Enum>(Object? value, List<T> values) {
-  final name = _string(value);
+  final name = json_util.nullableTrimmedString(value);
   if (name == null) return null;
   for (final candidate in values) {
     if (candidate.name == name) return candidate;

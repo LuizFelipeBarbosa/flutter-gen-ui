@@ -71,7 +71,10 @@ class TransitRoutePreview extends StatefulWidget {
         'Destination',
       ),
       destinationQuery: json_value.nullableString(json['destinationQuery']),
-      modes: _stringList(json['modes']).take(4).toList(growable: false),
+      modes: json_value
+          .stringList(json['modes'])
+          .take(4)
+          .toList(growable: false),
       transfers: json_value.string(json['transfers'], 'unknown'),
       travelTimeLabel: json_value.string(json['travelTimeLabel'], 'unknown'),
       walkingTimeLabel: json_value.string(
@@ -1076,11 +1079,4 @@ String _typeLabel(String type) {
       .where((word) => word.isNotEmpty)
       .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
   return words.join(' ');
-}
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value) ?json_value.nullableString(item),
-  ];
 }

@@ -1,3 +1,4 @@
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:flutter/foundation.dart';
 
 /// A city selected as the anchor for Explore mode, sourced from search,
@@ -19,9 +20,9 @@ class SelectedCity {
   /// Throws a [FormatException] when `name`, `latitude`, or `longitude` is
   /// missing. Use [tryParse] for a null-safe alternative.
   factory SelectedCity.fromJson(Map<String, Object?> json) {
-    final name = _string(json['name']);
-    final latitude = _double(json['latitude']);
-    final longitude = _double(json['longitude']);
+    final name = json_util.nullableTrimmedString(json['name']);
+    final latitude = json_util.nullableDouble(json['latitude']);
+    final longitude = json_util.nullableDouble(json['longitude']);
     if (name == null || latitude == null || longitude == null) {
       throw const FormatException(
         'Selected city requires name, latitude, and longitude',
@@ -32,10 +33,10 @@ class SelectedCity {
       name: name,
       latitude: latitude,
       longitude: longitude,
-      admin1: _string(json['admin1']),
-      country: _string(json['country']),
-      countryCode: _string(json['countryCode']),
-      timezone: _string(json['timezone']),
+      admin1: json_util.nullableTrimmedString(json['admin1']),
+      country: json_util.nullableTrimmedString(json['country']),
+      countryCode: json_util.nullableTrimmedString(json['countryCode']),
+      timezone: json_util.nullableTrimmedString(json['timezone']),
       isApproximate: json['isApproximate'] == true,
     );
   }
@@ -116,17 +117,4 @@ class SelectedCity {
 class SelectedCityController extends ValueNotifier<SelectedCity?> {
   /// Creates a controller, optionally seeded with [value].
   SelectedCityController([super.value]);
-}
-
-String? _string(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
-double? _double(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
 }

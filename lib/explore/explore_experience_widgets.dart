@@ -32,12 +32,15 @@ class ExploreHeroCard extends StatefulWidget {
   factory ExploreHeroCard.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return ExploreHeroCard(
-      city: _string(json['city'], 'Your city'),
-      theme: _string(json['theme']),
-      greeting: _nullableString(json['greeting']),
-      contextLine: _nullableString(json['contextLine']),
-      badges: _stringList(json['badges']).take(4).toList(growable: false),
-      placeQuery: _nullableString(json['placeQuery']),
+      city: json_value.string(json['city'], 'Your city'),
+      theme: json_value.string(json['theme']),
+      greeting: json_value.nullableString(json['greeting']),
+      contextLine: json_value.nullableString(json['contextLine']),
+      badges: json_value
+          .stringList(json['badges'])
+          .take(4)
+          .toList(growable: false),
+      placeQuery: json_value.nullableString(json['placeQuery']),
     );
   }
 
@@ -428,19 +431,19 @@ class GeneratedExperienceCard extends StatefulWidget {
   factory GeneratedExperienceCard.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return GeneratedExperienceCard(
-      title: _string(json['title'], 'Experience'),
-      description: _string(json['description']),
-      query: _string(json['query']),
-      theme: _nullableString(json['theme']),
-      whyRecommended: _nullableString(json['whyRecommended']),
-      durationLabel: _nullableString(json['durationLabel']),
-      transitDifficulty: _nullableString(json['transitDifficulty']),
-      walkingLabel: _nullableString(json['walkingLabel']),
-      budgetLabel: _nullableString(json['budgetLabel']),
-      bestTime: _nullableString(json['bestTime']),
-      confidence: _string(json['confidence'], 'estimated'),
-      placeQuery: _nullableString(json['placeQuery']),
-      actionName: _string(json['actionName'], 'open_experience'),
+      title: json_value.string(json['title'], 'Experience'),
+      description: json_value.string(json['description']),
+      query: json_value.string(json['query']),
+      theme: json_value.nullableString(json['theme']),
+      whyRecommended: json_value.nullableString(json['whyRecommended']),
+      durationLabel: json_value.nullableString(json['durationLabel']),
+      transitDifficulty: json_value.nullableString(json['transitDifficulty']),
+      walkingLabel: json_value.nullableString(json['walkingLabel']),
+      budgetLabel: json_value.nullableString(json['budgetLabel']),
+      bestTime: json_value.nullableString(json['bestTime']),
+      confidence: json_value.string(json['confidence'], 'estimated'),
+      placeQuery: json_value.nullableString(json['placeQuery']),
+      actionName: json_value.string(json['actionName'], 'open_experience'),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -764,18 +767,21 @@ class PlaceStoryCard extends StatefulWidget {
   factory PlaceStoryCard.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return PlaceStoryCard(
-      title: _string(json['title'], 'Place'),
-      placeQuery: _string(json['placeQuery']),
-      story: _string(json['story']),
-      whatToNotice: _nullableString(json['whatToNotice']),
-      whoWouldLikeIt: _nullableString(json['whoWouldLikeIt']),
-      nearestStop: _nullableString(json['nearestStop']),
-      weatherFit: _nullableString(json['weatherFit']),
-      nearbyPairings: _stringList(
-        json['nearbyPairings'],
-      ).take(3).toList(growable: false),
-      budgetLabel: _nullableString(json['budgetLabel']),
-      confidence: _string(json['confidence'], 'estimated'),
+      title: json_value.string(json['title'], 'Place'),
+      placeQuery: json_value.string(json['placeQuery']),
+      story: json_value.string(json['story']),
+      whatToNotice: json_value.nullableString(json['whatToNotice']),
+      whoWouldLikeIt: json_value.nullableString(json['whoWouldLikeIt']),
+      nearestStop: json_value.nullableString(json['nearestStop']),
+      weatherFit: json_value.nullableString(json['weatherFit']),
+      nearbyPairings: json_value
+          .stringList(
+            json['nearbyPairings'],
+          )
+          .take(3)
+          .toList(growable: false),
+      budgetLabel: json_value.nullableString(json['budgetLabel']),
+      confidence: json_value.string(json['confidence'], 'estimated'),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -1187,16 +1193,4 @@ String _typeLabel(String type) {
       .where((word) => word.isNotEmpty)
       .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
   return words.join(' ');
-}
-
-String _string(Object? value, [String fallback = '']) =>
-    json_value.string(value, fallback);
-
-String? _nullableString(Object? value) => json_value.nullableString(value);
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value) ?_nullableString(item),
-  ];
 }

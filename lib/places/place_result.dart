@@ -47,9 +47,11 @@ class PlaceResult {
           json_util.nullableBoolean(regularHours['openNow']),
       latitude: json_util.nullableDouble(location['latitude']),
       longitude: json_util.nullableDouble(location['longitude']),
-      types: _stringList(json['types']),
+      types: json_util.trimmedStringList(json['types']),
       photos: _photoList(json['photos']),
-      weekdayDescriptions: _stringList(regularHours['weekdayDescriptions']),
+      weekdayDescriptions: json_util.trimmedStringList(
+        regularHours['weekdayDescriptions'],
+      ),
       wheelchairAccessibleEntrance: json_util.nullableBoolean(
         accessibilityOptions['wheelchairAccessibleEntrance'],
       ),
@@ -295,23 +297,10 @@ String _placeId(Map<String, Object?> json) {
       'place';
 }
 
-
-
 Uri? _nullableUri(Object? value) {
   final text = json_util.nullableTrimmedString(value);
   if (text == null) return null;
   return Uri.tryParse(text);
-}
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-
-  final labels = <String>[];
-  for (final item in value) {
-    final label = json_util.nullableTrimmedString(item);
-    if (label != null) labels.add(label);
-  }
-  return labels;
 }
 
 List<PlacePhoto> _photoList(Object? value) {

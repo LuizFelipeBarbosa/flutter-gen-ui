@@ -1,4 +1,5 @@
 import 'package:bayhop/places/places.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:flutter/foundation.dart';
 
 class ItineraryStop {
@@ -39,40 +40,48 @@ class ItineraryStop {
   }) {
     return ItineraryStop(
       localId: localId,
-      placeId: _string(context['placeId']) ?? _string(context['id']),
+      placeId:
+          json_util.nullableTrimmedString(context['placeId']) ??
+          json_util.nullableTrimmedString(context['id']),
       title:
-          _string(context['title']) ??
-          _string(context['displayName']) ??
+          json_util.nullableTrimmedString(context['title']) ??
+          json_util.nullableTrimmedString(context['displayName']) ??
           'Stop',
       address:
-          _string(context['address']) ?? _string(context['formattedAddress']),
-      category: _string(context['category']),
-      durationMinutes: _int(context['durationMinutes'], fallback: 60),
-      latitude: _double(context['latitude']),
-      longitude: _double(context['longitude']),
+          json_util.nullableTrimmedString(context['address']) ??
+          json_util.nullableTrimmedString(context['formattedAddress']),
+      category: json_util.nullableTrimmedString(context['category']),
+      durationMinutes: json_util.integer(
+        context['durationMinutes'],
+        fallback: 60,
+      ),
+      latitude: json_util.nullableDouble(context['latitude']),
+      longitude: json_util.nullableDouble(context['longitude']),
       googleMapsUri: _uri(context['googleMapsUri']),
-      notes: _string(context['notes']),
+      notes: json_util.nullableTrimmedString(context['notes']),
     );
   }
 
   factory ItineraryStop.fromJson(Map<String, Object?> json) {
-    final localId = _string(json['localId']) ?? _string(json['id']);
-    final title = _string(json['title']);
+    final localId =
+        json_util.nullableTrimmedString(json['localId']) ??
+        json_util.nullableTrimmedString(json['id']);
+    final title = json_util.nullableTrimmedString(json['title']);
     if (localId == null || title == null) {
       throw const FormatException('Itinerary stop requires localId and title');
     }
 
     return ItineraryStop(
       localId: localId,
-      placeId: _string(json['placeId']),
+      placeId: json_util.nullableTrimmedString(json['placeId']),
       title: title,
-      address: _string(json['address']),
-      category: _string(json['category']),
-      durationMinutes: _int(json['durationMinutes'], fallback: 60),
-      latitude: _double(json['latitude']),
-      longitude: _double(json['longitude']),
+      address: json_util.nullableTrimmedString(json['address']),
+      category: json_util.nullableTrimmedString(json['category']),
+      durationMinutes: json_util.integer(json['durationMinutes'], fallback: 60),
+      latitude: json_util.nullableDouble(json['latitude']),
+      longitude: json_util.nullableDouble(json['longitude']),
       googleMapsUri: _uri(json['googleMapsUri']),
-      notes: _string(json['notes']),
+      notes: json_util.nullableTrimmedString(json['notes']),
     );
   }
 
@@ -365,28 +374,8 @@ String _typeLabel(String type) {
   return words.join(' ');
 }
 
-String? _string(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
-int _int(Object? value, {required int fallback}) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value) ?? fallback;
-  return fallback;
-}
-
-double? _double(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
 Uri? _uri(Object? value) {
-  final text = _string(value);
+  final text = json_util.nullableTrimmedString(value);
   if (text == null) return null;
   return Uri.tryParse(text);
 }

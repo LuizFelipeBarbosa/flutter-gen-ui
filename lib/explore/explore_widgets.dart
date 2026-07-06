@@ -7,6 +7,7 @@ import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
@@ -145,14 +146,17 @@ class ExplorerOptionCard extends StatefulWidget {
   factory ExplorerOptionCard.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return ExplorerOptionCard(
-      title: _string(json['title'], 'Explore option'),
-      subtitle: _string(json['subtitle']),
-      description: _string(json['description']),
+      title: json_value.trimmedString(json['title'], 'Explore option'),
+      subtitle: json_value.trimmedString(json['subtitle']),
+      description: json_value.trimmedString(json['description']),
       badge: _nullableString(json['badge']),
-      query: _string(json['query']),
-      actionName: _string(json['actionName'], 'explore_option'),
+      query: json_value.trimmedString(json['query']),
+      actionName: json_value.trimmedString(
+        json['actionName'],
+        'explore_option',
+      ),
       category: _nullableString(json['category']),
-      durationMinutes: _nullableInt(json['durationMinutes']),
+      durationMinutes: json_value.nullableInteger(json['durationMinutes']),
       distanceLabel: _nullableString(json['distanceLabel']),
       priceLabel: _nullableString(json['priceLabel']),
       imageUrl: _nullableString(json['imageUrl']),
@@ -505,14 +509,16 @@ class ExplorePlaceSearch extends StatefulWidget {
   factory ExplorePlaceSearch.fromContext(CatalogItemContext context) {
     final json = context.data as JsonMap;
     return ExplorePlaceSearch(
-      title: _string(json['title'], 'Places'),
-      query: _string(json['query']),
+      title: json_value.trimmedString(json['title'], 'Places'),
+      query: json_value.trimmedString(json['query']),
       layout: _placeSearchLayout(json['layout']),
       includedType: _nullableString(json['includedType']),
       latitude: _nullableDouble(json['latitude']),
       longitude: _nullableDouble(json['longitude']),
       radiusMeters: _nullableDouble(json['radiusMeters']),
-      maxResultCount: _int(json['maxResultCount'], fallback: 4).clamp(1, 8),
+      maxResultCount: json_value
+          .integer(json['maxResultCount'], fallback: 4)
+          .clamp(1, 8),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -1339,8 +1345,8 @@ class ExploreNoteCard extends StatelessWidget {
 
   factory ExploreNoteCard.fromJson(JsonMap json) {
     return ExploreNoteCard(
-      text: _string(json['text']),
-      tone: _string(json['tone']) == 'warning'
+      text: json_value.trimmedString(json['text']),
+      tone: json_value.trimmedString(json['tone']) == 'warning'
           ? ExploreNoteTone.warning
           : ExploreNoteTone.neutral,
     );
@@ -1485,27 +1491,9 @@ String? _usableImageUrl(String? value) {
   return text;
 }
 
-String _string(Object? value, [String fallback = '']) {
-  if (value == null) return fallback;
-  final text = value.toString().trim();
-  return text.isEmpty ? fallback : text;
-}
-
 String? _nullableString(Object? value) {
-  final text = _string(value);
+  final text = json_value.trimmedString(value);
   return text.isEmpty ? null : text;
-}
-
-int _int(Object? value, {required int fallback}) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value) ?? fallback;
-  return fallback;
-}
-
-int? _nullableInt(Object? value) {
-  if (value == null) return null;
-  return _int(value, fallback: 0);
 }
 
 double? _nullableDouble(Object? value) {

@@ -61,7 +61,10 @@ class InteractiveGameCard extends StatelessWidget {
       gameType: json_value.string(json['gameType'], 'transit_bingo'),
       title: json_value.string(json['title'], 'Game'),
       description: json_value.nullableString(json['description']),
-      rules: _stringList(json['rules']).take(5).toList(growable: false),
+      rules: json_value
+          .stringList(json['rules'])
+          .take(5)
+          .toList(growable: false),
       checkpoints: [
         for (final item in json_value.mapList(json['checkpoints']))
           GameCheckpointDraft.fromJson(item),
@@ -424,11 +427,4 @@ String _titleCase(String value) {
       .where((word) => word.isNotEmpty)
       .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
   return words.isEmpty ? 'Game' : words.join(' ');
-}
-
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value) ?json_value.nullableString(item),
-  ];
 }

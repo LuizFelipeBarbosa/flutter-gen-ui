@@ -94,6 +94,18 @@ bool boolean(Object? value, {required bool fallback}) {
   return fallback;
 }
 
+/// Non-null strings from a JSON list, dropping null and empty entries.
+List<String> stringList(Object? value) {
+  if (value is! List) return const [];
+  return [for (final item in value) ?nullableString(item)];
+}
+
+/// Like [stringList], but trims each entry before the empty check.
+List<String> trimmedStringList(Object? value) {
+  if (value is! List) return const [];
+  return [for (final item in value) ?nullableTrimmedString(item)];
+}
+
 bool? nullableBoolean(Object? value) {
   if (value is bool) return value;
   if (value is String) {

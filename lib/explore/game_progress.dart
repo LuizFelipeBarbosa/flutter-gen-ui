@@ -1,3 +1,4 @@
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:flutter/foundation.dart';
 
 /// A single step of an active Explore-mode game (e.g. a Transit Bingo
@@ -14,8 +15,8 @@ class GameCheckpoint {
   /// defaults rather than throwing.
   factory GameCheckpoint.fromJson(Map<String, Object?> json) {
     return GameCheckpoint(
-      label: _string(json['label']) ?? '',
-      hint: _string(json['hint']),
+      label: json_util.nullableTrimmedString(json['label']) ?? '',
+      hint: json_util.nullableTrimmedString(json['hint']),
       done: json['done'] == true,
     );
   }
@@ -55,7 +56,7 @@ class ActiveGameProgress {
   /// Throws a [FormatException] when `title` or `checkpoints` is missing.
   /// Use [tryParse] for a null-safe alternative.
   factory ActiveGameProgress.fromJson(Map<String, Object?> json) {
-    final title = _string(json['title']);
+    final title = json_util.nullableTrimmedString(json['title']);
     if (title == null || json['checkpoints'] == null) {
       throw const FormatException(
         'Active game progress requires a title and checkpoints',
@@ -63,11 +64,11 @@ class ActiveGameProgress {
     }
 
     return ActiveGameProgress(
-      gameType: _string(json['gameType']) ?? '',
+      gameType: json_util.nullableTrimmedString(json['gameType']) ?? '',
       title: title,
       checkpoints: _checkpointsFromJson(json['checkpoints']),
-      reward: _string(json['reward']),
-      city: _string(json['city']),
+      reward: json_util.nullableTrimmedString(json['reward']),
+      city: json_util.nullableTrimmedString(json['city']),
     );
   }
 
@@ -136,8 +137,8 @@ class EarnedBadge {
   /// Throws a [FormatException] when `label`, `gameType`, or `earnedAt` is
   /// missing or unparsable. Use [tryParse] for a null-safe alternative.
   factory EarnedBadge.fromJson(Map<String, Object?> json) {
-    final label = _string(json['label']);
-    final gameType = _string(json['gameType']);
+    final label = json_util.nullableTrimmedString(json['label']);
+    final gameType = json_util.nullableTrimmedString(json['gameType']);
     final earnedAt = _dateTime(json['earnedAt']);
     if (label == null || gameType == null || earnedAt == null) {
       throw const FormatException(
@@ -149,7 +150,7 @@ class EarnedBadge {
       label: label,
       gameType: gameType,
       earnedAt: earnedAt,
-      city: _string(json['city']),
+      city: json_util.nullableTrimmedString(json['city']),
     );
   }
 
@@ -316,14 +317,8 @@ class GameProgressController extends ValueNotifier<GameProgressState> {
   }
 }
 
-String? _string(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
 DateTime? _dateTime(Object? value) {
-  final text = _string(value);
+  final text = json_util.nullableTrimmedString(value);
   if (text == null) return null;
   return DateTime.tryParse(text);
 }

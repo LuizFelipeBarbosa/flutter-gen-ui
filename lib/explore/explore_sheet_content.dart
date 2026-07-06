@@ -273,8 +273,7 @@ class _ExploreResultWithRemixes extends StatelessWidget {
 const List<_ExploreRemixItem> _exploreRemixItems = [
   _ExploreRemixItem(
     label: 'More like this',
-    instruction:
-        'Generate more experiences with the same vibe but new places.',
+    instruction: 'Generate more experiences with the same vibe but new places.',
     icon: Icons.auto_awesome_rounded,
   ),
   _ExploreRemixItem(
@@ -299,14 +298,12 @@ const List<_ExploreRemixItem> _exploreRemixItems = [
   ),
   _ExploreRemixItem(
     label: 'Add food',
-    instruction:
-        'Add a fitting food or snack stop without derailing the plan.',
+    instruction: 'Add a fitting food or snack stop without derailing the plan.',
     icon: Icons.restaurant_rounded,
   ),
   _ExploreRemixItem(
     label: 'Indoor',
-    instruction:
-        'Make it indoor-friendly so bad weather does not spoil it.',
+    instruction: 'Make it indoor-friendly so bad weather does not spoil it.',
     icon: Icons.umbrella_rounded,
   ),
   _ExploreRemixItem(
@@ -318,8 +315,7 @@ const List<_ExploreRemixItem> _exploreRemixItems = [
   ),
   _ExploreRemixItem(
     label: 'Adventurous',
-    instruction:
-        'Make it more adventurous with a bolder, less obvious plan.',
+    instruction: 'Make it more adventurous with a bolder, less obvious plan.',
     icon: Icons.explore_rounded,
   ),
   _ExploreRemixItem(
