@@ -40,7 +40,7 @@ A generative, transit-aware experience engine for **any city in the world** — 
 ### ⚙️ Under the hood
 
 - **Generative UI core** — every card is described by the model as **A2UI** (agent-to-UI) JSON and rendered live into a `genui` `Surface`. The model can only ever ask for widgets you've registered in a **catalog**, so it can never request something the app can't draw.
-- **Pluggable model clients** — ships with **Inception Labs Mercury 2** as the default LLM, plus ready-to-swap Google Gemini and Featherless clients behind one `ModelClient` interface.
+- **Pluggable model clients** — ships with **Inception Labs Mercury 2** as the default LLM behind one `ModelClient` interface, so swapping in another provider is a single subclass.
 - **Real device location** — `geolocator` finds your position and the nearest Bay Area transit stop, which is fed to the model as context.
 - **Google Maps overlays** — route polylines plus a compact custom pin language (blue user dot, ink-ringed origin dot, blue destination teardrop, line-colored transfer dots, purple numbered itinerary discs, red search teardrops) drawn at runtime into marker bitmaps, so pins render identically — and stay tappable — on web and native.
 - **BayHop design system** — a light-mode "generative transit" look: a fixed palette, a blue→purple AI gradient, transit-line bullets, and Space Grotesk / Hanken Grotesk / JetBrains Mono typography (`lib/transit/bayhop_tokens.dart`, `bayhop_atoms.dart`).
@@ -97,10 +97,8 @@ All providers sit behind one abstraction, `ModelClient` (`lib/model/model_client
 | Client                   | File                                      | Default model               | API key env var     | Status                 |
 | ------------------------ | ----------------------------------------- | --------------------------- | ------------------- | ---------------------- |
 | `InceptionModelClient`   | `lib/model/inception_model_client.dart`   | `mercury-2`                 | `INCEPTION_API_KEY` | **Default (wired in)** |
-| `GeminiModelClient`      | `lib/model/gemini_model_client.dart`      | `gemini-3.5-flash`          | `GEMINI_API_KEY`    | Available — opt in     |
-| `FeatherlessModelClient` | `lib/model/featherless_model_client.dart` | `Qwen/Qwen2.5-72B-Instruct` | `FEATHERLESS_API_KEY` | Available — opt in   |
 
-To switch models, supply the matching key and pass the builder, e.g. `GenUiSession(modelClientBuilder: GeminiModelClient.new, ...)`. To add a new provider, write a `ModelClient` subclass.
+To add a new provider, write a `ModelClient` subclass and pass its builder, e.g. `GenUiSession(modelClientBuilder: MyModelClient.new, ...)`.
 
 ---
 
@@ -217,8 +215,6 @@ Every setting is a `--dart-define` (or a line in `.env`):
 | `TRANSITLAND_API_KEY`   | For departures outside the Bay Area | Live/scheduled boards in any city Transitland covers | _Global boards show a warning note_    |
 | `BART_API_KEY`          | Optional                     | Use your own BART API key                                | Public BART demo key (rate-limited)    |
 | `BART_PROXY_BASE_URL`   | Optional                     | Route BART requests through a proxy (e.g. web CORS)      | Direct calls to `api.bart.gov`         |
-| `GEMINI_API_KEY`        | Only if you swap to Gemini   | `GeminiModelClient`                                      | —                                      |
-| `FEATHERLESS_API_KEY`   | Only if you swap to Featherless | `FeatherlessModelClient`                              | —                                      |
 
 Missing optional keys degrade **per feature** — the app still launches; only the feature that needs the key is affected.
 
@@ -240,9 +236,7 @@ lib/
 │
 ├── model/                    # pluggable LLM clients behind one ModelClient interface
 │   ├── model_client.dart     #   the abstraction + the swap point
-│   ├── inception_model_client.dart   # ← default (Mercury 2)
-│   ├── gemini_model_client.dart      # alternate (opt in)
-│   └── featherless_model_client.dart # alternate (opt in)
+│   └── inception_model_client.dart   # ← default (Mercury 2)
 │
 ├── shell_page.dart           # the map-first shell: map + search pill + one sheet + badge
 ├── shell/                    # shell chrome: sheet + mode toggle, search bar, itinerary
@@ -302,7 +296,7 @@ Tests live in `test/`, mirroring the `lib/` structure. For GenUI behavior, cover
 
 - **Teach the model new tricks.** Add a `CatalogItem` to `lib/catalog.dart` or one of the per-tab catalogs. Once it's registered, the model can use it.
 - **Change the personality or domain rules.** Edit `lib/prompt.dart` or `lib/explore/explore_prompt.dart`.
-- **Try a different model.** Supply the relevant key and pass `GeminiModelClient.new` / `FeatherlessModelClient.new` (or write your own `ModelClient`) to `GenUiSession`.
+- **Try a different model.** Write a `ModelClient` subclass for your provider and pass its builder to `GenUiSession`.
 - **Learn the framework.** See the [`genui` package on pub.dev](https://pub.dev/packages/genui) for the full catalog API and A2UI format.
 
 ---
