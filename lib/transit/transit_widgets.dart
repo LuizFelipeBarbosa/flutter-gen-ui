@@ -68,9 +68,9 @@ class TransitSummaryCard extends StatelessWidget {
 
   factory TransitSummaryCard.fromJson(Map<String, Object?> json) {
     return TransitSummaryCard(
-      intent: _string(json['intent'], 'trip'),
-      summary: _string(json['summary']),
-      sourceLabel: _nullableString(json['sourceLabel']),
+      intent: json_value.string(json['intent'], 'trip'),
+      summary: json_value.string(json['summary']),
+      sourceLabel: json_value.nullableString(json['sourceLabel']),
     );
   }
 
@@ -137,12 +137,12 @@ class TransitExploreBranch extends StatelessWidget {
   factory TransitExploreBranch.fromContext(CatalogItemContext context) {
     final json = json_value.map(context.data);
     return TransitExploreBranch(
-      title: _string(json['title'], 'Explore nearby'),
-      subtitle: _string(json['subtitle']),
-      badge: _nullableString(json['badge']),
-      destination: _nullableString(json['destination']),
-      query: _string(json['query']),
-      actionName: _string(json['actionName'], 'open_explore'),
+      title: json_value.string(json['title'], 'Explore nearby'),
+      subtitle: json_value.string(json['subtitle']),
+      badge: json_value.nullableString(json['badge']),
+      destination: json_value.nullableString(json['destination']),
+      query: json_value.string(json['query']),
+      actionName: json_value.string(json['actionName'], 'open_explore'),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -902,12 +902,15 @@ class TransitDeparturesCard extends StatelessWidget {
 
   factory TransitDeparturesCard.fromJson(Map<String, Object?> json) {
     return TransitDeparturesCard(
-      station: _string(json['station'], 'Station'),
-      live: _bool(json['live'], fallback: false),
-      statusLabel: _nullableString(json['statusLabel']),
-      departures: _mapList(
-        json['list'],
-      ).map(TransitDeparture.fromJson).toList(),
+      station: json_value.string(json['station'], 'Station'),
+      live: json_value.boolean(json['live'], fallback: false),
+      statusLabel: json_value.nullableString(json['statusLabel']),
+      departures: json_value
+          .mapList(
+            json['list'],
+          )
+          .map(TransitDeparture.fromJson)
+          .toList(),
     );
   }
 
@@ -1124,11 +1127,11 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
   });
 
   factory LiveTransitDeparturesBoard.fromJson(Map<String, Object?> json) {
-    final source = _string(json['source']).toLowerCase();
-    final stationAbbr = _nullableString(json['stationAbbr']);
-    final agency = _nullableString(json['agency']);
-    final stopCode = _nullableString(json['stopCode']);
-    final stopName = _nullableString(json['stopName']);
+    final source = json_value.string(json['source']).toLowerCase();
+    final stationAbbr = json_value.nullableString(json['stationAbbr']);
+    final agency = json_value.nullableString(json['agency']);
+    final stopCode = json_value.nullableString(json['stopCode']);
+    final stopName = json_value.nullableString(json['stopName']);
     final lat = json_value.nullableDouble(json['lat']);
     final lng = json_value.nullableDouble(json['lng']);
 
@@ -1146,7 +1149,7 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
           lat: lat,
           lng: lng,
           radiusMeters: json_value.nullableDouble(json['radiusMeters']),
-          lineFilter: _nullableString(json['lineFilter']),
+          lineFilter: json_value.nullableString(json['lineFilter']),
         ),
         displayName: stopName,
       );
@@ -1155,7 +1158,7 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
     if (source != '511' && stationAbbr != null) {
       return LiveTransitDeparturesBoard(
         request: LiveDeparturesRequest.bart(stationAbbr: stationAbbr),
-        displayName: _nullableString(json['stationName']),
+        displayName: json_value.nullableString(json['stationName']),
       );
     }
 
@@ -1163,10 +1166,10 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
       return LiveTransitDeparturesBoard(
         request: LiveDeparturesRequest.sf511(
           agency: agency,
-          agencyName: _nullableString(json['agencyName']),
+          agencyName: json_value.nullableString(json['agencyName']),
           stopCode: stopCode,
           stopName: stopName,
-          lineFilter: _nullableString(json['lineFilter']),
+          lineFilter: json_value.nullableString(json['lineFilter']),
         ),
         displayName: stopName,
       );
@@ -1176,9 +1179,9 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
     // Embarcadero default.
     return LiveTransitDeparturesBoard(
       request: LiveDeparturesRequest.bart(
-        stationAbbr: _string(json['stationAbbr'], 'EMBR'),
+        stationAbbr: json_value.string(json['stationAbbr'], 'EMBR'),
       ),
-      displayName: _nullableString(json['stationName']),
+      displayName: json_value.nullableString(json['stationName']),
     );
   }
 
@@ -1201,8 +1204,8 @@ class LiveBartDeparturesBoard extends StatelessWidget {
 
   factory LiveBartDeparturesBoard.fromJson(Map<String, Object?> json) {
     return LiveBartDeparturesBoard(
-      stationAbbr: _string(json['stationAbbr'], 'EMBR'),
-      stationName: _nullableString(json['stationName']),
+      stationAbbr: json_value.string(json['stationAbbr'], 'EMBR'),
+      stationName: json_value.nullableString(json['stationName']),
     );
   }
 
@@ -1352,12 +1355,12 @@ class TransitAlertCard extends StatelessWidget {
 
   factory TransitAlertCard.fromJson(Map<String, Object?> json) {
     return TransitAlertCard(
-      line: _string(json['line'], 'bart-yellow'),
-      status: _string(json['status'], 'good'),
-      detail: _string(json['detail']),
-      updated: _nullableString(json['updated']),
-      lineColor: _string(json['lineColor']),
-      lineLabel: _string(json['lineLabel']),
+      line: json_value.string(json['line'], 'bart-yellow'),
+      status: json_value.string(json['status'], 'good'),
+      detail: json_value.string(json['detail']),
+      updated: json_value.nullableString(json['updated']),
+      lineColor: json_value.string(json['lineColor']),
+      lineLabel: json_value.string(json['lineLabel']),
     );
   }
 
@@ -1478,10 +1481,10 @@ class TransitNoteCard extends StatelessWidget {
   });
 
   factory TransitNoteCard.fromJson(Map<String, Object?> json) {
-    final tone = _string(json['tone']) == 'warning'
+    final tone = json_value.string(json['tone']) == 'warning'
         ? TransitNoteTone.warning
         : TransitNoteTone.neutral;
-    return TransitNoteCard(text: _string(json['text']), tone: tone);
+    return TransitNoteCard(text: json_value.string(json['text']), tone: tone);
   }
 
   final String text;
@@ -1546,14 +1549,17 @@ class TransitJourney {
   });
 
   factory TransitJourney.fromJson(Map<String, Object?> json) {
-    final rawLegs = _mapList(json['legs']).map(TransitLeg.fromJson).toList();
+    final rawLegs = json_value
+        .mapList(json['legs'])
+        .map(TransitLeg.fromJson)
+        .toList();
     final legs = _normalizeOakConnectorLegs(rawLegs);
     final legDuration = legs.fold<int>(0, (total, leg) => total + leg.minutes);
-    final depart = _string(json['depart'], '--:--');
-    final suppliedDuration = _int(json['duration']);
+    final depart = json_value.string(json['depart'], '--:--');
+    final suppliedDuration = json_value.integer(json['duration']);
     final duration = suppliedDuration > 0 ? suppliedDuration : legDuration;
 
-    var arrive = _string(json['arrive']);
+    var arrive = json_value.string(json['arrive']);
     if (!_hasUsableArrival(arrive)) {
       arrive = legDuration > 0
           ? _formatClock(_parseClock(depart) + legDuration)
@@ -1561,17 +1567,17 @@ class TransitJourney {
     }
 
     return TransitJourney(
-      from: _string(json['from'], 'Origin'),
-      to: _string(json['to'], 'Destination'),
+      from: json_value.string(json['from'], 'Origin'),
+      to: json_value.string(json['to'], 'Destination'),
       depart: depart,
       arrive: arrive,
       duration: duration,
-      changes: _int(json['changes']),
-      fare: _string(json['fare']),
-      crowd: _string(json['crowd']),
+      changes: json_value.integer(json['changes']),
+      fare: json_value.string(json['fare']),
+      crowd: json_value.string(json['crowd']),
       legs: legs,
-      recommended: _bool(json['recommended'], fallback: false),
-      tag: _string(json['tag']),
+      recommended: json_value.boolean(json['recommended'], fallback: false),
+      tag: json_value.string(json['tag']),
     );
   }
 
@@ -1652,20 +1658,20 @@ class TransitLeg {
 
   factory TransitLeg.fromJson(Map<String, Object?> json) {
     return TransitLeg(
-      type: switch (_string(json['type'])) {
+      type: switch (json_value.string(json['type'])) {
         'change' => TransitLegType.change,
         'walk' => TransitLegType.walk,
         _ => TransitLegType.ride,
       },
-      line: _string(json['line']),
-      from: _string(json['from']),
-      to: _string(json['to']),
-      station: _string(json['station']),
-      minutes: _int(json['mins']),
-      stops: _nullableInt(json['stops']),
-      lineColor: _string(json['lineColor']),
-      lineLabel: _string(json['lineLabel']),
-      operatorName: _string(json['operatorName']),
+      line: json_value.string(json['line']),
+      from: json_value.string(json['from']),
+      to: json_value.string(json['to']),
+      station: json_value.string(json['station']),
+      minutes: json_value.integer(json['mins']),
+      stops: json_value.nullableInteger(json['stops']),
+      lineColor: json_value.string(json['lineColor']),
+      lineLabel: json_value.string(json['lineLabel']),
+      operatorName: json_value.string(json['operatorName']),
     );
   }
 
@@ -1725,19 +1731,19 @@ class TransitDeparture {
 
   factory TransitDeparture.fromJson(Map<String, Object?> json) {
     return TransitDeparture(
-      line: _string(json['line'], fallbackTransitLine.id),
-      destination: _string(json['dest'], 'Train'),
-      platform: _nullableString(json['plat']),
-      minutes: _int(json['mins']),
-      live: _bool(json['live'], fallback: false),
-      lineLabel: _nullableString(json['lineLabel']),
-      operatorName: _nullableString(json['operatorName']),
-      operatorId: _nullableString(json['operatorId']),
-      mode: _nullableString(json['mode']),
+      line: json_value.string(json['line'], fallbackTransitLine.id),
+      destination: json_value.string(json['dest'], 'Train'),
+      platform: json_value.nullableString(json['plat']),
+      minutes: json_value.integer(json['mins']),
+      live: json_value.boolean(json['live'], fallback: false),
+      lineLabel: json_value.nullableString(json['lineLabel']),
+      operatorName: json_value.nullableString(json['operatorName']),
+      operatorId: json_value.nullableString(json['operatorId']),
+      mode: json_value.nullableString(json['mode']),
       serviceTime: _dateTime(json['serviceTime']),
-      serviceTimeKind: _nullableString(json['serviceTimeKind']),
-      timeStatusLabel: _nullableString(json['timeStatusLabel']),
-      lineColorHex: _nullableString(json['lineColor']),
+      serviceTimeKind: json_value.nullableString(json['serviceTimeKind']),
+      timeStatusLabel: json_value.nullableString(json['timeStatusLabel']),
+      lineColorHex: json_value.nullableString(json['lineColor']),
     );
   }
 
@@ -2187,27 +2193,12 @@ class _AlertStatusInfo {
 // JSON + clock helpers and offline BART estimates (unchanged behavior).
 // ---------------------------------------------------------------------------
 
-List<Map<String, Object?>> _mapList(Object? value) => json_value.mapList(value);
-
-String _string(Object? value, [String fallback = '']) =>
-    json_value.string(value, fallback);
-
-String? _nullableString(Object? value) => json_value.nullableString(value);
-
 DateTime? _dateTime(Object? value) {
   if (value is DateTime) return value;
-  final text = _nullableString(value);
+  final text = json_value.nullableString(value);
   if (text == null || text.isEmpty) return null;
   return DateTime.tryParse(text);
 }
-
-int _int(Object? value, {int fallback = 0}) =>
-    json_value.integer(value, fallback: fallback);
-
-int? _nullableInt(Object? value) => json_value.nullableInteger(value);
-
-bool _bool(Object? value, {required bool fallback}) =>
-    json_value.boolean(value, fallback: fallback);
 
 String _formatServiceTime(DateTime serviceTime) {
   final local = serviceTime.toLocal();
