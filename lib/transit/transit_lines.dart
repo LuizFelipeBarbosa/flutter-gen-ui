@@ -1,3 +1,4 @@
+import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
 
 enum TransitBulletShape { square, circle }
@@ -37,6 +38,15 @@ const String regionalBusLineId = 'regional-bus';
 const String regionalRailLineId = 'regional-rail';
 const String regionalFerryLineId = 'regional-ferry';
 const String regionalTransitLineId = 'regional-transit';
+
+/// Generic bucket ids whose look may be overridden by real agency colors;
+/// branded ids (BART, Muni, Caltrain) never are.
+const Set<String> regionalLineIds = {
+  regionalBusLineId,
+  regionalRailLineId,
+  regionalFerryLineId,
+  regionalTransitLineId,
+};
 
 const Map<String, TransitLine> transitLines = {
   'bart-yellow': TransitLine(
@@ -206,6 +216,52 @@ const TransitLine fallbackTransitLine = TransitLine(
 
 TransitLine lineFor(String? id) => transitLines[id] ?? fallbackTransitLine;
 
+/// Parses a GTFS/Google route color like `0019A8` or `#0019a8`.
+Color? parseLineHexColor(String? hex) {
+  if (hex == null) return null;
+  var normalized = hex.trim();
+  if (normalized.startsWith('#')) normalized = normalized.substring(1);
+  if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(normalized)) return null;
+  // String-prefixed alpha instead of `0xFF000000 | value`: dart2js corrupts
+  // 32-bit bitwise int ops on web.
+  return Color(int.parse('ff$normalized', radix: 16));
+}
+
+/// Resolves a ride leg or departure row to a renderable line. Branded Bay
+/// Area lines (BART, Muni, Caltrain) always keep their hand-tuned palette;
+/// regional/unknown ids pick up the agency's real color and naming when the
+/// planner or feed supplied them.
+TransitLine resolvedLineFor({
+  String? id,
+  String? colorHex,
+  String? label,
+  String? operatorName,
+}) {
+  final branded = transitLines[id];
+  if (branded != null && !regionalLineIds.contains(id)) return branded;
+
+  final bucket = branded ?? fallbackTransitLine;
+  final color = parseLineHexColor(colorHex);
+  final trimmedLabel = label?.trim() ?? '';
+  final trimmedOperator = operatorName?.trim() ?? '';
+  if (color == null && trimmedLabel.isEmpty && trimmedOperator.isEmpty) {
+    return bucket;
+  }
+  return TransitLine(
+    id: bucket.id,
+    operatorName: trimmedOperator.isEmpty
+        ? bucket.operatorName
+        : trimmedOperator,
+    label: trimmedLabel.isEmpty ? bucket.label : trimmedLabel,
+    shortLabel: trimmedLabel.isEmpty ? bucket.shortLabel : trimmedLabel,
+    color: color ?? bucket.color,
+    textColor: color == null
+        ? bucket.textColor
+        : BayHopColors.contrastOn(color),
+    shape: bucket.shape,
+  );
+}
+
 /// Maps a Google Routes API `transitLine` + `vehicle` JSON pair to a BayHop
 /// line id, falling back through operator-generic ids.
 String transitLineIdFor(
@@ -247,6 +303,40 @@ String transitLineIdFor(
     return regionalRailLineId;
   }
   return regionalTransitLineId;
+}
+
+/// Extracts the real agency styling (hex color, short route name, operator)
+/// from a Google Routes API `transitLine` JSON map, for regional legs whose
+/// bucket id carries no branding of its own.
+({String colorHex, String label, String operatorName}) transitLineStyleFor(
+  Map<String, Object?> line,
+) {
+  String text(Object? value) => value == null ? '' : value.toString().trim();
+
+  var color = text(line['color']);
+  if (color.startsWith('#')) color = color.substring(1);
+  if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color)) color = '';
+
+  final short = text(line['nameShort']);
+  final label = short.isNotEmpty ? short : text(line['name']);
+
+  var operatorName = '';
+  if (line['agencies'] case final List<Object?> list) {
+    for (final agency in list) {
+      if (agency is! Map) continue;
+      final name = text(agency['name']);
+      if (name.isNotEmpty) {
+        operatorName = name;
+        break;
+      }
+    }
+  }
+
+  return (
+    colorHex: color.toUpperCase(),
+    label: label,
+    operatorName: operatorName,
+  );
 }
 
 const Map<String, String> bartColorLineIds = {

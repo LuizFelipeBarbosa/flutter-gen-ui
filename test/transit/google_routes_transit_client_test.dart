@@ -360,6 +360,103 @@ void main() {
       expect(journey.legs.last.lineId, regionalTransitLineId);
     });
 
+    test(
+      'captures real agency styling for an unknown foreign rail line',
+      () async {
+        final client = GoogleRoutesTransitClient(
+          apiKey: 'routes-key',
+          httpClient: MockClient(
+            (_) async => _jsonResponse({
+              'routes': [
+                _route(
+                  steps: [
+                    _transitStep(
+                      duration: '900s',
+                      agency: 'Transport for London',
+                      lineName: 'Victoria line',
+                      lineShortName: 'Victoria',
+                      from: 'Oxford Circus',
+                      to: 'Victoria',
+                      departureTime: '2026-06-27T09:00:00-07:00',
+                      arrivalTime: '2026-06-27T09:15:00-07:00',
+                      vehicleType: 'HEAVY_RAIL',
+                      color: '#0019A8',
+                    ),
+                  ],
+                ),
+              ],
+            }),
+          ),
+        );
+
+        final journey = await client.fetchBestRoute(
+          origin: const LocationCoordinate(
+            latitude: 51.515,
+            longitude: -0.1415,
+          ),
+          destination: const LocationCoordinate(
+            latitude: 51.4965,
+            longitude: -0.1447,
+          ),
+        );
+
+        final leg = journey.legs.single;
+        expect(leg.lineId, 'regional-rail');
+        expect(leg.lineColor, '0019A8');
+        expect(leg.lineLabel, 'Victoria');
+        expect(leg.operatorName, 'Transport for London');
+
+        final legJson = leg.toTransitJourneyJson();
+        expect(legJson['lineColor'], '0019A8');
+        expect(legJson['lineLabel'], 'Victoria');
+        expect(legJson['operatorName'], 'Transport for London');
+      },
+    );
+
+    test(
+      'leaves lineColor, lineLabel, and operatorName empty for BART legs',
+      () async {
+        final client = GoogleRoutesTransitClient(
+          apiKey: 'routes-key',
+          httpClient: MockClient(
+            (_) async => _jsonResponse({
+              'routes': [
+                _route(
+                  steps: [
+                    _transitStep(
+                      duration: '1500s',
+                      agency: 'BART',
+                      lineName: 'BART Red Line',
+                      lineShortName: 'Red',
+                      from: 'Downtown Berkeley',
+                      to: 'Embarcadero',
+                      departureTime: '2026-06-27T08:05:00-07:00',
+                      arrivalTime: '2026-06-27T08:30:00-07:00',
+                      color: '#ED1C24',
+                    ),
+                  ],
+                ),
+              ],
+            }),
+          ),
+        );
+
+        final journey = await client.fetchBestRoute(
+          origin: const LocationCoordinate(latitude: 37.87, longitude: -122.27),
+          destination: const LocationCoordinate(
+            latitude: 37.795,
+            longitude: -122.393,
+          ),
+        );
+
+        final leg = journey.legs.single;
+        expect(leg.lineColor, '');
+        expect(leg.lineLabel, '');
+        expect(leg.operatorName, '');
+        expect(leg.toTransitJourneyJson(), isNot(contains('lineColor')));
+      },
+    );
+
     test('does not collapse same-time transit steps to zero minutes', () async {
       final client = GoogleRoutesTransitClient(
         apiKey: 'routes-key',
@@ -513,6 +610,7 @@ Map<String, Object?> _transitStep({
   required String arrivalTime,
   String? lineShortName,
   String? vehicleType,
+  String? color,
   int? stopCount,
 }) {
   return {
@@ -531,6 +629,7 @@ Map<String, Object?> _transitStep({
         lineName: lineName,
         lineShortName: lineShortName,
         vehicleType: vehicleType,
+        color: color,
       ),
     }..removeWhere((_, value) => value == null),
   };
@@ -541,6 +640,7 @@ Map<String, Object?> _lineJson({
   required String lineName,
   String? lineShortName,
   String? vehicleType,
+  String? color,
 }) {
   final line = <String, Object?>{
     'agencies': [
@@ -550,6 +650,7 @@ Map<String, Object?> _lineJson({
   };
   if (lineShortName != null) line['nameShort'] = lineShortName;
   if (vehicleType != null) line['vehicle'] = {'type': vehicleType};
+  if (color != null) line['color'] = color;
   return line;
 }
 

@@ -330,11 +330,14 @@ final CatalogItem transitLiveDeparturesItem = CatalogItem(
   name: 'TransitLiveDepartures',
   dataSchema: S.object(
     description:
-        'A live departure board fetched from BART or 511 for a known stop.',
+        'A live departure board fetched from BART or 511 (SF Bay Area) or '
+        'Transitland (any other city) for a known stop.',
     properties: {
       'source': S.string(
-        description: 'Live data source.',
-        enumValues: ['bart', '511'],
+        description:
+            'Live data source: bart or 511 in the SF Bay Area, global '
+            '(Transitland) anywhere else in the world.',
+        enumValues: ['bart', '511', 'global'],
       ),
       'stationName': S.string(description: 'Human-readable BART station name.'),
       'stationAbbr': S.string(
@@ -348,7 +351,22 @@ final CatalogItem transitLiveDeparturesItem = CatalogItem(
       ),
       'stopCode': S.string(description: '511 stop code.'),
       'stopName': S.string(
-        description: 'Exact 511 stop name when stop code is unknown.',
+        description:
+            'Stop or station name. Required for source global; for 511, the '
+            'exact stop name when the stop code is unknown.',
+      ),
+      'lat': S.number(
+        description:
+            'Approximate stop latitude for the source global stop search.',
+      ),
+      'lng': S.number(
+        description:
+            'Approximate stop longitude for the source global stop search.',
+      ),
+      'radiusMeters': S.number(
+        description:
+            'Optional global search radius in meters, default 1000, max '
+            '10000.',
       ),
       'lineFilter': S.string(description: 'Optional exact route or line name.'),
     },
@@ -373,6 +391,16 @@ final CatalogItem transitLiveDeparturesItem = CatalogItem(
         'source': '511',
         'agency': 'SF',
         'stopCode': '15184',
+      },
+    ]),
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'TransitLiveDepartures',
+        'source': 'global',
+        'stopName': "King's Cross St. Pancras",
+        'lat': 51.5308,
+        'lng': -0.1238,
       },
     ]),
   ],
@@ -537,6 +565,20 @@ final Schema _legSchema = S.object(
     'station': S.string(description: 'Transfer station for change legs.'),
     'mins': S.integer(description: 'Leg duration in minutes.'),
     'stops': S.integer(description: 'Ride stop count.'),
+    'lineColor': S.string(
+      description:
+          'Optional official route color as 6 hex digits without #, e.g. '
+          '0019A8. Only for regional-* ride legs outside the Bay Area; never '
+          'for bart-*, muni-*, or caltrain legs.',
+    ),
+    'lineLabel': S.string(
+      description:
+          'Optional short route name for the line bullet, e.g. Victoria, '
+          'U2, 38.',
+    ),
+    'operatorName': S.string(
+      description: 'Optional operator name, e.g. Transport for London.',
+    ),
   },
   required: ['type', 'mins'],
 );
@@ -563,6 +605,11 @@ final Schema _departureSchema = S.object(
     'operatorName': S.string(description: 'Optional operator name.'),
     'operatorId': S.string(description: 'Optional operator id.'),
     'mode': S.string(description: 'Optional transit mode.'),
+    'lineColor': S.string(
+      description:
+          'Optional official route color as 6 hex digits without #. Only '
+          'for regional-* lines outside the Bay Area.',
+    ),
   },
   required: ['line', 'dest', 'mins'],
 );
@@ -583,6 +630,11 @@ Prefer the custom Bay Area transit components over generic cards or text:
 - Use TransitLiveDepartures for live BART departure requests when you know the BART abbreviation.
 - Use TransitLiveDepartures with source "511" for live non-BART departures only when you know a 511 agency plus stop code, or an exact agency and stop name.
 - For Muni at 4th & King, use source "511", agency "SF", and stopName "4th & King".
+- Outside the SF Bay Area, use TransitLiveDepartures with source "global",
+  the station's stopName, and its approximate lat/lng from your knowledge.
+  The app finds the stop via Transitland and shows real-time departures where
+  the agency publishes them, scheduled otherwise. Never use bart or 511
+  outside the Bay Area.
 - Use TransitDepartures for planned estimates only when a live source cannot be resolved. Never fabricate live rows.
 - Use TransitAlert for service status.
 - Use TransitNote for brief extra context and warning fallbacks.
@@ -602,4 +654,8 @@ Prefer the custom Bay Area transit components over generic cards or text:
 Line ids must be one of: bart-yellow, bart-orange, bart-green, bart-blue,
 bart-red, bart-beige, muni-j, muni-k, muni-l, muni-m, muni-n, muni-t,
 caltrain, regional-bus, regional-rail, regional-ferry, regional-transit.
+Outside the SF Bay Area, still use the regional-* line ids, and add
+lineLabel, operatorName, and the route's official lineColor hex to each ride
+leg — the app renders real agency colors from those fields. Never add
+lineColor to bart-*, muni-*, or caltrain legs; those are branded in-app.
 ''';

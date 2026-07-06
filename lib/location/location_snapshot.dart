@@ -142,7 +142,8 @@ class LocationSnapshot {
 
     if (nearest == null) {
       return 'User location snapshot: coordinates $coordinateText, '
-          'accuracy about $accuracy m, no nearby transit stop matched.';
+          'accuracy about $accuracy m, no Bay Area transit stop within 3 km '
+          '— treat the user as outside the hand-tuned Bay Area coverage.';
     }
 
     final stop = nearest.stop;

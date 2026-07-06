@@ -4,6 +4,7 @@ import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
+import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -321,43 +322,45 @@ void main() {
       },
     );
 
-    test('starts at the first stop when current location is far away',
-        () async {
-      final client = _FakeTransitRouteClient();
-      final planner = SavedItineraryTransitPlanner(client: client);
+    test(
+      'starts at the first stop when current location is far away',
+      () async {
+        final client = _FakeTransitRouteClient();
+        final planner = SavedItineraryTransitPlanner(client: client);
 
-      final plan = await planner.plan(
-        stops: [
-          _stop(
-            'stop-1',
-            'Praca da Se',
-            latitude: -23.5503,
-            longitude: -46.6339,
+        final plan = await planner.plan(
+          stops: [
+            _stop(
+              'stop-1',
+              'Praca da Se',
+              latitude: -23.5503,
+              longitude: -46.6339,
+            ),
+            _stop(
+              'stop-2',
+              'Beco do Batman',
+              latitude: -23.5588,
+              longitude: -46.6889,
+            ),
+          ],
+          // San Francisco: ~10,000 km from the Sao Paulo itinerary.
+          currentLocation: const LocationCoordinate(
+            latitude: 37.78,
+            longitude: -122.41,
           ),
-          _stop(
-            'stop-2',
-            'Beco do Batman',
-            latitude: -23.5588,
-            longitude: -46.6889,
-          ),
-        ],
-        // San Francisco: ~10,000 km from the Sao Paulo itinerary.
-        currentLocation: const LocationCoordinate(
-          latitude: 37.78,
-          longitude: -122.41,
-        ),
-        departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
-      );
+          departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
+        );
 
-      expect(plan.status, SavedItineraryTransitPlanStatus.available);
-      expect(client.requests, hasLength(1));
-      expect(client.requests.single.fromName, 'Praca da Se');
-      expect(client.requests.single.toName, 'Beco do Batman');
-      expect(
-        plan.notes.single,
-        contains('the plan starts at the first saved stop'),
-      );
-    });
+        expect(plan.status, SavedItineraryTransitPlanStatus.available);
+        expect(client.requests, hasLength(1));
+        expect(client.requests.single.fromName, 'Praca da Se');
+        expect(client.requests.single.toName, 'Beco do Batman');
+        expect(
+          plan.notes.single,
+          contains('the plan starts at the first saved stop'),
+        );
+      },
+    );
 
     test('returns unavailable notes for planner failures', () async {
       final client = _FakeTransitRouteClient(
@@ -566,8 +569,10 @@ void main() {
         DateTime.parse('2026-06-27T12:14:00Z'),
       );
       // No baseline-approximate note: the option advanced the chain.
-      expect(plan.notes.where((note) => note.contains('earliest estimates')),
-          isEmpty);
+      expect(
+        plan.notes.where((note) => note.contains('earliest estimates')),
+        isEmpty,
+      );
     });
 
     test('an all-alternatives plan stays renderable', () async {
@@ -604,6 +609,46 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'regional ride legs round-trip lineColor, lineLabel, and operatorName',
+      () async {
+        final client = _FakeRegionalTransitRouteClient();
+        final planner = SavedItineraryTransitPlanner(client: client);
+
+        final plan = await planner.plan(
+          stops: [
+            _stop(
+              'stop-1',
+              'Oxford Circus',
+              latitude: 51.515,
+              longitude: -0.141,
+            ),
+          ],
+          currentLocation: const LocationCoordinate(
+            latitude: 51.531,
+            longitude: -0.124,
+          ),
+          departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
+        );
+
+        final structured = plan.toStructuredJson();
+        final segment =
+            (structured['segments']! as List).single as Map<String, Object?>;
+        final journeyJson = segment['journey']! as Map<String, Object?>;
+        final rideLegJson =
+            (journeyJson['legs']! as List).single as Map<String, Object?>;
+
+        expect(rideLegJson['lineColor'], '0019A8');
+        expect(rideLegJson['lineLabel'], 'Victoria');
+        expect(rideLegJson['operatorName'], 'TfL');
+
+        final leg = TransitLeg.fromJson(rideLegJson);
+        expect(leg.lineColor, '0019A8');
+        expect(leg.lineLabel, 'Victoria');
+        expect(leg.operatorName, 'TfL');
+      },
+    );
   });
 }
 
@@ -727,6 +772,62 @@ class _FakeTransitRouteClient implements TransitRouteClient {
           lineId: 'regional-transit',
           from: originName,
           to: destinationName,
+        ),
+      ],
+      departureDateTime: requestDeparture,
+      arrivalDateTime: arrivalTime,
+    );
+  }
+
+  @override
+  void close() {}
+}
+
+/// A transit client whose ride leg carries regional line styling (a real
+/// agency lineColor/lineLabel/operatorName), mirroring an outside-the-Bay
+/// Area planner response.
+class _FakeRegionalTransitRouteClient implements TransitRouteClient {
+  final List<_TransitRequest> requests = [];
+
+  @override
+  Future<GoogleRoutesTransitJourney> fetchBestRoute({
+    required LocationCoordinate origin,
+    required LocationCoordinate destination,
+    DateTime? departureTime,
+    String originName = 'Origin',
+    String destinationName = 'Destination',
+    TransitRoutingPreference? routingPreference,
+  }) async {
+    final requestDeparture =
+        departureTime ?? DateTime.parse('2026-06-27T10:00:00Z');
+    requests.add(
+      _TransitRequest(
+        fromName: originName,
+        toName: destinationName,
+        departureTime: requestDeparture,
+      ),
+    );
+    const requestDuration = 12;
+    final arrivalTime = requestDeparture.add(
+      const Duration(minutes: requestDuration),
+    );
+
+    return GoogleRoutesTransitJourney(
+      from: originName,
+      to: destinationName,
+      departClock: _clock(requestDeparture),
+      arriveClock: _clock(arrivalTime),
+      durationMinutes: requestDuration,
+      changes: 0,
+      legs: [
+        GoogleRoutesTransitLeg.ride(
+          durationMinutes: requestDuration,
+          lineId: 'regional-rail',
+          from: originName,
+          to: destinationName,
+          lineColor: '0019A8',
+          lineLabel: 'Victoria',
+          operatorName: 'TfL',
         ),
       ],
       departureDateTime: requestDeparture,

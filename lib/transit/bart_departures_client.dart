@@ -3,9 +3,10 @@ import 'dart:convert';
 
 import 'package:bayhop/transit/_json.dart' as json_util;
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/transit/transitland_departures.dart';
 import 'package:http/http.dart' as http;
 
-enum LiveDeparturesSource { bart, sf511 }
+enum LiveDeparturesSource { bart, sf511, global }
 
 class LiveDeparturesRequest {
   const LiveDeparturesRequest.bart({
@@ -16,7 +17,10 @@ class LiveDeparturesRequest {
        agencyName = null,
        stopCode = null,
        stopName = null,
-       lineFilter = null;
+       lineFilter = null,
+       lat = null,
+       lng = null,
+       radiusMeters = null;
 
   const LiveDeparturesRequest.sf511({
     this.agency,
@@ -26,7 +30,25 @@ class LiveDeparturesRequest {
     this.lineFilter,
   }) : source = LiveDeparturesSource.sf511,
        stationAbbr = null,
-       stationName = null;
+       stationName = null,
+       lat = null,
+       lng = null,
+       radiusMeters = null;
+
+  /// Any-city departures via Transitland: a stop name, coordinates near the
+  /// stop, or both.
+  const LiveDeparturesRequest.global({
+    this.stopName,
+    this.lat,
+    this.lng,
+    this.radiusMeters,
+    this.lineFilter,
+  }) : source = LiveDeparturesSource.global,
+       stationAbbr = null,
+       stationName = null,
+       agency = null,
+       agencyName = null,
+       stopCode = null;
 
   final LiveDeparturesSource source;
   final String? stationAbbr;
@@ -36,6 +58,9 @@ class LiveDeparturesRequest {
   final String? stopCode;
   final String? stopName;
   final String? lineFilter;
+  final double? lat;
+  final double? lng;
+  final double? radiusMeters;
 
   String get cacheKey {
     return [
@@ -47,6 +72,9 @@ class LiveDeparturesRequest {
       stopCode,
       stopName,
       lineFilter,
+      lat?.toStringAsFixed(4),
+      lng?.toStringAsFixed(4),
+      radiusMeters?.toStringAsFixed(0),
     ].map((part) => (part ?? '').trim().toLowerCase()).join('|');
   }
 }
@@ -65,6 +93,7 @@ class BartDeparture {
     this.serviceTime,
     this.serviceTimeKind,
     this.timeStatusLabel,
+    this.lineColorHex,
   });
 
   final String line;
@@ -79,6 +108,10 @@ class BartDeparture {
   final DateTime? serviceTime;
   final String? serviceTimeKind;
   final String? timeStatusLabel;
+
+  /// Real 6-digit agency route color for lines outside the branded Bay Area
+  /// set; null when the BayHop palette applies.
+  final String? lineColorHex;
 }
 
 class BartDepartureBoard {
@@ -143,6 +176,9 @@ class LiveDeparturesClient {
       defaultValue: defaultBartApiKey,
     ),
     this.key511 = const String.fromEnvironment('KEY_511'),
+    this.transitlandApiKey = const String.fromEnvironment(
+      'TRANSITLAND_API_KEY',
+    ),
     this.proxyBaseUrl = const String.fromEnvironment('BART_PROXY_BASE_URL'),
     this.timeout = const Duration(seconds: 8),
     this.cacheDuration = const Duration(seconds: 60),
@@ -157,6 +193,7 @@ class LiveDeparturesClient {
 
   final String bartApiKey;
   final String key511;
+  final String transitlandApiKey;
   final String proxyBaseUrl;
   final Duration timeout;
   final Duration cacheDuration;
@@ -210,6 +247,8 @@ class LiveDeparturesClient {
       LiveDeparturesSource.sf511 => await _fetch511DeparturesFromNetwork(
         request,
       ),
+      LiveDeparturesSource.global =>
+        await _fetchTransitlandDeparturesFromNetwork(request),
     };
     _departureCache[cacheKey] = _CachedBoard(
       board: board,
@@ -410,6 +449,132 @@ class LiveDeparturesClient {
       fetchedAt: fetchedAt,
       departures: departures.take(8).toList(),
     );
+  }
+
+  Future<BartDepartureBoard> _fetchTransitlandDeparturesFromNetwork(
+    LiveDeparturesRequest request,
+  ) async {
+    _requireTransitlandKey();
+
+    final stops = await _searchTransitlandStops(request);
+    if (stops.isEmpty) {
+      final label = _clean(request.stopName);
+      throw LiveDeparturesException(
+        label.isEmpty
+            ? 'No transit stops found near the requested location'
+            : 'No transit stops found matching "$label"',
+      );
+    }
+
+    final fetchedAt = _now();
+    final departures = <BartDeparture>[];
+    final stopErrors = <String>[];
+    String? stationName;
+    String? agencyName;
+    for (final stop in stops) {
+      try {
+        final data = await _getJson(
+          _transitlandUri('/stops/${stop.key}/departures', {
+            'next': '3600',
+            'limit': '10',
+          }),
+          service: 'Transitland departures',
+          buildException: LiveDeparturesException.new,
+        );
+        final board = parseTransitlandDepartureBoard(
+          data,
+          fetchedAt: fetchedAt,
+          lineFilter: request.lineFilter,
+        );
+        departures.addAll(board.departures);
+        stationName ??= board.stationName ?? stop.name;
+        agencyName ??= board.agencyName;
+      } on LiveDeparturesException catch (error) {
+        stopErrors.add(error.message);
+      }
+    }
+
+    if (departures.isEmpty) {
+      if (stopErrors.isNotEmpty) {
+        throw LiveDeparturesException(stopErrors.first);
+      }
+      final label = stationName ?? _clean(request.stopName);
+      throw LiveDeparturesException(
+        'No upcoming departures found'
+        '${label.isEmpty ? '' : ' for $label'}',
+      );
+    }
+
+    departures.sort((a, b) => a.minutes.compareTo(b.minutes));
+    final live = departures.any((departure) => departure.live);
+    final station = stationName ?? _clean(request.stopName);
+    return BartDepartureBoard(
+      station: station.isEmpty ? 'Nearby stop' : station,
+      sourceLabel: agencyName ?? 'Transitland',
+      live: live,
+      statusLabel: live ? null : 'Scheduled',
+      fetchedAt: fetchedAt,
+      departures: departures.take(8).toList(),
+    );
+  }
+
+  Future<List<TransitlandStop>> _searchTransitlandStops(
+    LiveDeparturesRequest request,
+  ) async {
+    final stopName = _clean(request.stopName);
+    final lat = request.lat;
+    final lng = request.lng;
+
+    if (lat != null && lng != null) {
+      final radius = (request.radiusMeters ?? 1000).clamp(100, 10000);
+      final data = await _getJson(
+        _transitlandUri('/stops', {
+          'lat': lat.toString(),
+          'lon': lng.toString(),
+          'radius': radius.round().toString(),
+          'limit': '50',
+        }),
+        service: 'Transitland stops',
+        buildException: LiveDeparturesException.new,
+      );
+      final matched = selectTransitlandStops(
+        parseTransitlandStops(data),
+        stopName: stopName,
+        requireNameMatch: stopName.isNotEmpty,
+      );
+      if (matched.isNotEmpty || stopName.isEmpty) return matched;
+    }
+
+    if (stopName.isEmpty) return const [];
+    final data = await _getJson(
+      _transitlandUri('/stops', {'search': stopName, 'limit': '10'}),
+      service: 'Transitland stop search',
+      buildException: LiveDeparturesException.new,
+    );
+    return selectTransitlandStops(
+      parseTransitlandStops(data),
+      stopName: stopName,
+    );
+  }
+
+  Uri _transitlandUri(
+    String path, [
+    Map<String, String> extraQuery = const {},
+  ]) {
+    return Uri.https('api.transit.land', '/api/v2/rest$path', {
+      'apikey': transitlandApiKey,
+      ...extraQuery,
+    });
+  }
+
+  void _requireTransitlandKey() {
+    if (transitlandApiKey.trim().isEmpty) {
+      throw const LiveDeparturesException(
+        'TRANSITLAND_API_KEY is required for live departures outside the Bay '
+        'Area. Get a free key at transit.land and run with '
+        '--dart-define=TRANSITLAND_API_KEY=your_key.',
+      );
+    }
   }
 
   Uri _bartUriFor(String stationAbbr) {
@@ -743,6 +908,7 @@ class BartDeparturesClient extends LiveDeparturesClient {
     super.httpClient,
     super.bartApiKey,
     super.key511,
+    super.transitlandApiKey,
     super.proxyBaseUrl,
     super.timeout,
     super.cacheDuration,

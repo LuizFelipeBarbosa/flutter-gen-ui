@@ -57,6 +57,9 @@ class DirectionsRouteStep {
     required this.points,
     required this.durationMinutes,
     this.transitLineId = '',
+    this.transitLineColorHex = '',
+    this.transitLineLabel = '',
+    this.transitOperatorName = '',
     this.transitHeadsign,
     this.departureStopName,
     this.arrivalStopName,
@@ -70,6 +73,12 @@ class DirectionsRouteStep {
 
   /// BayHop line id (see `transitLines`), '' for non-transit steps.
   final String transitLineId;
+
+  /// Real agency line styling for regional (non-Bay-Area-branded) steps;
+  /// empty when the branded palette applies.
+  final String transitLineColorHex;
+  final String transitLineLabel;
+  final String transitOperatorName;
   final String? transitHeadsign;
   final String? departureStopName;
   final String? arrivalStopName;

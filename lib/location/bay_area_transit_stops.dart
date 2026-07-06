@@ -64,14 +64,20 @@ class NearestTransitStop {
   String get distanceLabel => formatDistanceMeters(distanceMeters);
 }
 
+/// Distance beyond which no stop counts as "nearby" — a user outside the Bay
+/// Area must get no nearest stop, not the least-far one.
+const double nearestTransitStopMaxDistanceMeters = 3000;
+
 NearestTransitStop? nearestBayAreaTransitStop(
   LocationCoordinate coordinate, {
   Iterable<BayAreaTransitStop> stops = bayAreaTransitStops,
+  double maxDistanceMeters = nearestTransitStopMaxDistanceMeters,
 }) {
   NearestTransitStop? nearest;
 
   for (final stop in stops) {
     final distanceMeters = coordinate.distanceTo(stop.coordinate);
+    if (distanceMeters > maxDistanceMeters) continue;
     if (nearest == null || distanceMeters < nearest.distanceMeters) {
       nearest = NearestTransitStop(
         stop: stop,

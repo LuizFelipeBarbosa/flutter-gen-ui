@@ -1,5 +1,4 @@
 import 'package:bayhop/location/location.dart';
-import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
 
@@ -32,7 +31,7 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
           lineId: leg.line,
           currentLocation: currentLocation,
         );
-        final line = lineFor(leg.line);
+        final line = leg.resolvedLine;
 
         if (fromPoint != null && toPoint != null) {
           final points = _ridePoints(
@@ -115,7 +114,7 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
         coordinate: originPoint.coordinate,
         label: _originLabel(journey.from, originPoint),
         kind: MapRouteMarkerKind.origin,
-        color: _routeEndpointColor(firstRide?.line),
+        color: _routeEndpointColor(firstRide),
       ),
     ...transferMarkers,
     if (destinationPoint != null)
@@ -123,7 +122,7 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
         coordinate: destinationPoint.coordinate,
         label: destinationPoint.label,
         kind: MapRouteMarkerKind.destination,
-        color: _routeEndpointColor(lastRide?.line),
+        color: _routeEndpointColor(lastRide),
       ),
   ];
 
@@ -256,9 +255,9 @@ _RoutePoint? _resolveRouteAnchor(String query) {
   return null;
 }
 
-Color _routeEndpointColor(String? lineId) {
-  if (lineId == null || lineId.isEmpty) return BayHopRouteColors.walk;
-  return lineFor(lineId).color;
+Color _routeEndpointColor(TransitLeg? ride) {
+  if (ride == null || ride.line.isEmpty) return BayHopRouteColors.walk;
+  return ride.resolvedLine.color;
 }
 
 String _originLabel(

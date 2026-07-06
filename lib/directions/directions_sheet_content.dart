@@ -1,9 +1,9 @@
 import 'package:bayhop/directions/directions_controller.dart';
 import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/directions_route_overlay.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/transit/transit_lines.dart';
 import 'package:flutter/material.dart';
 
 /// The tap-a-place directions card hosted by the shell sheet: destination
@@ -360,7 +360,7 @@ class _StepRow extends StatelessWidget {
       );
     }
 
-    final line = lineFor(step.transitLineId);
+    final line = directionsStepLine(step);
     final from = step.departureStopName;
     final to = step.arrivalStopName;
     final rideLabel = from != null && to != null ? '$from → $to' : line.label;

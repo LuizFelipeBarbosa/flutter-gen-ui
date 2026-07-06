@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bayhop/catalog.dart';
 import 'package:bayhop/prompt.dart';
 import 'package:bayhop/transit/transit_catalog.dart';
@@ -94,5 +96,53 @@ void main() {
     );
     expect(transitCatalogRules, contains('render warning TransitNote'));
     expect(transitCatalogRules, contains('Do not estimate fallback'));
+  });
+
+  test(
+    'TransitLiveDepartures schema exposes global source and coordinates',
+    () {
+      final schemaJson = transitLiveDeparturesItem.dataSchema.toJson();
+
+      expect(schemaJson, contains('"enum":["bart","511","global"]'));
+      expect(schemaJson, contains('"lat"'));
+      expect(schemaJson, contains('"lng"'));
+      expect(schemaJson, contains('"radiusMeters"'));
+    },
+  );
+
+  test(
+    'TransitJourney leg schema exposes lineColor, lineLabel, and '
+    'operatorName',
+    () {
+      final schemaJson = transitJourneyItem.dataSchema.toJson();
+
+      expect(schemaJson, contains('"lineColor"'));
+      expect(schemaJson, contains('"lineLabel"'));
+      expect(schemaJson, contains('"operatorName"'));
+    },
+  );
+
+  test('TransitDepartures item schema exposes lineColor', () {
+    final schemaJson = transitDeparturesItem.dataSchema.toJson();
+
+    expect(schemaJson, contains('"lineColor"'));
+  });
+
+  test('transit rules cover global source and regional lineColor guidance', () {
+    expect(transitCatalogRules, contains('source "global"'));
+    expect(transitCatalogRules, contains('Never add'));
+    expect(
+      transitCatalogRules,
+      contains('lineColor to bart-*, muni-*, or caltrain legs'),
+    );
+  });
+
+  test('third TransitLiveDepartures example uses source global', () {
+    final example =
+        jsonDecode(transitLiveDeparturesItem.exampleData[2]()) as List;
+    final component = example.single as Map<String, Object?>;
+
+    expect(component['component'], 'TransitLiveDepartures');
+    expect(component['source'], 'global');
   });
 }

@@ -225,11 +225,18 @@ DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
   final line = _map(transitDetails['transitLine']);
   final departureStop = _map(stopDetails['departureStop']);
   final arrivalStop = _map(stopDetails['arrivalStop']);
+  final lineId = transitLineIdFor(line, _map(line['vehicle']));
+  final style = regionalLineIds.contains(lineId)
+      ? transitLineStyleFor(line)
+      : null;
   return DirectionsRouteStep(
     travelMode: 'TRANSIT',
     points: points,
     durationMinutes: durationMinutes,
-    transitLineId: transitLineIdFor(line, _map(line['vehicle'])),
+    transitLineId: lineId,
+    transitLineColorHex: style?.colorHex ?? '',
+    transitLineLabel: style?.label ?? '',
+    transitOperatorName: style?.operatorName ?? '',
     transitHeadsign: _nullableString(transitDetails['headsign']),
     departureStopName: _nullableString(departureStop['name']),
     arrivalStopName: _nullableString(arrivalStop['name']),

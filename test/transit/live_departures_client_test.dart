@@ -528,6 +528,473 @@ void main() {
       expect(stopMonitoringRequests, 2);
     });
   });
+
+  group('Transitland departures', () {
+    test('requires TRANSITLAND_API_KEY for global calls', () {
+      final emptyKey = ''.trim();
+      final client = LiveDeparturesClient(
+        transitlandApiKey: emptyKey,
+        httpClient: MockClient((_) async {
+          fail('Transitland requests should not run without a token');
+        }),
+      );
+
+      expect(
+        client.fetch(const LiveDeparturesRequest.global(stopName: 'Central')),
+        throwsA(
+          isA<LiveDeparturesException>().having(
+            (error) => error.message,
+            'message',
+            contains('TRANSITLAND_API_KEY'),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'lat/lng radius search hits /stops then /departures per matched stop',
+      () async {
+        final requests = <Uri>[];
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+          httpClient: MockClient((request) async {
+            requests.add(request.url);
+            if (request.url.path == '/api/v2/rest/stops') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'onestop_id': 's-central-1',
+                    'id': 1,
+                    'stop_name': 'Central Station',
+                  },
+                ],
+              });
+            }
+            if (request.url.path ==
+                '/api/v2/rest/stops/s-central-1/departures') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'stop_name': 'Central Station',
+                    'departures': [
+                      {
+                        'trip': {
+                          'trip_headsign': 'Uptown',
+                          'route': {
+                            'route_short_name': 'A',
+                            'route_color': '1a2b3c',
+                            'agency': {'agency_name': 'City Transit'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:30:00Z',
+                        },
+                      },
+                      {
+                        'trip': {
+                          'trip_headsign': 'Downtown',
+                          'route': {
+                            'route_short_name': 'B',
+                            'agency': {'agency_name': 'City Transit'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:25:00Z',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        final board = await client.fetch(
+          const LiveDeparturesRequest.global(
+            lat: 37.1,
+            lng: -122.1,
+            radiusMeters: 500,
+          ),
+        );
+
+        final stopsUrl = requests.singleWhere(
+          (url) => url.path == '/api/v2/rest/stops',
+        );
+        expect(stopsUrl.queryParameters['apikey'], 'test-tl-key');
+        expect(stopsUrl.queryParameters['lat'], '37.1');
+        expect(stopsUrl.queryParameters['lon'], '-122.1');
+        expect(stopsUrl.queryParameters['radius'], '500');
+
+        expect(
+          requests
+              .where(
+                (url) =>
+                    url.path == '/api/v2/rest/stops/s-central-1/departures',
+              )
+              .length,
+          1,
+        );
+
+        expect(board.station, 'Central Station');
+        expect(board.sourceLabel, 'City Transit');
+        expect(board.departures.map((departure) => departure.minutes), [5, 10]);
+        expect(
+          board.departures
+              .firstWhere(
+                (departure) => departure.destination == 'Uptown',
+              )
+              .lineColorHex,
+          '1A2B3C',
+        );
+      },
+    );
+
+    test('radius clamps request radius to at most 10000', () async {
+      final requests = <Uri>[];
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          requests.add(request.url);
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({'stops': <Object?>[]});
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      await expectLater(
+        client.fetch(
+          const LiveDeparturesRequest.global(
+            lat: 37.1,
+            lng: -122.1,
+            radiusMeters: 99999,
+          ),
+        ),
+        throwsA(isA<LiveDeparturesException>()),
+      );
+
+      final stopsUrl = requests.singleWhere(
+        (url) => url.path == '/api/v2/rest/stops',
+      );
+      expect(stopsUrl.queryParameters['radius'], '10000');
+    });
+
+    test('stopName-only request uses the search endpoint', () async {
+      final requests = <Uri>[];
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          requests.add(request.url);
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'stop_name': 'Central Station',
+                  'departures': [
+                    {
+                      'trip': {
+                        'route': {
+                          'route_long_name': 'Line 1',
+                          'agency': {'agency_name': 'Agency'},
+                        },
+                      },
+                      'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      await client.fetch(
+        const LiveDeparturesRequest.global(stopName: 'Central Station'),
+      );
+
+      final stopsUrl = requests.singleWhere(
+        (url) => url.path == '/api/v2/rest/stops',
+      );
+      expect(stopsUrl.queryParameters['search'], 'Central Station');
+      expect(stopsUrl.queryParameters.containsKey('lat'), isFalse);
+    });
+
+    test(
+      'name mismatch in radius results falls back to the search endpoint',
+      () async {
+        final requests = <Uri>[];
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+          httpClient: MockClient((request) async {
+            requests.add(request.url);
+            if (request.url.path == '/api/v2/rest/stops') {
+              if (request.url.queryParameters.containsKey('lat')) {
+                return _jsonResponse({
+                  'stops': [
+                    {'onestop_id': 's-other', 'stop_name': 'Nowhere Close'},
+                  ],
+                });
+              }
+              return _jsonResponse({
+                'stops': [
+                  {'onestop_id': 's-match', 'stop_name': 'Union Square'},
+                ],
+              });
+            }
+            if (request.url.path == '/api/v2/rest/stops/s-match/departures') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'stop_name': 'Union Square',
+                    'departures': [
+                      {
+                        'trip': {
+                          'route': {
+                            'route_long_name': 'Line 1',
+                            'agency': {'agency_name': 'Agency'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:25:00Z',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        final board = await client.fetch(
+          const LiveDeparturesRequest.global(
+            stopName: 'Union Square',
+            lat: 37.1,
+            lng: -122.1,
+          ),
+        );
+
+        final radiusUrl = requests.firstWhere(
+          (url) =>
+              url.path == '/api/v2/rest/stops' &&
+              url.queryParameters.containsKey('lat'),
+        );
+        final searchUrl = requests.firstWhere(
+          (url) =>
+              url.path == '/api/v2/rest/stops' &&
+              url.queryParameters.containsKey('search'),
+        );
+        expect(radiusUrl, isNotNull);
+        expect(searchUrl.queryParameters['search'], 'Union Square');
+        expect(board.station, 'Union Square');
+      },
+    );
+
+    test('scheduled-only rows produce a non-live board', () async {
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'stop_name': 'Central Station',
+                  'departures': [
+                    {
+                      'trip': {
+                        'route': {
+                          'route_long_name': 'Line 1',
+                          'agency': {'agency_name': 'Agency'},
+                        },
+                      },
+                      'departure': {
+                        'scheduled_utc': '2026-07-05T18:30:00Z',
+                      },
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final board = await client.fetch(
+        const LiveDeparturesRequest.global(stopName: 'Central Station'),
+      );
+
+      expect(board.live, isFalse);
+      expect(board.statusLabel, 'Scheduled');
+    });
+
+    test(
+      'per-stop error on one of two stops still returns the other',
+      () async {
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/api/v2/rest/stops') {
+              return _jsonResponse({
+                'stops': [
+                  {'onestop_id': 's-bad', 'stop_name': 'Central Station'},
+                  {'onestop_id': 's-good', 'stop_name': 'Central Station'},
+                ],
+              });
+            }
+            if (request.url.path == '/api/v2/rest/stops/s-bad/departures') {
+              return http.Response('server error', 500);
+            }
+            if (request.url.path == '/api/v2/rest/stops/s-good/departures') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'stop_name': 'Central Station',
+                    'departures': [
+                      {
+                        'trip': {
+                          'route': {
+                            'route_long_name': 'Line 1',
+                            'agency': {'agency_name': 'Agency'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:25:00Z',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        final board = await client.fetch(
+          const LiveDeparturesRequest.global(stopName: 'Central Station'),
+        );
+
+        expect(board.departures, hasLength(1));
+        expect(board.departures.single.destination, 'Line 1');
+      },
+    );
+
+    test('all stops erroring throws the first error', () async {
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+            return http.Response('server error', 500);
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      expect(
+        client.fetch(
+          const LiveDeparturesRequest.global(stopName: 'Central Station'),
+        ),
+        throwsA(
+          isA<LiveDeparturesException>().having(
+            (error) => error.message,
+            'message',
+            contains('500'),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'caches boards within the TTL without re-hitting the network',
+      () async {
+        var now = DateTime.parse('2026-07-05T18:20:00Z');
+        var departuresRequests = 0;
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => now,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/api/v2/rest/stops') {
+              return _jsonResponse({
+                'stops': [
+                  {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+                ],
+              });
+            }
+            if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+              departuresRequests += 1;
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'stop_name': 'Central Station',
+                    'departures': [
+                      {
+                        'trip': {
+                          'route': {
+                            'route_long_name': 'Line 1',
+                            'agency': {'agency_name': 'Agency'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:30:00Z',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        await client.fetch(
+          const LiveDeparturesRequest.global(stopName: 'Central Station'),
+        );
+        await client.fetch(
+          const LiveDeparturesRequest.global(stopName: 'Central Station'),
+        );
+        now = now.add(const Duration(seconds: 61));
+        await client.fetch(
+          const LiveDeparturesRequest.global(stopName: 'Central Station'),
+        );
+
+        expect(departuresRequests, 2);
+      },
+    );
+  });
 }
 
 http.Response _jsonResponse(

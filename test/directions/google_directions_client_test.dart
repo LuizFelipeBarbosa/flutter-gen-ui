@@ -111,12 +111,36 @@ void main() {
         final ride = route.steps.last;
         expect(ride.isTransit, isTrue);
         expect(ride.transitLineId, 'bart-red');
+        expect(ride.transitLineColorHex, '');
+        expect(ride.transitLineLabel, '');
+        expect(ride.transitOperatorName, '');
         expect(ride.transitHeadsign, 'Millbrae');
         expect(ride.departureStopName, 'Downtown Berkeley');
         expect(ride.arrivalStopName, 'Embarcadero');
         expect(ride.departureStopLocation?.latitude, closeTo(37.87, 1e-9));
         expect(ride.arrivalStopLocation?.longitude, closeTo(-122.397, 1e-9));
         expect(ride.durationMinutes, 20);
+      },
+    );
+
+    test(
+      'populates line styling for an unknown foreign transit step',
+      () async {
+        final client = _client((_) => _foreignTransitRoute());
+
+        final route = await client.fetchRoute(
+          origin: _origin,
+          destination: _destination,
+          mode: DirectionsTravelMode.transit,
+          departureTime: DateTime.utc(2026, 6, 27, 16),
+        );
+
+        final ride = route.steps.last;
+        expect(ride.isTransit, isTrue);
+        expect(ride.transitLineId, 'regional-rail');
+        expect(ride.transitLineColorHex, '0019A8');
+        expect(ride.transitLineLabel, 'Victoria');
+        expect(ride.transitOperatorName, 'Transport for London');
       },
     );
 
@@ -269,6 +293,71 @@ Map<String, Object?> _transitRoute() {
                     'nameShort': 'Red',
                     'agencies': [
                       {'name': 'BART'},
+                    ],
+                    'vehicle': {'type': 'HEAVY_RAIL'},
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+Map<String, Object?> _foreignTransitRoute() {
+  return {
+    'routes': [
+      {
+        'duration': '1560s',
+        'distanceMeters': 18500,
+        'polyline': {'encodedPolyline': _encodedLine},
+        'travelAdvisory': {
+          'transitFare': {
+            'localizedText': {'text': r'$4.20'},
+          },
+        },
+        'legs': [
+          {
+            'steps': [
+              {
+                'travelMode': 'WALK',
+                'staticDuration': '300s',
+                'polyline': {'encodedPolyline': _encodedLine},
+              },
+              {
+                'travelMode': 'TRANSIT',
+                'staticDuration': '1200s',
+                'polyline': {'encodedPolyline': _encodedLine},
+                'transitDetails': {
+                  'headsign': 'Brixton',
+                  'stopDetails': {
+                    'departureStop': {
+                      'name': 'Oxford Circus',
+                      'location': {
+                        'latLng': {
+                          'latitude': 51.515,
+                          'longitude': -0.1415,
+                        },
+                      },
+                    },
+                    'arrivalStop': {
+                      'name': 'Victoria',
+                      'location': {
+                        'latLng': {
+                          'latitude': 51.4965,
+                          'longitude': -0.1447,
+                        },
+                      },
+                    },
+                  },
+                  'transitLine': {
+                    'name': 'Victoria line',
+                    'nameShort': 'Victoria',
+                    'color': '#0019A8',
+                    'agencies': [
+                      {'name': 'Transport for London'},
                     ],
                     'vehicle': {'type': 'HEAVY_RAIL'},
                   },

@@ -1,4 +1,5 @@
 import 'package:bayhop/transit/bart_departures_client.dart';
+import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
@@ -667,6 +668,293 @@ void main() {
     );
     expect(actionContext?['destination'], 'SFO');
   });
+
+  test('TransitLeg.fromJson parses lineColor, lineLabel, and operatorName', () {
+    final leg = TransitLeg.fromJson(const {
+      'type': 'ride',
+      'line': 'regional-rail',
+      'from': "King's Cross St. Pancras",
+      'to': 'Oxford Circus',
+      'mins': 12,
+      'lineColor': '0019A8',
+      'lineLabel': 'Victoria',
+      'operatorName': 'TfL',
+    });
+
+    expect(leg.lineColor, '0019A8');
+    expect(leg.lineLabel, 'Victoria');
+    expect(leg.operatorName, 'TfL');
+  });
+
+  test(
+    'TransitLeg.copyWith preserves lineColor, lineLabel, and operatorName',
+    () {
+      const leg = TransitLeg(
+        type: TransitLegType.ride,
+        minutes: 12,
+        line: 'regional-rail',
+        lineColor: '0019A8',
+        lineLabel: 'Victoria',
+        operatorName: 'TfL',
+      );
+
+      final copied = leg.copyWith(minutes: 20, stops: 4);
+
+      expect(copied.lineColor, '0019A8');
+      expect(copied.lineLabel, 'Victoria');
+      expect(copied.operatorName, 'TfL');
+      expect(copied.minutes, 20);
+      expect(copied.stops, 4);
+    },
+  );
+
+  testWidgets(
+    'TransitJourneyCard renders a regional-rail leg with its '
+    'supplied lineColor',
+    (tester) async {
+      await tester.pumpWidget(
+        _TestApp(
+          child: TransitJourneyCard.fromJson(const {
+            'recommended': true,
+            'tag': 'Direct',
+            'from': "King's Cross St. Pancras",
+            'to': 'Oxford Circus',
+            'depart': '9:00',
+            'arrive': '9:12',
+            'duration': 12,
+            'changes': 0,
+            'fare': '2.80',
+            'crowd': 'Some seats',
+            'legs': [
+              {
+                'type': 'ride',
+                'line': 'regional-rail',
+                'from': "King's Cross St. Pancras",
+                'to': 'Oxford Circus',
+                'mins': 12,
+                'lineColor': '0019A8',
+                'lineLabel': 'Victoria',
+                'operatorName': 'TfL',
+              },
+            ],
+          }),
+        ),
+      );
+
+      expect(find.text('TfL Victoria · 12m'), findsOneWidget);
+      expect(find.textContaining('TfL Victoria · 12 min'), findsOneWidget);
+
+      final chipBox = tester.widget<Container>(
+        find
+            .ancestor(
+              of: find.text('TfL Victoria · 12m'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(
+        (chipBox.decoration as BoxDecoration?)?.color,
+        const Color(0xFF0019A8),
+      );
+    },
+  );
+
+  testWidgets(
+    'TransitJourneyCard keeps bart-red branded even with a bogus lineColor',
+    (tester) async {
+      await tester.pumpWidget(
+        _TestApp(
+          child: TransitJourneyCard.fromJson(const {
+            'recommended': true,
+            'tag': 'Direct',
+            'from': 'Downtown Berkeley',
+            'to': 'SFO',
+            'depart': '9:05',
+            'arrive': '10:03',
+            'duration': 58,
+            'changes': 0,
+            'fare': '11.95',
+            'crowd': 'Some seats',
+            'legs': [
+              {
+                'type': 'ride',
+                'line': 'bart-red',
+                'from': 'Downtown Berkeley',
+                'to': 'SFO',
+                'mins': 58,
+                'stops': 18,
+                'lineColor': '00FF00',
+              },
+            ],
+          }),
+        ),
+      );
+
+      final chipBox = tester.widget<Container>(
+        find
+            .ancestor(
+              of: find.text('BART Red · 58m'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(
+        (chipBox.decoration as BoxDecoration?)?.color,
+        lineFor('bart-red').color,
+      );
+    },
+  );
+
+  test('TransitDeparture.fromJson parses lineColor', () {
+    final departure = TransitDeparture.fromJson(const {
+      'line': 'regional-bus',
+      'dest': 'Airport',
+      'mins': 6,
+      'lineColor': 'E8B62C',
+    });
+
+    expect(departure.lineColorHex, 'E8B62C');
+    expect(departure.resolvedLine.color, const Color(0xFFE8B62C));
+  });
+
+  testWidgets(
+    'TransitDeparturesCard renders regional-bus departures with the live '
+    'lineColor',
+    (tester) async {
+      await tester.pumpWidget(
+        _TestApp(
+          child: TransitDeparturesCard.fromJson(const {
+            'station': 'Downtown Transit Center',
+            'live': true,
+            'list': [
+              {
+                'line': 'regional-bus',
+                'dest': 'Airport',
+                'mins': 6,
+                'lineColor': 'E8B62C',
+              },
+            ],
+          }),
+        ),
+      );
+
+      final bullet = tester.widget<BayHopLineBullet>(
+        find.byType(BayHopLineBullet),
+      );
+      expect(bullet.color, const Color(0xFFE8B62C));
+    },
+  );
+
+  test('LiveTransitDeparturesBoard.fromJson routes explicit source global', () {
+    final board = LiveTransitDeparturesBoard.fromJson(const {
+      'source': 'global',
+      'stopName': "King's Cross St. Pancras",
+      'lat': 51.5308,
+      'lng': -0.1238,
+      'radiusMeters': 500,
+      'lineFilter': 'Victoria',
+    });
+
+    expect(board.request.source, LiveDeparturesSource.global);
+    expect(board.request.stopName, "King's Cross St. Pancras");
+    expect(board.request.lat, 51.5308);
+    expect(board.request.lng, -0.1238);
+    expect(board.request.radiusMeters, 500);
+    expect(board.request.lineFilter, 'Victoria');
+    expect(board.displayName, "King's Cross St. Pancras");
+  });
+
+  test(
+    'LiveTransitDeparturesBoard.fromJson infers global from stopName alone',
+    () {
+      final board = LiveTransitDeparturesBoard.fromJson(const {
+        'stopName': 'Shibuya Station',
+      });
+
+      expect(board.request.source, LiveDeparturesSource.global);
+      expect(board.request.stopName, 'Shibuya Station');
+    },
+  );
+
+  test(
+    'LiveTransitDeparturesBoard.fromJson infers global from lat/lng alone',
+    () {
+      final board = LiveTransitDeparturesBoard.fromJson(const {
+        'lat': 35.6595,
+        'lng': 139.7005,
+      });
+
+      expect(board.request.source, LiveDeparturesSource.global);
+      expect(board.request.lat, 35.6595);
+      expect(board.request.lng, 139.7005);
+    },
+  );
+
+  test(
+    'LiveTransitDeparturesBoard.fromJson routes stationAbbr payloads to bart',
+    () {
+      final board = LiveTransitDeparturesBoard.fromJson(const {
+        'stationAbbr': 'EMBR',
+        'stationName': 'Embarcadero',
+      });
+
+      expect(board.request.source, LiveDeparturesSource.bart);
+      expect(board.request.stationAbbr, 'EMBR');
+      expect(board.displayName, 'Embarcadero');
+    },
+  );
+
+  test(
+    'LiveTransitDeparturesBoard.fromJson routes agency payloads to sf511',
+    () {
+      final board = LiveTransitDeparturesBoard.fromJson(const {
+        'agency': 'SF',
+        'stopCode': '15184',
+      });
+
+      expect(board.request.source, LiveDeparturesSource.sf511);
+      expect(board.request.agency, 'SF');
+      expect(board.request.stopCode, '15184');
+    },
+  );
+
+  test(
+    'LiveTransitDeparturesBoard.fromJson defaults empty payloads to BART '
+    'EMBR',
+    () {
+      final board = LiveTransitDeparturesBoard.fromJson(const {});
+
+      expect(board.request.source, LiveDeparturesSource.bart);
+      expect(board.request.stationAbbr, 'EMBR');
+    },
+  );
+
+  testWidgets(
+    'LiveTransitDeparturesBoard shows a warning note on global fetch failure',
+    (tester) async {
+      await tester.pumpWidget(
+        _TestApp(
+          child: LiveTransitDeparturesBoard(
+            request: const LiveDeparturesRequest.global(
+              stopName: "King's Cross St. Pancras",
+              lat: 51.5308,
+              lng: -0.1238,
+            ),
+            displayName: "King's Cross St. Pancras",
+            client: _FailingGlobalDeparturesClient(),
+          ),
+        ),
+      );
+
+      await tester.pump();
+
+      expect(find.byType(TransitNoteCard), findsOneWidget);
+      expect(find.byType(TransitDeparturesCard), findsNothing);
+      expect(find.textContaining('Could not reach'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 class _TestApp extends StatelessWidget {
@@ -693,6 +981,16 @@ class _FailingBartDeparturesClient extends BartDeparturesClient {
   @override
   Future<BartDepartureBoard> fetchDepartures(String stationAbbr) async {
     throw const BartDeparturesException('demo key unavailable');
+  }
+
+  @override
+  void close() {}
+}
+
+class _FailingGlobalDeparturesClient extends LiveDeparturesClient {
+  @override
+  Future<BartDepartureBoard> fetch(LiveDeparturesRequest request) async {
+    throw const LiveDeparturesException('No transit stops found nearby');
   }
 
   @override

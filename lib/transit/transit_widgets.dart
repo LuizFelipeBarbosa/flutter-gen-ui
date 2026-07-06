@@ -580,7 +580,7 @@ class _StepRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final line = lineFor(step.line);
+    final line = step.resolvedLine;
     final spec = _RailSpec.forStep(step.kind, line.color);
     final detail = _detailFor(line);
 
@@ -822,7 +822,7 @@ class _RideChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final line = lineFor(leg.line);
+    final line = leg.resolvedLine;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
@@ -934,6 +934,7 @@ class TransitDeparturesCard extends StatelessWidget {
             serviceTime: departure.serviceTime,
             serviceTimeKind: departure.serviceTimeKind,
             timeStatusLabel: departure.timeStatusLabel,
+            lineColorHex: departure.lineColorHex,
           ),
       ],
     );
@@ -1002,7 +1003,7 @@ class _DepartureRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final line = lineFor(departure.line);
+    final line = departure.resolvedLine;
     final subline = _departureSubline(departure, line);
 
     return DecoratedBox(
@@ -1125,6 +1126,32 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
   factory LiveTransitDeparturesBoard.fromJson(Map<String, Object?> json) {
     final source = _string(json['source']).toLowerCase();
     final stationAbbr = _nullableString(json['stationAbbr']);
+    final agency = _nullableString(json['agency']);
+    final stopCode = _nullableString(json['stopCode']);
+    final stopName = _nullableString(json['stopName']);
+    final lat = json_value.nullableDouble(json['lat']);
+    final lng = json_value.nullableDouble(json['lng']);
+
+    final isGlobal =
+        source == 'global' ||
+        (source.isEmpty &&
+            stationAbbr == null &&
+            agency == null &&
+            stopCode == null &&
+            ((lat != null && lng != null) || stopName != null));
+    if (isGlobal) {
+      return LiveTransitDeparturesBoard(
+        request: LiveDeparturesRequest.global(
+          stopName: stopName,
+          lat: lat,
+          lng: lng,
+          radiusMeters: json_value.nullableDouble(json['radiusMeters']),
+          lineFilter: _nullableString(json['lineFilter']),
+        ),
+        displayName: stopName,
+      );
+    }
+
     if (source != '511' && stationAbbr != null) {
       return LiveTransitDeparturesBoard(
         request: LiveDeparturesRequest.bart(stationAbbr: stationAbbr),
@@ -1132,19 +1159,21 @@ class LiveTransitDeparturesBoard extends StatefulWidget {
       );
     }
 
-    if (source == '511' || _nullableString(json['agency']) != null) {
+    if (source == '511' || agency != null) {
       return LiveTransitDeparturesBoard(
         request: LiveDeparturesRequest.sf511(
-          agency: _nullableString(json['agency']),
+          agency: agency,
           agencyName: _nullableString(json['agencyName']),
-          stopCode: _nullableString(json['stopCode']),
-          stopName: _nullableString(json['stopName']),
+          stopCode: stopCode,
+          stopName: stopName,
           lineFilter: _nullableString(json['lineFilter']),
         ),
-        displayName: _nullableString(json['stopName']),
+        displayName: stopName,
       );
     }
 
+    // Legacy payloads with no identifying fields at all keep the historic
+    // Embarcadero default.
     return LiveTransitDeparturesBoard(
       request: LiveDeparturesRequest.bart(
         stationAbbr: _string(json['stationAbbr'], 'EMBR'),
@@ -1316,6 +1345,8 @@ class TransitAlertCard extends StatelessWidget {
     required this.status,
     required this.detail,
     this.updated,
+    this.lineColor = '',
+    this.lineLabel = '',
     super.key,
   });
 
@@ -1325,6 +1356,8 @@ class TransitAlertCard extends StatelessWidget {
       status: _string(json['status'], 'good'),
       detail: _string(json['detail']),
       updated: _nullableString(json['updated']),
+      lineColor: _string(json['lineColor']),
+      lineLabel: _string(json['lineLabel']),
     );
   }
 
@@ -1332,10 +1365,16 @@ class TransitAlertCard extends StatelessWidget {
   final String status;
   final String detail;
   final String? updated;
+  final String lineColor;
+  final String lineLabel;
 
   @override
   Widget build(BuildContext context) {
-    final transitLine = lineFor(line);
+    final transitLine = resolvedLineFor(
+      id: line,
+      colorHex: lineColor,
+      label: lineLabel,
+    );
     final info = _AlertStatusInfo.fromStatus(status);
 
     return Container(
@@ -1602,6 +1641,9 @@ class TransitLeg {
     this.to = '',
     this.station = '',
     this.stops,
+    this.lineColor = '',
+    this.lineLabel = '',
+    this.operatorName = '',
   });
 
   factory TransitLeg.fromJson(Map<String, Object?> json) {
@@ -1617,6 +1659,9 @@ class TransitLeg {
       station: _string(json['station']),
       minutes: _int(json['mins']),
       stops: _nullableInt(json['stops']),
+      lineColor: _string(json['lineColor']),
+      lineLabel: _string(json['lineLabel']),
+      operatorName: _string(json['operatorName']),
     );
   }
 
@@ -1632,6 +1677,9 @@ class TransitLeg {
       station: station,
       minutes: minutes ?? this.minutes,
       stops: stops ?? this.stops,
+      lineColor: lineColor,
+      lineLabel: lineLabel,
+      operatorName: operatorName,
     );
   }
 
@@ -1642,6 +1690,16 @@ class TransitLeg {
   final String station;
   final int minutes;
   final int? stops;
+  final String lineColor;
+  final String lineLabel;
+  final String operatorName;
+
+  TransitLine get resolvedLine => resolvedLineFor(
+    id: line,
+    colorHex: lineColor,
+    label: lineLabel,
+    operatorName: operatorName,
+  );
 }
 
 class TransitDeparture {
@@ -1658,6 +1716,7 @@ class TransitDeparture {
     this.serviceTime,
     this.serviceTimeKind,
     this.timeStatusLabel,
+    this.lineColorHex,
   });
 
   factory TransitDeparture.fromJson(Map<String, Object?> json) {
@@ -1674,6 +1733,7 @@ class TransitDeparture {
       serviceTime: _dateTime(json['serviceTime']),
       serviceTimeKind: _nullableString(json['serviceTimeKind']),
       timeStatusLabel: _nullableString(json['timeStatusLabel']),
+      lineColorHex: _nullableString(json['lineColor']),
     );
   }
 
@@ -1689,8 +1749,16 @@ class TransitDeparture {
   final DateTime? serviceTime;
   final String? serviceTimeKind;
   final String? timeStatusLabel;
+  final String? lineColorHex;
 
   String get etaLabel => minutes <= 0 ? 'Now' : '$minutes min';
+
+  TransitLine get resolvedLine => resolvedLineFor(
+    id: line,
+    colorHex: lineColorHex,
+    label: lineLabel,
+    operatorName: operatorName,
+  );
 }
 
 class TransitTimeline {
@@ -1717,6 +1785,9 @@ class TransitTimeline {
               minutes: leg.minutes,
               stops: leg.stops,
               startTime: _formatClock(start),
+              lineColor: leg.lineColor,
+              lineLabel: leg.lineLabel,
+              operatorName: leg.operatorName,
             ),
           );
         case TransitLegType.change:
@@ -1765,6 +1836,9 @@ class TransitTimelineStep {
     this.to = '',
     this.minutes = 0,
     this.stops,
+    this.lineColor = '',
+    this.lineLabel = '',
+    this.operatorName = '',
   });
 
   factory TransitTimelineStep.origin({
@@ -1784,6 +1858,9 @@ class TransitTimelineStep {
     required int minutes,
     required String startTime,
     int? stops,
+    String lineColor = '',
+    String lineLabel = '',
+    String operatorName = '',
   }) {
     return TransitTimelineStep._(
       kind: TransitTimelineStepKind.ride,
@@ -1792,6 +1869,9 @@ class TransitTimelineStep {
       minutes: minutes,
       stops: stops,
       time: startTime,
+      lineColor: lineColor,
+      lineLabel: lineLabel,
+      operatorName: operatorName,
     );
   }
 
@@ -1839,6 +1919,16 @@ class TransitTimelineStep {
   final String to;
   final int minutes;
   final int? stops;
+  final String lineColor;
+  final String lineLabel;
+  final String operatorName;
+
+  TransitLine get resolvedLine => resolvedLineFor(
+    id: line,
+    colorHex: lineColor,
+    label: lineLabel,
+    operatorName: operatorName,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2149,6 +2239,10 @@ String _sourceLabelFor(LiveDeparturesRequest request) {
       request.agencyName,
       request.agency,
       '511',
+    ]),
+    LiveDeparturesSource.global => _stringFromParts([
+      request.stopName,
+      'Transitland',
     ]),
   };
 }

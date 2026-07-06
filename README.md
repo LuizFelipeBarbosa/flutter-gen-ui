@@ -127,8 +127,9 @@ You want green checkmarks for **Flutter** plus at least one run target (Xcode fo
 | **Google Maps SDK + Routes** (`GOOGLE_MAPS_API_KEY` / platform key files) | Optional — interactive Google Map plus saved-itinerary transit arrival/departure times | [Google Maps Flutter config](https://developers.google.com/maps/flutter-package/config) plus [Routes API setup](https://developers.google.com/maps/documentation/routes/cloud-setup) |
 | **Google Routes override** (`GOOGLE_ROUTES_API_KEY`) | Optional — separate key for saved-itinerary transit timing | [Google Cloud Console](https://developers.google.com/maps/documentation/routes/cloud-setup) → enable **Routes API** |
 | **511** (`KEY_511`)                  | Optional — live departures beyond BART (Muni, Caltrain, AC, ferries…) | [511.org Open Data token](https://511.org/open-data/token)                                                              |
+| **Transitland** (`TRANSITLAND_API_KEY`) | Optional — live/scheduled departure boards outside the SF Bay Area (any city Transitland covers) | [transit.land signup](https://www.transit.land/documentation#signing-up-for-an-api-key) (free tier, low rate limits) |
 
-**BART real-time departures work out of the box** using BART's public demo key — no setup required. Supply your own with `BART_API_KEY` if you have one.
+**BART real-time departures work out of the box** using BART's public demo key — no setup required. Supply your own with `BART_API_KEY` if you have one. BART and 511 remain the Bay Area sources; Transitland powers departure boards everywhere else.
 
 ### 3. Configure your keys
 
@@ -195,7 +196,7 @@ To connect it:
 2. In Netlify, choose **Add new project** -> **Import an existing project**, then select the repo.
 3. Leave **Base directory** blank unless the repo is moved into a monorepo subdirectory.
 4. Let Netlify read the build settings from `netlify.toml`.
-5. Add environment variables in Netlify under **Site configuration** -> **Environment variables**. At minimum set `INCEPTION_API_KEY`; add `GOOGLE_MAPS_API_KEY`, `GOOGLE_PLACES_API_KEY`, `KEY_511`, `BART_API_KEY`, or `BART_PROXY_BASE_URL` as needed.
+5. Add environment variables in Netlify under **Site configuration** -> **Environment variables**. At minimum set `INCEPTION_API_KEY`; add `GOOGLE_MAPS_API_KEY`, `GOOGLE_PLACES_API_KEY`, `KEY_511`, `TRANSITLAND_API_KEY`, `BART_API_KEY`, or `BART_PROXY_BASE_URL` as needed.
 6. Deploy the site. Future pushes to the production branch trigger a fresh Netlify build automatically.
 
 Do not upload or commit `.env` for Netlify. Netlify environment variables replace the local `.env` file during the Git build. For public web deploys, remember that `--dart-define` values are compiled into browser-delivered JavaScript; restrict browser API keys by domain and put sensitive server-side tokens behind a proxy before production use.
@@ -213,6 +214,7 @@ Every setting is a `--dart-define` (or a line in `.env`):
 | `GOOGLE_MAPS_API_KEY`   | For the map renderer and saved-itinerary transit timing | Loads Maps JavaScript on web, lets Flutter show the native map when Android/iOS platform keys are configured, and calls Google Routes API for data-backed departure/arrival times | _Map shows a missing-key panel; route timing shows unavailable if the key cannot call Routes API_ |
 | `GOOGLE_ROUTES_API_KEY` | Optional Routes-only override | Separate Google Routes API key for data-backed departure/arrival times | Falls back to `GOOGLE_MAPS_API_KEY` |
 | `KEY_511`               | For non-BART live departures | 511 SF Bay live boards (Muni, Caltrain, AC, ferries…)    | _BART still works; 511 boards error_   |
+| `TRANSITLAND_API_KEY`   | For departures outside the Bay Area | Live/scheduled boards in any city Transitland covers | _Global boards show a warning note_    |
 | `BART_API_KEY`          | Optional                     | Use your own BART API key                                | Public BART demo key (rate-limited)    |
 | `BART_PROXY_BASE_URL`   | Optional                     | Route BART requests through a proxy (e.g. web CORS)      | Direct calls to `api.bart.gov`         |
 | `GEMINI_API_KEY`        | Only if you swap to Gemini   | `GeminiModelClient`                                      | —                                      |

@@ -207,6 +207,9 @@ class GoogleRoutesTransitLeg {
     this.to = '',
     this.station = '',
     this.stopCount,
+    this.lineColor = '',
+    this.lineLabel = '',
+    this.operatorName = '',
   });
 
   const GoogleRoutesTransitLeg.ride({
@@ -215,6 +218,9 @@ class GoogleRoutesTransitLeg {
     required String from,
     required String to,
     int? stopCount,
+    String lineColor = '',
+    String lineLabel = '',
+    String operatorName = '',
   }) : this._(
          type: 'ride',
          durationMinutes: durationMinutes,
@@ -222,6 +228,9 @@ class GoogleRoutesTransitLeg {
          from: from,
          to: to,
          stopCount: stopCount,
+         lineColor: lineColor,
+         lineLabel: lineLabel,
+         operatorName: operatorName,
        );
 
   const GoogleRoutesTransitLeg.walk({
@@ -249,6 +258,9 @@ class GoogleRoutesTransitLeg {
   final String station;
   final int durationMinutes;
   final int? stopCount;
+  final String lineColor;
+  final String lineLabel;
+  final String operatorName;
 
   Map<String, Object?> toTransitJourneyJson() {
     return {
@@ -259,19 +271,32 @@ class GoogleRoutesTransitLeg {
       'station': station,
       'mins': durationMinutes,
       'stops': stopCount,
+      'lineColor': lineColor,
+      'lineLabel': lineLabel,
+      'operatorName': operatorName,
     }..removeWhere((_, value) => value == null || value == '');
   }
 
   String toPromptFacts() {
     return switch (type) {
       'ride' =>
-        'ride ${lineId.isEmpty ? regionalTransitLineId : lineId} from $from '
+        'ride ${lineId.isEmpty ? regionalTransitLineId : lineId}'
+            '${_rideLineFacts()} from $from '
             'to $to for $durationMinutes min'
             '${stopCount == null ? '' : ' ($stopCount stops)'}',
       'walk' => 'walk to $to for $durationMinutes min',
       'change' => 'change at $station for $durationMinutes min',
       _ => '$type for $durationMinutes min',
     };
+  }
+
+  String _rideLineFacts() {
+    final parts = [
+      if (lineLabel.isNotEmpty) 'lineLabel $lineLabel',
+      if (operatorName.isNotEmpty) 'operatorName $operatorName',
+      if (lineColor.isNotEmpty) 'lineColor $lineColor',
+    ];
+    return parts.isEmpty ? '' : ' (${parts.join(', ')})';
   }
 }
 
@@ -448,6 +473,10 @@ _ParsedTransitLeg _rideLegFromStep(
   final arrivalStop = _map(stopDetails['arrivalStop']);
   final line = _map(transitDetails['transitLine']);
   final vehicle = _map(line['vehicle']);
+  final lineId = transitLineIdFor(line, vehicle);
+  final style = regionalLineIds.contains(lineId)
+      ? transitLineStyleFor(line)
+      : null;
   final departureTime = _dateTime(stopDetails['departureTime']);
   final rawArrivalTime = _dateTime(stopDetails['arrivalTime']);
   final durationMinutes =
@@ -465,10 +494,13 @@ _ParsedTransitLeg _rideLegFromStep(
     arrivalTime: arrivalTime,
     leg: GoogleRoutesTransitLeg.ride(
       durationMinutes: durationMinutes,
-      lineId: transitLineIdFor(line, vehicle),
+      lineId: lineId,
       from: _string(departureStop['name']),
       to: _string(arrivalStop['name']),
       stopCount: _nullableInt(transitDetails['stopCount']),
+      lineColor: style?.colorHex ?? '',
+      lineLabel: style?.label ?? '',
+      operatorName: style?.operatorName ?? '',
     ),
   );
 }

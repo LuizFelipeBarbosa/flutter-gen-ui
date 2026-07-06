@@ -19,7 +19,7 @@ void main() {
       );
       addTearDown(session.dispose);
 
-      expect(modelClient.systemPrompt, contains('Bay Area transit app'));
+      expect(modelClient.systemPrompt, contains('trip-planning engine'));
       expect(modelClient.systemPrompt, contains('TransitSummary'));
     });
 
@@ -51,7 +51,7 @@ void main() {
         modelClient.systemPrompt,
         contains('You are a custom GenUI assistant.'),
       );
-      expect(modelClient.systemPrompt, isNot(contains('Bay Area transit app')));
+      expect(modelClient.systemPrompt, isNot(contains('trip-planning engine')));
     });
 
     test('adds the current-time prefix to typed messages', () async {

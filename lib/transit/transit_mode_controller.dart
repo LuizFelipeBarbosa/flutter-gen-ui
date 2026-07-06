@@ -167,7 +167,7 @@ class TransitModeController {
   }) {
     if (origin == null || destination == null) return null;
 
-    final line = lineFor(journey.firstRide?.line);
+    final line = journey.firstRide?.resolvedLine ?? fallbackTransitLine;
     final segment = switch (mode) {
       TransitRouteMode.walk => MapRouteSegment(
         points: [origin, destination],

@@ -75,8 +75,8 @@ List<MapRouteSegment> _transitSegments(DirectionsRoute route) {
         if (step.isTransit)
           MapRouteSegment(
             points: step.points,
-            color: lineFor(step.transitLineId).color,
-            label: lineFor(step.transitLineId).label,
+            color: directionsStepLine(step).color,
+            label: directionsStepLine(step).label,
           )
         else
           MapRouteSegment(
@@ -92,7 +92,7 @@ List<MapRouteSegment> _transitSegments(DirectionsRoute route) {
   return [
     MapRouteSegment(
       points: route.overviewPoints,
-      color: lineFor(route.transitSteps.firstOrNull?.transitLineId).color,
+      color: directionsStepLine(route.transitSteps.firstOrNull).color,
       label: 'Transit',
     ),
   ];
@@ -107,7 +107,19 @@ List<MapRouteMarker> _transferMarkers(DirectionsRoute route) {
           coordinate: coordinate,
           label: transitSteps[index].arrivalStopName ?? 'Transfer',
           kind: MapRouteMarkerKind.transfer,
-          color: lineFor(transitSteps[index + 1].transitLineId).color,
+          color: directionsStepLine(transitSteps[index + 1]).color,
         ),
   ];
+}
+
+/// Renderable line for a directions transit step: branded Bay Area palette
+/// when the id matches, real agency styling for regional steps.
+TransitLine directionsStepLine(DirectionsRouteStep? step) {
+  if (step == null) return fallbackTransitLine;
+  return resolvedLineFor(
+    id: step.transitLineId,
+    colorHex: step.transitLineColorHex,
+    label: step.transitLineLabel,
+    operatorName: step.transitOperatorName,
+  );
 }

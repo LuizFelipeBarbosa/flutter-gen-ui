@@ -39,5 +39,57 @@ void main() {
 
       expect(nearest, isNull);
     });
+
+    test('resolves Embarcadero for a nearby SF coordinate', () {
+      final nearest = nearestBayAreaTransitStop(
+        const LocationCoordinate(latitude: 37.7929, longitude: -122.3970),
+      );
+
+      expect(nearest, isNotNull);
+      expect(nearest!.stop.name, 'Embarcadero');
+    });
+
+    test('returns null for a coordinate outside the Bay Area', () {
+      final nearest = nearestBayAreaTransitStop(
+        const LocationCoordinate(latitude: 51.5074, longitude: -0.1278),
+      );
+
+      expect(nearest, isNull);
+    });
+
+    test(
+      'returns null past the distance cap but resolves with a larger cap',
+      () {
+        const stop = BayAreaTransitStop(
+          id: 'test-stop',
+          name: 'Test Stop',
+          operatorName: 'Test',
+          mode: TransitStopMode.bus,
+          coordinate: LocationCoordinate(
+            latitude: 37.7749,
+            longitude: -122.4194,
+          ),
+        );
+        const farCoordinate = LocationCoordinate(
+          latitude: 37.8049,
+          longitude: -122.4194,
+        );
+        final distance = farCoordinate.distanceTo(stop.coordinate);
+        expect(distance, greaterThan(nearestTransitStopMaxDistanceMeters));
+
+        expect(
+          nearestBayAreaTransitStop(farCoordinate, stops: const [stop]),
+          isNull,
+        );
+        expect(
+          nearestBayAreaTransitStop(
+            farCoordinate,
+            stops: const [stop],
+            maxDistanceMeters: double.infinity,
+          )?.stop.id,
+          'test-stop',
+        );
+      },
+    );
   });
 }
