@@ -1,5 +1,6 @@
 import 'package:bayhop/places/places.dart';
 import 'package:bayhop/util/json.dart' as json_util;
+import 'package:bayhop/util/strings.dart' as strings;
 import 'package:flutter/foundation.dart';
 
 class ItineraryStop {
@@ -26,7 +27,9 @@ class ItineraryStop {
       placeId: place.id,
       title: place.displayName,
       address: place.formattedAddress,
-      category: place.types.isEmpty ? null : _typeLabel(place.types.first),
+      category: place.types.isEmpty
+          ? null
+          : strings.typeLabel(place.types.first),
       latitude: place.latitude,
       longitude: place.longitude,
       googleMapsUri: place.googleMapsUri,
@@ -364,14 +367,6 @@ int _nextLocalIdAfter(List<ItineraryStop> stops) {
 
 String _normalize(String value) {
   return value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-}
-
-String _typeLabel(String type) {
-  final words = type
-      .split('_')
-      .where((word) => word.isNotEmpty)
-      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
-  return words.join(' ');
 }
 
 Uri? _uri(Object? value) {

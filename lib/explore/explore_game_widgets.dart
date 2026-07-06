@@ -3,6 +3,7 @@ import 'package:bayhop/explore/game_progress_scope.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/strings.dart' as strings;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
@@ -422,9 +423,6 @@ const Map<String, (String, IconData)> _gameTypeDisplay = {
 }
 
 String _titleCase(String value) {
-  final words = value
-      .split('_')
-      .where((word) => word.isNotEmpty)
-      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
-  return words.isEmpty ? 'Game' : words.join(' ');
+  final label = strings.typeLabel(value);
+  return label.isEmpty ? 'Game' : label;
 }

@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
 
 /// Shared BayHop building blocks used across the result cards and app shell.
@@ -495,3 +496,84 @@ BoxDecoration bayHopCardDecoration({double radius = 22}) => BoxDecoration(
     BoxShadow(color: Color(0x08141C1C), offset: Offset(0, 1)),
   ],
 );
+
+/// How strongly a generated card's facts are grounded in a live source.
+enum BayHopConfidence {
+  /// Backed by a live, just-fetched source (e.g. a resolved route).
+  live,
+
+  /// A verified, curated fact.
+  verified,
+
+  /// A model estimate that has not been independently verified.
+  estimated,
+
+  /// No confidence signal was provided.
+  unknown,
+}
+
+/// Parses a model-supplied confidence value, defaulting to
+/// [BayHopConfidence.estimated].
+BayHopConfidence bayHopConfidenceFromJson(Object? value) {
+  return switch (json_value.nullableString(value)?.trim().toLowerCase()) {
+    'live' => BayHopConfidence.live,
+    'verified' => BayHopConfidence.verified,
+    'unknown' => BayHopConfidence.unknown,
+    _ => BayHopConfidence.estimated,
+  };
+}
+
+/// A small dot + label marking how grounded a card's facts are.
+///
+/// [pill] wraps the badge in a translucent rounded background (the compact
+/// experience-card look); the default is the bare dot + label.
+class BayHopConfidenceBadge extends StatelessWidget {
+  const BayHopConfidenceBadge({
+    required this.confidence,
+    this.pill = false,
+    super.key,
+  });
+
+  final BayHopConfidence confidence;
+  final bool pill;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, label) = switch (confidence) {
+      BayHopConfidence.live => (BayHopColors.good, 'Live'),
+      BayHopConfidence.verified => (BayHopColors.aiBlue, 'Verified'),
+      BayHopConfidence.estimated => (BayHopColors.warn, 'Estimated'),
+      BayHopConfidence.unknown => (BayHopColors.muted, 'Unknown'),
+    };
+
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: pill ? 6 : 8,
+          height: pill ? 6 : 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        SizedBox(width: pill ? 5 : 6),
+        Text(
+          label,
+          style: BayHopText.body(
+            size: pill ? 10.5 : 11.5,
+            weight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ],
+    );
+    if (!pill) return content;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: content,
+    );
+  }
+}

@@ -6,6 +6,7 @@ import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/strings.dart' as strings;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
@@ -293,63 +294,6 @@ class _LiveContextStrip extends StatelessWidget {
   }
 }
 
-/// How grounded a generated card's facts are.
-enum _Confidence { live, verified, estimated, unknown }
-
-_Confidence _confidenceFromString(String value) {
-  return switch (value.trim().toLowerCase()) {
-    'live' => _Confidence.live,
-    'verified' => _Confidence.verified,
-    'unknown' => _Confidence.unknown,
-    _ => _Confidence.estimated,
-  };
-}
-
-/// A small dot + label marking how grounded a card's facts are. Shared by
-/// [GeneratedExperienceCard] and [PlaceStoryCard].
-class _ConfidenceBadge extends StatelessWidget {
-  const _ConfidenceBadge({required this.confidence});
-
-  final _Confidence confidence;
-
-  @override
-  Widget build(BuildContext context) {
-    final (color, label) = switch (confidence) {
-      _Confidence.live => (BayHopColors.good, 'Live'),
-      _Confidence.verified => (BayHopColors.aiBlue, 'Verified'),
-      _Confidence.estimated => (BayHopColors.warn, 'Estimated'),
-      _Confidence.unknown => (BayHopColors.muted, 'Unknown'),
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: BayHopText.body(
-              size: 10.5,
-              weight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Renders a fact's value, replacing it with a muted italic `Unknown` (never
 /// hidden, never bold) when the model marked it `'unknown'`. Shared by
 /// [GeneratedExperienceCard] and [PlaceStoryCard].
@@ -563,7 +507,7 @@ class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
   Widget build(BuildContext context) {
     final placeQuery = widget.placeQuery?.trim();
     final hasPlaceQuery = placeQuery != null && placeQuery.isNotEmpty;
-    final confidence = _confidenceFromString(widget.confidence);
+    final confidence = bayHopConfidenceFromJson(widget.confidence);
     final budget = _resolvedBudget();
     final transitDisplay = widget.transitDifficulty == null
         ? null
@@ -717,7 +661,7 @@ class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
             Positioned(
               top: 12,
               right: 12,
-              child: _ConfidenceBadge(confidence: confidence),
+              child: BayHopConfidenceBadge(confidence: confidence, pill: true),
             ),
           ],
         ),
@@ -941,8 +885,9 @@ class _PlaceStoryCardState extends State<PlaceStoryCard> {
                       child: Text(widget.title, style: BayHopText.display()),
                     ),
                     const SizedBox(width: 8),
-                    _ConfidenceBadge(
-                      confidence: _confidenceFromString(widget.confidence),
+                    BayHopConfidenceBadge(
+                      pill: true,
+                      confidence: bayHopConfidenceFromJson(widget.confidence),
                     ),
                   ],
                 ),
@@ -1184,13 +1129,5 @@ String _titleCase(String value) {
 
 String? _placeCategoryLabel(PlaceResult place) {
   if (place.types.isEmpty) return null;
-  return _typeLabel(place.types.first);
-}
-
-String _typeLabel(String type) {
-  final words = type
-      .split('_')
-      .where((word) => word.isNotEmpty)
-      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
-  return words.join(' ');
+  return strings.typeLabel(place.types.first);
 }

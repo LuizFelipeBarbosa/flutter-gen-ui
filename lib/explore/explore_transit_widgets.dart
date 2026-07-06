@@ -7,23 +7,9 @@ import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/strings.dart' as strings;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
-
-/// How strongly a generated card's facts are grounded in a live source.
-enum BayHopConfidence {
-  /// Backed by a live, just-fetched source (e.g. a resolved route).
-  live,
-
-  /// A verified, curated fact.
-  verified,
-
-  /// A model estimate that has not been independently verified.
-  estimated,
-
-  /// No confidence signal was provided.
-  unknown,
-}
 
 /// A generated transit route preview card.
 ///
@@ -87,7 +73,7 @@ class TransitRoutePreview extends StatefulWidget {
         json['accessibilityNote'],
       ),
       fallbackNote: json_value.nullableString(json['fallbackNote']),
-      confidence: _confidenceFromJson(json['confidence']),
+      confidence: bayHopConfidenceFromJson(json['confidence']),
       onAction: (name, actionContext) {
         context.dispatchEvent(
           UserActionEvent(
@@ -301,7 +287,7 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview> {
                 ),
               ),
               const SizedBox(width: 8),
-              _ConfidenceBadge(confidence: confidence),
+              BayHopConfidenceBadge(confidence: confidence),
             ],
           ),
           if (widget.modes.isNotEmpty) ...[
@@ -606,7 +592,7 @@ class _GeneratedItineraryTimelineState
 
   String? _placeCategory(PlaceResult place) {
     if (place.types.isEmpty) return null;
-    return _typeLabel(place.types.first);
+    return strings.typeLabel(place.types.first);
   }
 
   @override
@@ -863,42 +849,6 @@ class _AddStopButton extends StatelessWidget {
   }
 }
 
-class _ConfidenceBadge extends StatelessWidget {
-  const _ConfidenceBadge({required this.confidence});
-
-  final BayHopConfidence confidence;
-
-  @override
-  Widget build(BuildContext context) {
-    final (color, label) = switch (confidence) {
-      BayHopConfidence.live => (BayHopColors.good, 'Live'),
-      BayHopConfidence.verified => (BayHopColors.aiBlue, 'Verified'),
-      BayHopConfidence.estimated => (BayHopColors.warn, 'Estimated'),
-      BayHopConfidence.unknown => (BayHopColors.muted, 'Unknown'),
-    };
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: BayHopText.body(
-            size: 11.5,
-            weight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _ModeChip extends StatelessWidget {
   const _ModeChip({required this.mode});
 
@@ -1041,15 +991,6 @@ class _FactRow extends StatelessWidget {
 
 bool _isUnknownValue(String value) => value.trim().toLowerCase() == 'unknown';
 
-BayHopConfidence _confidenceFromJson(Object? value) {
-  return switch (json_value.nullableString(value)?.toLowerCase()) {
-    'live' => BayHopConfidence.live,
-    'verified' => BayHopConfidence.verified,
-    'unknown' => BayHopConfidence.unknown,
-    _ => BayHopConfidence.estimated,
-  };
-}
-
 GeneratedItineraryStopKind _stopKindFromJson(Object? value) {
   return switch (json_value.nullableString(value)?.toLowerCase()) {
     'food' => GeneratedItineraryStopKind.food,
@@ -1071,12 +1012,4 @@ IconData _modeIcon(String mode) {
 String _capitalize(String value) {
   if (value.isEmpty) return value;
   return '${value[0].toUpperCase()}${value.substring(1)}';
-}
-
-String _typeLabel(String type) {
-  final words = type
-      .split('_')
-      .where((word) => word.isNotEmpty)
-      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
-  return words.join(' ');
 }

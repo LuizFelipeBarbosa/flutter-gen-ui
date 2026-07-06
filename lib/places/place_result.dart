@@ -1,4 +1,5 @@
 import 'package:bayhop/util/json.dart' as json_util;
+import 'package:bayhop/util/strings.dart' as strings;
 
 class PlaceResult {
   const PlaceResult({
@@ -212,7 +213,7 @@ class PlaceResultCardData {
       phoneNumber: place.phoneNumber,
       photoName: photo?.name,
       photoAttributionLabel: photo?.attributionLabel,
-      tags: place.types.take(3).map(_typeLabel).toList(),
+      tags: place.types.take(3).map(strings.typeLabel).toList(),
     );
   }
 
@@ -345,12 +346,4 @@ String? _priceLabel(String? priceLevel) {
     'PRICE_LEVEL_VERY_EXPENSIVE' => r'$$$$',
     _ => null,
   };
-}
-
-String _typeLabel(String type) {
-  final words = type
-      .split('_')
-      .where((word) => word.isNotEmpty)
-      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}');
-  return words.join(' ');
 }
