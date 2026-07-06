@@ -527,6 +527,178 @@ void main() {
 
       expect(stopMonitoringRequests, 2);
     });
+
+    test('parses stops from the live SIRI dataObjects envelope', () async {
+      final client = LiveDeparturesClient(
+        key511: 'test-511-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/transit/stops') {
+            // The live endpoint's actual shape (observed 2026-07-06), unlike
+            // operators/lines which return bare arrays.
+            return _jsonResponse({
+              'Contents': {
+                'ResponseTimestamp': '2026-07-06T01:01:56-07:00',
+                'dataObjects': {
+                  'id': 'SF',
+                  'ScheduledStopPoint': [
+                    {
+                      'id': '16186',
+                      'Name': '1076 Rhode Island St',
+                      'Location': {
+                        'Longitude': '-122.401842',
+                        'Latitude': '37.75617',
+                      },
+                      'StopType': 'onstreetBus',
+                    },
+                    {
+                      'id': '15184',
+                      'Name': 'Van Ness Station',
+                      'StopType': 'metroStation',
+                    },
+                  ],
+                },
+              },
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final stops = await client.stopsForAgency('SF');
+
+      expect(stops, hasLength(2));
+      expect(stops.first.code, '16186');
+      expect(stops.first.name, '1076 Rhode Island St');
+      expect(stops.last.code, '15184');
+      expect(stops.last.name, 'Van Ness Station');
+    });
+
+    test(
+      'resolves a station name to its platform stops when no exact match',
+      () async {
+        final monitoredCodes = <String>[];
+        final client = LiveDeparturesClient(
+          key511: 'test-511-key',
+          now: () => DateTime.parse('2026-06-26T12:00:00Z'),
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/transit/operators') {
+              return _jsonResponse({
+                'operators': [
+                  {'Id': 'SF', 'Name': 'San Francisco Muni', 'Monitored': true},
+                ],
+              });
+            }
+            if (request.url.path == '/transit/lines') {
+              return _jsonResponse({'lines': <Object>[]});
+            }
+            if (request.url.path == '/transit/stops') {
+              return _jsonResponse({
+                'Contents': {
+                  'dataObjects': {
+                    'id': 'SF',
+                    'ScheduledStopPoint': [
+                      {'id': '15419', 'Name': 'Metro Van Ness Station'},
+                      {'id': '16996', 'Name': 'Van Ness Station Outbound'},
+                      {'id': '16806', 'Name': 'Van Ness Ave & Bay St'},
+                      {'id': '18092', 'Name': 'Van Ness Ave & Bush St'},
+                    ],
+                  },
+                },
+              });
+            }
+            if (request.url.path == '/transit/StopMonitoring') {
+              monitoredCodes.add(
+                request.url.queryParameters['stopcode'] ?? '',
+              );
+              return _jsonResponse(
+                _siri([
+                  _visit(
+                    line: 'N',
+                    publishedLine: 'N',
+                    destination: 'Ocean Beach',
+                    stopName: 'Van Ness Station',
+                    expectedDeparture: '2026-06-26T12:04:00Z',
+                  ),
+                ]),
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        final board = await client.fetch511Departures(
+          agency: 'SF',
+          stopName: 'Van Ness',
+        );
+
+        // Both named platforms are queried; the cross-street bus stops
+        // ("Van Ness Ave & ...") are not.
+        expect(monitoredCodes, unorderedEquals(['15419', '16996']));
+        expect(board.departures, isNotEmpty);
+      },
+    );
+
+    test('rejects a stop name matching too many station platforms', () {
+      final client = LiveDeparturesClient(
+        key511: 'test-511-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/transit/operators') {
+            return _jsonResponse({
+              'operators': [
+                {'Id': 'SF', 'Name': 'San Francisco Muni', 'Monitored': true},
+              ],
+            });
+          }
+          if (request.url.path == '/transit/stops') {
+            return _jsonResponse({
+              'Contents': {
+                'dataObjects': {
+                  'id': 'SF',
+                  'ScheduledStopPoint': [
+                    for (var index = 0; index < 5; index++)
+                      {'id': '$index', 'Name': 'Metro Station $index'},
+                  ],
+                },
+              },
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      expect(
+        client.fetch511Departures(agency: 'SF', stopName: 'Metro'),
+        throwsA(
+          isA<LiveDeparturesException>().having(
+            (error) => error.message,
+            'message',
+            contains('ambiguous'),
+          ),
+        ),
+      );
+    });
+
+    test('still parses stops from a bare stops list', () async {
+      final client = LiveDeparturesClient(
+        key511: 'test-511-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/transit/stops') {
+            return _jsonResponse({
+              'stops': [
+                {'StopCode': '15184', 'Name': 'Van Ness Station'},
+              ],
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final stops = await client.stopsForAgency('SF');
+
+      expect(stops, hasLength(1));
+      expect(stops.single.code, '15184');
+      expect(stops.single.name, 'Van Ness Station');
+    });
   });
 
   group('Transitland departures', () {

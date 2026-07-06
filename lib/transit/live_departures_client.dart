@@ -905,6 +905,26 @@ class LiveDeparturesClient {
     if (distinctCodes.length > 1) {
       throw LiveDeparturesException('511 stop "$name" is ambiguous');
     }
+
+    // No exact match: fall back to station-platform matching. Feeds name
+    // station platforms like "Metro Van Ness Station" and "Van Ness Station
+    // Outbound", which a rider's "Van Ness" can never equal exactly.
+    // Requiring the word "station" in the stop name keeps cross-street bus
+    // stops ("Van Ness Ave & Bay St") out, and the caller merges multiple
+    // platforms into one board (as the curated multi-stop lists already do).
+    if (needle.length >= 3) {
+      final stationStops = <String, TransitStopInfo>{};
+      for (final stop in await stopsForAgency(agency)) {
+        final stopNeedle = _normalizeLookup(stop.name);
+        if (stopNeedle.contains(needle) && stopNeedle.contains('station')) {
+          stationStops[stop.code] = stop;
+        }
+      }
+      if (stationStops.length > _maxStationPlatformMatches) {
+        throw LiveDeparturesException('511 stop "$name" is ambiguous');
+      }
+      if (stationStops.isNotEmpty) return stationStops.values.toList();
+    }
     throw LiveDeparturesException('511 stop "$name" was not found');
   }
 
@@ -1079,8 +1099,18 @@ TransitRouteInfo? _routeFromJson(Map<String, Object?> json) {
 }
 
 List<TransitStopInfo> _parseStops(Object? data) {
+  // The live /transit/stops endpoint (unlike operators/lines, which return
+  // bare arrays) wraps its list in a SIRI envelope:
+  // {Contents: {dataObjects: {ScheduledStopPoint: [...]}}}.
+  final envelope = _valueFor(
+    json_util.map(_valueFor(json_util.map(data), const ['Contents'])),
+    const ['dataObjects'],
+  );
   return [
-    for (final object in _objectsFrom(data, const ['stops', 'stop']))
+    for (final object in _objectsFrom(
+      envelope ?? data,
+      const ['stops', 'stop', 'ScheduledStopPoint'],
+    ))
       ?_stopFromJson(object),
   ];
 }
@@ -1455,3 +1485,7 @@ const Map<String, Map<String, List<TransitStopInfo>>> _local511Stops = {
 };
 
 const Set<String> _internal511OperatorIds = {'5E', '5F', '5O', '5S'};
+
+/// A station rarely has more than a handful of named platforms; more matches
+/// than this means the stop name was too generic to trust.
+const int _maxStationPlatformMatches = 4;
