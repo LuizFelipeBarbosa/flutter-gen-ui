@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
+import 'package:bayhop/transit/google_routes_common.dart' as routes_common;
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
@@ -100,8 +100,9 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
           ),
         ),
         timeout: timeout,
-        onErrorResponse: (response) =>
-            GoogleRoutesTransitException(_errorMessage(response)),
+        onErrorResponse: (response) => GoogleRoutesTransitException(
+          routes_common.routesErrorMessage(response),
+        ),
       );
 
       return _journeyFromResponse(
@@ -302,8 +303,8 @@ Map<String, Object?> _requestBody({
   TransitRoutingPreference? routingPreference,
 }) {
   final body = <String, Object?>{
-    'origin': _waypoint(origin),
-    'destination': _waypoint(destination),
+    'origin': routes_common.waypoint(origin),
+    'destination': routes_common.waypoint(destination),
     'travelMode': 'TRANSIT',
     if (departureTime != null)
       'departureTime': departureTime.toUtc().toIso8601String(),
@@ -311,17 +312,6 @@ Map<String, Object?> _requestBody({
       'transitPreferences': {'routingPreference': routingPreference.apiValue},
   };
   return body;
-}
-
-Map<String, Object?> _waypoint(LocationCoordinate coordinate) {
-  return {
-    'location': {
-      'latLng': {
-        'latitude': coordinate.latitude,
-        'longitude': coordinate.longitude,
-      },
-    },
-  };
 }
 
 GoogleRoutesTransitJourney _journeyFromResponse(
@@ -391,7 +381,7 @@ GoogleRoutesTransitJourney _journeyFromResponse(
     arriveClock: _clock(arrivalDateTime),
     durationMinutes: durationMinutes,
     changes: _changeCount(legs),
-    fare: _fare(route),
+    fare: routes_common.fareText(route),
     legs: legs,
     departureDateTime: departureDateTime,
     arrivalDateTime: arrivalDateTime,
@@ -433,7 +423,7 @@ int _routeDurationMinutes(
   Map<String, Object?> route,
   List<GoogleRoutesTransitLeg> legs,
 ) {
-  final routeDuration = _durationMinutes(route['duration']);
+  final routeDuration = routes_common.durationMinutes(route['duration']);
   if (routeDuration > 0) return routeDuration;
   return legs.fold<int>(0, (total, leg) => total + leg.durationMinutes);
 }
@@ -519,40 +509,11 @@ String _walkDestination(Map<String, Object?> step) {
   return instructions.isEmpty ? 'next stop' : instructions;
 }
 
-String _fare(Map<String, Object?> route) {
-  final fare = json_util.map(
-    json_util.map(route['travelAdvisory'])['transitFare'],
-  );
-  final localizedText = json_util.trimmedString(
-    json_util.map(fare['localizedText'])['text'],
-  );
-  if (localizedText.isNotEmpty) return localizedText;
-
-  final units = int.tryParse(json_util.trimmedString(fare['units']));
-  final nanos = json_util.strictNullableInteger(fare['nanos']) ?? 0;
-  if (units == null && nanos == 0) return '';
-
-  final value = (units ?? 0) + nanos / 1000000000;
-  return formatFareAmount(
-    value,
-    currencyCode: json_util.trimmedString(fare['currencyCode']),
-  );
-}
-
 int _stepDurationMinutes(Map<String, Object?> step) {
-  final staticDuration = _durationMinutes(step['staticDuration']);
+  final staticDuration = routes_common.durationMinutes(step['staticDuration']);
   if (staticDuration > 0) return staticDuration;
-  final duration = _durationMinutes(step['duration']);
+  final duration = routes_common.durationMinutes(step['duration']);
   return duration <= 0 ? 1 : duration;
-}
-
-int _durationMinutes(Object? value) {
-  final text = json_util.trimmedString(value);
-  final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
-  if (match == null) return 0;
-  final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
-  if (seconds <= 0) return 0;
-  return (seconds / 60).ceil();
 }
 
 int? _minutesBetween(DateTime? depart, DateTime? arrive) {
@@ -572,17 +533,4 @@ String _clock(DateTime? value) {
   if (value == null) return '--:--';
   final local = value.isUtc ? value.toLocal() : value;
   return '${local.hour}:${local.minute.toString().padLeft(2, '0')}';
-}
-
-String _errorMessage(http.Response response) {
-  try {
-    final error = json_util.map(
-      json_util.map(jsonDecode(response.body))['error'],
-    );
-    final message = json_util.trimmedString(error['message']);
-    if (message.isNotEmpty) return message;
-  } on Object {
-    // Fall through to status code.
-  }
-  return 'Google Routes HTTP ${response.statusCode}';
 }

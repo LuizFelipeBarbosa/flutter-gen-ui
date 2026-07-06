@@ -4,8 +4,8 @@ import 'dart:convert';
 import 'package:bayhop/directions/directions_models.dart';
 import 'package:bayhop/directions/encoded_polyline.dart';
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
+import 'package:bayhop/transit/google_routes_common.dart' as routes_common;
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
@@ -100,8 +100,9 @@ class GoogleDirectionsClient implements DirectionsClient {
           ),
         ),
         timeout: timeout,
-        onErrorResponse: (response) =>
-            GoogleDirectionsException(_errorMessage(response)),
+        onErrorResponse: (response) => GoogleDirectionsException(
+          routes_common.routesErrorMessage(response),
+        ),
       );
 
       return _routeFromResponse(decoded, mode: mode);
@@ -131,8 +132,8 @@ Map<String, Object?> _requestBody({
   DateTime? departureTime,
 }) {
   return {
-    'origin': _waypoint(origin),
-    'destination': _waypoint(destination),
+    'origin': routes_common.waypoint(origin),
+    'destination': routes_common.waypoint(destination),
     'travelMode': mode.apiValue,
     // routingPreference is rejected with a 400 for WALK and TRANSIT.
     if (mode == DirectionsTravelMode.drive)
@@ -141,17 +142,6 @@ Map<String, Object?> _requestBody({
     // meaningless for WALK; a past departureTime is rejected outright.
     if (mode == DirectionsTravelMode.transit && departureTime != null)
       'departureTime': departureTime.toUtc().toIso8601String(),
-  };
-}
-
-Map<String, Object?> _waypoint(LocationCoordinate coordinate) {
-  return {
-    'location': {
-      'latLng': {
-        'latitude': coordinate.latitude,
-        'longitude': coordinate.longitude,
-      },
-    },
   };
 }
 
@@ -184,7 +174,7 @@ DirectionsRoute _routeFromResponse(
         ?_stepFrom(step),
   ];
 
-  var durationMinutes = _durationMinutes(route['duration']);
+  var durationMinutes = routes_common.durationMinutes(route['duration']);
   if (durationMinutes <= 0) {
     durationMinutes = steps.fold(
       0,
@@ -196,7 +186,7 @@ DirectionsRoute _routeFromResponse(
     mode: mode,
     durationMinutes: durationMinutes < 1 ? 1 : durationMinutes,
     distanceMeters: json_util.integer(route['distanceMeters']),
-    fare: _fare(route),
+    fare: routes_common.fareText(route),
     steps: steps,
     overviewPoints: overviewPoints,
   );
@@ -206,7 +196,7 @@ DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
   final points = decodeEncodedPolyline(
     json_util.trimmedString(json_util.map(step['polyline'])['encodedPolyline']),
   );
-  final durationMinutes = _durationMinutes(step['staticDuration']);
+  final durationMinutes = routes_common.durationMinutes(step['staticDuration']);
   final transitDetails = json_util.map(step['transitDetails']);
 
   if (transitDetails.isEmpty) {
@@ -256,46 +246,4 @@ LocationCoordinate? _stopLocation(Map<String, Object?> stop) {
     latitude: latitude.toDouble(),
     longitude: longitude.toDouble(),
   );
-}
-
-String _fare(Map<String, Object?> route) {
-  final fare = json_util.map(
-    json_util.map(route['travelAdvisory'])['transitFare'],
-  );
-  final localizedText = json_util.trimmedString(
-    json_util.map(fare['localizedText'])['text'],
-  );
-  if (localizedText.isNotEmpty) return localizedText;
-
-  final units = int.tryParse(json_util.trimmedString(fare['units']));
-  final nanos = json_util.integer(fare['nanos']);
-  if (units == null && nanos == 0) return '';
-
-  final value = (units ?? 0) + nanos / 1000000000;
-  return formatFareAmount(
-    value,
-    currencyCode: json_util.trimmedString(fare['currencyCode']),
-  );
-}
-
-int _durationMinutes(Object? value) {
-  final text = json_util.trimmedString(value);
-  final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
-  if (match == null) return 0;
-  final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
-  if (seconds <= 0) return 0;
-  return (seconds / 60).ceil();
-}
-
-String _errorMessage(http.Response response) {
-  try {
-    final error = json_util.map(
-      json_util.map(jsonDecode(response.body))['error'],
-    );
-    final message = json_util.trimmedString(error['message']);
-    if (message.isNotEmpty) return message;
-  } on Object {
-    // Fall through to status code.
-  }
-  return 'Google Routes HTTP ${response.statusCode}';
 }
