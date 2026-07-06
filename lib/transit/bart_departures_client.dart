@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transitland_departures.dart';
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -670,19 +670,13 @@ class LiveDeparturesClient {
     Duration? timeout,
   }) async {
     try {
-      final response = await _httpClient
-          .get(uri)
-          .timeout(timeout ?? this.timeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw buildException('$service HTTP ${response.statusCode}');
-      }
-
-      final body = utf8
-          .decode(response.bodyBytes)
-          .replaceFirst(RegExp(r'^\uFEFF'), '')
-          .trim();
-      if (body.isEmpty) throw buildException('$service returned an empty body');
-      return jsonDecode(body);
+      return await http_json.fetchJson(
+        send: () => _httpClient.get(uri),
+        timeout: timeout ?? this.timeout,
+        onErrorResponse: (response) =>
+            buildException('$service HTTP ${response.statusCode}'),
+        onEmptyBody: () => buildException('$service returned an empty body'),
+      );
     } on LiveDeparturesException {
       rethrow;
     } on TimeoutException {
