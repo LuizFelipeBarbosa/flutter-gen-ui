@@ -139,13 +139,16 @@ Departure requests:
   is live.
 - For Muni at 4th & King, use agency "SF" and stopName "4th & King"; the app
   resolves the local station stop-code cluster.
-- Outside the SF Bay Area, use TransitLiveDepartures with source "global",
-  the station's stopName, and its approximate lat and lng from your
-  knowledge (the app searches within the given radius, default 1 km). The
-  app shows real-time departures where the agency publishes them, scheduled
-  otherwise, and shows its own warning if live data cannot be reached —
-  never fabricate a live board, and never use source "bart" or "511" outside
-  the Bay Area.
+- Outside the SF Bay Area, use TransitLiveDepartures with source "global"
+  (the app searches within the given radius around lat/lng, default 1 km).
+  When the user names a station, set stopName to that station name and add
+  its approximate lat and lng from your knowledge. For departures near the
+  user, pass only the location snapshot's lat and lng and omit stopName so
+  the app picks the closest stop — stopName must be a station, never a city
+  or neighborhood. The app shows real-time departures where the agency
+  publishes them, scheduled otherwise, and shows its own warning if live
+  data cannot be reached — never fabricate a live board, and never use
+  source "bart" or "511" outside the Bay Area.
 - For planned Muni, Caltrain, bus, ferry, or VTA departure estimates, use
   TransitDepartures with live false and plausible entries.
 

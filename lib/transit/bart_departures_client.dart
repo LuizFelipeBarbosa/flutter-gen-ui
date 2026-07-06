@@ -460,8 +460,8 @@ class LiveDeparturesClient {
   ) async {
     _requireTransitlandKey();
 
-    final stops = await _searchTransitlandStops(request);
-    if (stops.isEmpty) {
+    final groups = await _searchTransitlandStopGroups(request);
+    if (groups.isEmpty) {
       final label = _clean(request.stopName);
       throw LiveDeparturesException(
         label.isEmpty
@@ -470,15 +470,23 @@ class LiveDeparturesClient {
       );
     }
 
+    // One parallel probe over the nearest groups, then the nearest group
+    // with actual departures wins. Coverage is patchy stop-by-stop (a feed
+    // may be stale for one operator while a neighboring station's works),
+    // so probing serially would compound cold-stop latency.
+    const maxStopQueries = 16;
+    final flat = <(int, TransitlandStop)>[];
+    for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+      for (final stop in groups[groupIndex]) {
+        if (flat.length >= maxStopQueries) break;
+        flat.add((groupIndex, stop));
+      }
+    }
+
     final fetchedAt = _now();
-    final departures = <BartDeparture>[];
     final stopErrors = <String>[];
-    String? stationName;
-    String? agencyName;
-    // Fetched in parallel: cold Transitland stops can take tens of seconds
-    // each while their backend warms, and the boards are independent.
-    final boards = await Future.wait([
-      for (final stop in stops)
+    final results = await Future.wait([
+      for (final (_, stop) in flat)
         _getJson(
               _transitlandUri('/stops/${stop.key}/departures', {
                 'next': '3600',
@@ -498,42 +506,48 @@ class LiveDeparturesClient {
             .then<Object>((board) => board)
             .onError<LiveDeparturesException>((error, _) => error.message),
     ]);
-    for (var index = 0; index < boards.length; index++) {
-      switch (boards[index]) {
-        case final TransitlandBoard board:
-          departures.addAll(board.departures);
-          stationName ??= board.stationName ?? stops[index].name;
-          agencyName ??= board.agencyName;
-        case final String errorMessage:
-          stopErrors.add(errorMessage);
-      }
-    }
 
-    if (departures.isEmpty) {
-      if (stopErrors.isNotEmpty) {
-        throw LiveDeparturesException(stopErrors.first);
+    for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+      final departures = <BartDeparture>[];
+      String? groupStation;
+      String? agencyName;
+      for (var index = 0; index < flat.length; index++) {
+        if (flat[index].$1 != groupIndex) continue;
+        switch (results[index]) {
+          case final TransitlandBoard board:
+            departures.addAll(board.departures);
+            groupStation ??= board.stationName ?? flat[index].$2.name;
+            agencyName ??= board.agencyName;
+          case final String errorMessage:
+            if (groupIndex == 0) stopErrors.add(errorMessage);
+        }
       }
-      final label = stationName ?? _clean(request.stopName);
-      throw LiveDeparturesException(
-        'No upcoming departures found'
-        '${label.isEmpty ? '' : ' for $label'}',
+      if (departures.isEmpty) continue;
+
+      departures.sort((a, b) => a.minutes.compareTo(b.minutes));
+      final live = departures.any((departure) => departure.live);
+      final station = groupStation ?? _clean(request.stopName);
+      return BartDepartureBoard(
+        station: station.isEmpty ? 'Nearby stop' : station,
+        sourceLabel: agencyName ?? 'Transitland',
+        live: live,
+        statusLabel: live ? null : 'Scheduled',
+        fetchedAt: fetchedAt,
+        departures: departures.take(8).toList(),
       );
     }
 
-    departures.sort((a, b) => a.minutes.compareTo(b.minutes));
-    final live = departures.any((departure) => departure.live);
-    final station = stationName ?? _clean(request.stopName);
-    return BartDepartureBoard(
-      station: station.isEmpty ? 'Nearby stop' : station,
-      sourceLabel: agencyName ?? 'Transitland',
-      live: live,
-      statusLabel: live ? null : 'Scheduled',
-      fetchedAt: fetchedAt,
-      departures: departures.take(8).toList(),
+    if (stopErrors.isNotEmpty) {
+      throw LiveDeparturesException(stopErrors.first);
+    }
+    final label = groups.first.first.name;
+    throw LiveDeparturesException(
+      'No upcoming departures found'
+      '${label.isEmpty ? '' : ' near $label'}',
     );
   }
 
-  Future<List<TransitlandStop>> _searchTransitlandStops(
+  Future<List<List<TransitlandStop>>> _searchTransitlandStopGroups(
     LiveDeparturesRequest request,
   ) async {
     final stopName = _clean(request.stopName);
@@ -541,23 +555,42 @@ class LiveDeparturesClient {
     final lng = request.lng;
 
     if (lat != null && lng != null) {
-      final radius = (request.radiusMeters ?? 1000).clamp(100, 10000);
-      final data = await _getJson(
-        _transitlandUri('/stops', {
-          'lat': lat.toString(),
-          'lon': lng.toString(),
-          'radius': radius.round().toString(),
-          'limit': '50',
-        }),
-        service: 'Transitland stops',
-        buildException: LiveDeparturesException.new,
-      );
-      final matched = selectTransitlandStops(
-        parseTransitlandStops(data),
-        stopName: stopName,
-        requireNameMatch: stopName.isNotEmpty,
-      );
-      if (matched.isNotEmpty || stopName.isEmpty) return matched;
+      final requestedRadius = (request.radiusMeters ?? 1000).clamp(100, 10000);
+      // The stops endpoint caps responses at 100 records in feed order, so a
+      // wide radius in a dense city truncates arbitrarily — whole stations
+      // can vanish from the response before distance sorting ever sees
+      // them. Probe tight first; widen only when the tight ring is empty.
+      final radii = <num>[
+        if (stopName.isEmpty && requestedRadius > 400) 400,
+        requestedRadius,
+      ];
+      for (final radius in radii) {
+        final data = await _getJson(
+          _transitlandUri('/stops', {
+            'lat': lat.toString(),
+            'lon': lng.toString(),
+            'radius': radius.round().toString(),
+            'limit': '100',
+          }),
+          service: 'Transitland stops',
+          buildException: LiveDeparturesException.new,
+        );
+        final matched = selectTransitlandStopGroups(
+          parseTransitlandStops(data),
+          stopName: stopName,
+          requireNameMatch: stopName.isNotEmpty,
+          nearLat: lat,
+          nearLng: lng,
+          // Near-me boards need slack: piers, night-closed stations, and
+          // feed gaps fall through to the next-nearest group with service —
+          // spread wide (many groups) rather than deep (platforms per
+          // group).
+          maxGroups: stopName.isEmpty ? 10 : 3,
+          maxStopsPerGroup: stopName.isEmpty ? 2 : 3,
+        );
+        if (matched.isNotEmpty) return matched;
+      }
+      if (stopName.isEmpty) return const [];
     }
 
     if (stopName.isEmpty) return const [];
@@ -566,7 +599,7 @@ class LiveDeparturesClient {
       service: 'Transitland stop search',
       buildException: LiveDeparturesException.new,
     );
-    return selectTransitlandStops(
+    return selectTransitlandStopGroups(
       parseTransitlandStops(data),
       stopName: stopName,
     );

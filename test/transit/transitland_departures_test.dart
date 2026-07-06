@@ -133,6 +133,118 @@ void main() {
     });
   });
 
+  group('selectTransitlandStopGroups', () {
+    test('orders groups nearest-first when coordinates are given', () {
+      final stops = [
+        const TransitlandStop(
+          key: 'far',
+          name: 'Far Pier',
+          lat: 51.52,
+          lng: -0.14,
+        ),
+        const TransitlandStop(
+          key: 'near-a',
+          name: 'Close Stop',
+          lat: 51.508,
+          lng: -0.128,
+        ),
+        const TransitlandStop(
+          key: 'near-b',
+          name: 'Close Stop',
+          lat: 51.5081,
+          lng: -0.1281,
+        ),
+        const TransitlandStop(
+          key: 'mid',
+          name: 'Mid Station',
+          lat: 51.512,
+          lng: -0.13,
+        ),
+      ];
+
+      final groups = selectTransitlandStopGroups(
+        stops,
+        nearLat: 51.5074,
+        nearLng: -0.1278,
+      );
+
+      expect(groups.map((group) => group.first.name), [
+        'Close Stop',
+        'Mid Station',
+        'Far Pier',
+      ]);
+      expect(groups.first.map((stop) => stop.key), ['near-a', 'near-b']);
+    });
+
+    test('sorts stops without coordinates last', () {
+      final stops = [
+        const TransitlandStop(key: 'no-geo', name: 'Mystery Halt'),
+        const TransitlandStop(
+          key: 'geo',
+          name: 'Known Stop',
+          lat: 51.508,
+          lng: -0.128,
+        ),
+      ];
+
+      final groups = selectTransitlandStopGroups(
+        stops,
+        nearLat: 51.5074,
+        nearLng: -0.1278,
+      );
+
+      expect(groups.map((group) => group.first.key), ['geo', 'no-geo']);
+    });
+
+    test('caps the number of groups', () {
+      final stops = [
+        for (var index = 0; index < 6; index++)
+          TransitlandStop(key: 'stop-$index', name: 'Stop $index'),
+      ];
+
+      final groups = selectTransitlandStopGroups(stops, maxGroups: 2);
+      expect(groups, hasLength(2));
+    });
+  });
+
+  group('parseTransitlandStops location types', () {
+    test('drops entrances and nodes, keeps stops and stations', () {
+      final stops = parseTransitlandStops({
+        'stops': [
+          {'onestop_id': 's-platform', 'stop_name': 'A', 'location_type': 0},
+          {'onestop_id': 's-station', 'stop_name': 'B', 'location_type': 1},
+          {'onestop_id': 's-entrance', 'stop_name': 'C', 'location_type': 2},
+          {'onestop_id': 's-node', 'stop_name': 'D', 'location_type': 3},
+          {'onestop_id': 's-untyped', 'stop_name': 'E'},
+        ],
+      });
+
+      expect(stops.map((stop) => stop.key), [
+        's-platform',
+        's-station',
+        's-untyped',
+      ]);
+    });
+
+    test('parses GeoJSON coordinates as lng/lat', () {
+      final stops = parseTransitlandStops({
+        'stops': [
+          {
+            'onestop_id': 's-geo',
+            'stop_name': 'Geo Stop',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [-0.1278, 51.5074],
+            },
+          },
+        ],
+      });
+
+      expect(stops.single.lat, 51.5074);
+      expect(stops.single.lng, -0.1278);
+    });
+  });
+
   group('transitlandLineIdFor', () {
     test('null maps to regional-transit', () {
       expect(transitlandLineIdFor(null), regionalTransitLineId);

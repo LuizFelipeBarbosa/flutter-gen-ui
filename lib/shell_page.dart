@@ -776,6 +776,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       onRouteSavedItinerary: _routeItineraryInTransit,
       onOpenExplore: _openExplore,
       onViewItinerary: _openItinerary,
+      cityListenable: _cityController,
     );
   }
 

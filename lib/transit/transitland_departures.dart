@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:bayhop/transit/_json.dart' as json_util;
 import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
@@ -6,12 +8,19 @@ import 'package:bayhop/transit/transit_lines.dart';
 /// of HTTP so they are unit-testable with canned JSON.
 
 class TransitlandStop {
-  const TransitlandStop({required this.key, required this.name});
+  const TransitlandStop({
+    required this.key,
+    required this.name,
+    this.lat,
+    this.lng,
+  });
 
   /// Onestop id when present, else the numeric record id — either works as
   /// the `{stop_key}` path segment of the departures endpoint.
   final String key;
   final String name;
+  final double? lat;
+  final double? lng;
 }
 
 class TransitlandBoard {
@@ -27,14 +36,34 @@ class TransitlandBoard {
 }
 
 List<TransitlandStop> parseTransitlandStops(Object? data) {
+  // The same onestop id can appear repeatedly (one record per feed
+  // version); one departures query covers them all.
+  final seenKeys = <String>{};
   return [
     for (final stop in json_util.mapList(json_util.map(data)['stops']))
-      if (_stopKey(stop).isNotEmpty)
+      if (_stopKey(stop).isNotEmpty &&
+          _isBoardableStop(stop) &&
+          seenKeys.add(_stopKey(stop)))
         TransitlandStop(
           key: _stopKey(stop),
           name: json_util.string(stop['stop_name']).trim(),
+          lat: _stopCoordinate(stop, index: 1),
+          lng: _stopCoordinate(stop, index: 0),
         ),
   ];
+}
+
+/// GTFS location_type 0 (stop/platform) or 1 (station) — entrances, generic
+/// nodes, and boarding areas never carry departures.
+bool _isBoardableStop(Map<String, Object?> stop) {
+  final locationType = json_util.nullableInteger(stop['location_type']);
+  return locationType == null || locationType == 0 || locationType == 1;
+}
+
+double? _stopCoordinate(Map<String, Object?> stop, {required int index}) {
+  final coordinates = json_util.map(stop['geometry'])['coordinates'];
+  if (coordinates is! List || coordinates.length < 2) return null;
+  return json_util.nullableDouble(coordinates[index]);
 }
 
 /// Picks the stops worth querying for departures: the best name match when
@@ -49,6 +78,32 @@ List<TransitlandStop> selectTransitlandStops(
   String? stopName,
   bool requireNameMatch = false,
   int maxStops = 3,
+}) {
+  final groups = selectTransitlandStopGroups(
+    stops,
+    stopName: stopName,
+    requireNameMatch: requireNameMatch,
+    maxGroups: 1,
+    maxStopsPerGroup: maxStops,
+  );
+  return groups.isEmpty ? const [] : groups.first;
+}
+
+/// Ordered candidate stop groups, each a same-named cluster of platform
+/// children. With [stopName], only matching groups survive (exact matches
+/// outrank partial ones). With [nearLat]/[nearLng], groups come
+/// nearest-first — the Transitland radius search returns stops in feed
+/// order, not by distance — so a caller can fall through to the next
+/// station when one has no departures (e.g. a ferry pier outside service
+/// hours).
+List<List<TransitlandStop>> selectTransitlandStopGroups(
+  List<TransitlandStop> stops, {
+  String? stopName,
+  bool requireNameMatch = false,
+  double? nearLat,
+  double? nearLng,
+  int maxGroups = 3,
+  int maxStopsPerGroup = 3,
 }) {
   if (stops.isEmpty) return const [];
 
@@ -74,11 +129,29 @@ List<TransitlandStop> selectTransitlandStops(
     }
   }
 
-  final anchor = _normalize(pool.first.name);
+  if (nearLat != null && nearLng != null) {
+    double distanceSq(TransitlandStop stop) {
+      final lat = stop.lat;
+      final lng = stop.lng;
+      if (lat == null || lng == null) return double.maxFinite;
+      // Equirectangular approximation — plenty at neighborhood scale.
+      final dLat = lat - nearLat;
+      final dLng = (lng - nearLng) * math.cos(nearLat * math.pi / 180);
+      return dLat * dLat + dLng * dLng;
+    }
+
+    pool = [...pool]
+      ..sort((a, b) => distanceSq(a).compareTo(distanceSq(b)));
+  }
+
+  final groups = <String, List<TransitlandStop>>{};
+  for (final stop in pool) {
+    (groups[_normalize(stop.name)] ??= []).add(stop);
+  }
   return [
-    for (final stop in pool)
-      if (_normalize(stop.name) == anchor) stop,
-  ].take(maxStops).toList();
+    for (final group in groups.values.take(maxGroups))
+      group.take(maxStopsPerGroup).toList(),
+  ];
 }
 
 /// Parses one `GET /stops/{stop_key}/departures` response into departure

@@ -620,13 +620,15 @@ void main() {
           ),
         );
 
+        // Near-me searches probe a tight 400 m ring first; the wider
+        // requested radius only runs when the tight ring comes up empty.
         final stopsUrl = requests.singleWhere(
           (url) => url.path == '/api/v2/rest/stops',
         );
         expect(stopsUrl.queryParameters['apikey'], 'test-tl-key');
         expect(stopsUrl.queryParameters['lat'], '37.1');
         expect(stopsUrl.queryParameters['lon'], '-122.1');
-        expect(stopsUrl.queryParameters['radius'], '500');
+        expect(stopsUrl.queryParameters['radius'], '400');
 
         expect(
           requests
@@ -649,6 +651,74 @@ void main() {
               .lineColorHex,
           '1A2B3C',
         );
+      },
+    );
+
+    test(
+      'a nearest stop group with no departures falls through to the next',
+      () async {
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/api/v2/rest/stops') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'onestop_id': 's-pier-1',
+                    'id': 1,
+                    'stop_name': 'Embankment Pier',
+                  },
+                  {
+                    'onestop_id': 's-charing-1',
+                    'id': 2,
+                    'stop_name': 'Charing Cross',
+                  },
+                ],
+              });
+            }
+            if (request.url.path == '/api/v2/rest/stops/s-pier-1/departures') {
+              return _jsonResponse({
+                'stops': [
+                  {'stop_name': 'Embankment Pier', 'departures': <Object?>[]},
+                ],
+              });
+            }
+            if (request.url.path ==
+                '/api/v2/rest/stops/s-charing-1/departures') {
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'stop_name': 'Charing Cross',
+                    'departures': [
+                      {
+                        'trip': {
+                          'trip_headsign': 'Dartford',
+                          'route': {
+                            'route_short_name': 'SE',
+                            'agency': {'agency_name': 'National Rail'},
+                          },
+                        },
+                        'departure': {
+                          'estimated_utc': '2026-07-05T18:26:00Z',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        final board = await client.fetch(
+          const LiveDeparturesRequest.global(lat: 51.507, lng: -0.127),
+        );
+
+        expect(board.station, 'Charing Cross');
+        expect(board.sourceLabel, 'National Rail');
+        expect(board.departures.single.destination, 'Dartford');
       },
     );
 
@@ -677,10 +747,13 @@ void main() {
         throwsA(isA<LiveDeparturesException>()),
       );
 
-      final stopsUrl = requests.singleWhere(
-        (url) => url.path == '/api/v2/rest/stops',
+      final stopsUrls = requests
+          .where((url) => url.path == '/api/v2/rest/stops')
+          .toList();
+      expect(
+        stopsUrls.map((url) => url.queryParameters['radius']),
+        ['400', '10000'],
       );
-      expect(stopsUrl.queryParameters['radius'], '10000');
     });
 
     test('stopName-only request uses the search endpoint', () async {

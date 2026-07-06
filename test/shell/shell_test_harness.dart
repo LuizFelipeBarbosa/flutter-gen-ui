@@ -376,6 +376,30 @@ LocationSnapshot locationSnapshotNear4thAndKing() {
   );
 }
 
+/// A fix in central London: located, but with no Bay Area stop in range.
+LocationSnapshot locationSnapshotInLondon() {
+  final capturedAt = DateTime(2026, 6, 26, 9);
+  const coordinate = LocationCoordinate(latitude: 51.5074, longitude: -0.1278);
+
+  return LocationSnapshot.available(
+    capturedAt: capturedAt,
+    fix: UserLocationFix(
+      coordinate: coordinate,
+      accuracyMeters: 20,
+      timestamp: capturedAt,
+    ),
+    nearestStop: nearestBayAreaTransitStop(coordinate),
+  );
+}
+
+const SelectedCity londonTestCity = SelectedCity(
+  name: 'London',
+  latitude: 51.5074,
+  longitude: -0.1278,
+  countryCode: 'GB',
+  timezone: 'Europe/London',
+);
+
 const List<ItineraryStop> savedItineraryStops = [
   ItineraryStop(
     localId: 'stop-1',

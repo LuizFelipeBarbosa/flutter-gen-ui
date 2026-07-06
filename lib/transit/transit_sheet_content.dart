@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/shell/genui_error_card.dart';
@@ -9,6 +10,7 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
@@ -26,6 +28,7 @@ class TransitSheetContent extends StatelessWidget {
     required this.onRouteSavedItinerary,
     this.onOpenExplore,
     this.onViewItinerary,
+    this.cityListenable,
     super.key,
   });
 
@@ -34,6 +37,10 @@ class TransitSheetContent extends StatelessWidget {
   final ValueChanged<String> onSuggestion;
   final VoidCallback onRouteSavedItinerary;
   final ValueChanged<String>? onOpenExplore;
+
+  /// The reverse-geocoded city for the user's fix; makes the idle suggestion
+  /// chips city-aware outside the Bay Area.
+  final ValueListenable<SelectedCity?>? cityListenable;
 
   /// Opens the itinerary sheet from the add-confirmation snackbar.
   final VoidCallback? onViewItinerary;
@@ -87,6 +94,7 @@ class TransitSheetContent extends StatelessWidget {
                 actionDelegate: actionDelegate,
                 onSuggestion: onSuggestion,
                 onRouteSavedItinerary: onRouteSavedItinerary,
+                cityListenable: cityListenable,
               ),
             ),
           ],
@@ -216,6 +224,7 @@ class _TransitResultArea extends StatelessWidget {
     required this.actionDelegate,
     required this.onSuggestion,
     required this.onRouteSavedItinerary,
+    this.cityListenable,
   });
 
   final GenUiSessionState state;
@@ -225,6 +234,7 @@ class _TransitResultArea extends StatelessWidget {
   final ActionDelegate actionDelegate;
   final ValueChanged<String> onSuggestion;
   final VoidCallback onRouteSavedItinerary;
+  final ValueListenable<SelectedCity?>? cityListenable;
 
   @override
   Widget build(BuildContext context) {
@@ -264,6 +274,7 @@ class _TransitResultArea extends StatelessWidget {
     return TransitIdleContentBuilder(
       locationController: locationController,
       itineraryController: controller.itineraryController,
+      cityListenable: cityListenable,
       builder: (context, content) {
         return TransitIdleResult(
           content: content,
@@ -321,6 +332,14 @@ class TransitNearbyRow extends StatelessWidget {
       return;
     }
 
+    if (snapshot.hasLocation) {
+      onSuggestion(
+        'Next departures from the closest transit stop to my current '
+        'location',
+      );
+      return;
+    }
+
     unawaited(locationController.refresh());
   }
 
@@ -344,7 +363,7 @@ class TransitNearbyRow extends StatelessWidget {
   String _subtitleFor(LocationSnapshot snapshot) {
     switch (snapshot.status) {
       case LocationSnapshotStatus.locating:
-        return 'Checking BART, Muni, and Caltrain stops';
+        return 'Checking nearby transit stops';
       case LocationSnapshotStatus.serviceDisabled:
         return 'Turn on services or search by station';
       case LocationSnapshotStatus.permissionDenied:
@@ -353,8 +372,13 @@ class TransitNearbyRow extends StatelessWidget {
       case LocationSnapshotStatus.unavailable:
         return snapshot.message ?? 'Search by station instead';
       case LocationSnapshotStatus.idle:
+        return 'Find the closest transit stop';
       case LocationSnapshotStatus.available:
-        return 'Find the closest Bay Area transit stop';
+        // Located, but outside the Bay Area stop list: tapping asks for
+        // departures near the user via the global source.
+        return snapshot.hasLocation
+            ? 'Departures near your location'
+            : 'Find the closest transit stop';
     }
   }
 }
@@ -448,6 +472,7 @@ class TransitIdleContentBuilder extends StatelessWidget {
     required this.locationController,
     required this.itineraryController,
     required this.builder,
+    this.cityListenable,
     super.key,
   });
 
@@ -455,10 +480,21 @@ class TransitIdleContentBuilder extends StatelessWidget {
 
   final UserLocationController locationController;
   final ItineraryController? itineraryController;
+  final ValueListenable<SelectedCity?>? cityListenable;
   final Widget Function(BuildContext, TransitIdleContent) builder;
 
   @override
   Widget build(BuildContext context) {
+    final city = cityListenable;
+    if (city == null) return _buildWithCity(context, null);
+
+    return ValueListenableBuilder<SelectedCity?>(
+      valueListenable: city,
+      builder: (context, selected, _) => _buildWithCity(context, selected),
+    );
+  }
+
+  Widget _buildWithCity(BuildContext context, SelectedCity? city) {
     return ValueListenableBuilder<LocationSnapshot>(
       valueListenable: locationController,
       builder: (context, snapshot, _) {
@@ -469,6 +505,7 @@ class TransitIdleContentBuilder extends StatelessWidget {
             _generator.generate(
               location: snapshot,
               itineraryStops: const [],
+              city: city,
             ),
           );
         }
@@ -481,6 +518,7 @@ class TransitIdleContentBuilder extends StatelessWidget {
               _generator.generate(
                 location: snapshot,
                 itineraryStops: stops,
+                city: city,
               ),
             );
           },
@@ -526,9 +564,13 @@ class _TransitIdleContentGenerator {
   TransitIdleContent generate({
     required LocationSnapshot location,
     required List<ItineraryStop> itineraryStops,
+    SelectedCity? city,
   }) {
     final nearest = _nearestStopFor(location);
     final hasItinerary = itineraryStops.isNotEmpty;
+    // Located, but no Bay Area stop nearby: the user is in another city, so
+    // the hand-tuned Bay Area starters would be dead weight.
+    final isGlobal = location.hasLocation && nearest == null;
 
     if (nearest != null && hasItinerary) {
       return TransitIdleContent(
@@ -546,6 +588,28 @@ class _TransitIdleContentGenerator {
           _nearbyDepartures(nearest),
           _starterRoute,
           _starterStatus,
+        ],
+      );
+    }
+
+    if (isGlobal && hasItinerary) {
+      final cityLabel = _cityLabel(city, location);
+      return TransitIdleContent(
+        actions: [
+          _routeSavedItinerary(itineraryStops),
+          _globalDepartures(cityLabel),
+          _globalStatus(cityLabel),
+        ],
+      );
+    }
+
+    if (isGlobal) {
+      final cityLabel = _cityLabel(city, location);
+      return TransitIdleContent(
+        actions: [
+          _globalDepartures(cityLabel),
+          _globalReach(cityLabel),
+          _globalStatus(cityLabel),
         ],
       );
     }
@@ -602,6 +666,66 @@ class _TransitIdleContentGenerator {
       tint: const Color(0x1F0091D2),
       iconColor: BayHopColors.aiBlue,
     );
+  }
+
+  TransitIdleAction _globalDepartures(String? cityLabel) {
+    return TransitIdleAction(
+      actionKey: 'global_departures',
+      title: 'Departures near me',
+      subtitle: cityLabel == null
+          ? 'Live departures'
+          : 'Live departures · $cityLabel',
+      query: 'Next departures from the closest transit stop to my current '
+          'location',
+      icon: Icons.departure_board_rounded,
+      tint: const Color(0x1F0091D2),
+      iconColor: BayHopColors.aiBlue,
+    );
+  }
+
+  TransitIdleAction _globalReach(String? cityLabel) {
+    return TransitIdleAction(
+      actionKey: 'global_reach',
+      title: 'Where can I go in 30 minutes?',
+      subtitle: cityLabel == null ? 'Trip ideas' : 'Trip ideas · $cityLabel',
+      query: 'Show the best places I can reach by transit in about 30 '
+          'minutes from my current location, with route options',
+      icon: Icons.alt_route_rounded,
+      tint: const Color(0x1FED1C24),
+      iconColor: BayHopColors.red,
+    );
+  }
+
+  TransitIdleAction _globalStatus(String? cityLabel) {
+    return TransitIdleAction(
+      actionKey: 'global_status',
+      title: 'Any disruptions nearby?',
+      subtitle: cityLabel == null
+          ? 'Service status'
+          : 'Service status · $cityLabel',
+      query: 'Are there any transit delays or disruptions near my current '
+          'location right now?',
+      icon: Icons.warning_amber_rounded,
+      tint: const Color(0x24E8920B),
+      iconColor: BayHopColors.warn,
+    );
+  }
+
+  /// A displayable city name for the "near me" chips. Skipped for missing or
+  /// placeholder labels, and for a selected city far from the user's fix —
+  /// the Explore city persists across sessions, so it can be stale after
+  /// travel.
+  String? _cityLabel(SelectedCity? city, LocationSnapshot location) {
+    if (city == null || city.isApproximate) return null;
+    final name = city.name.trim();
+    if (name.isEmpty) return null;
+
+    final fix = location.fix;
+    if (fix == null) return null;
+    final distanceMeters = fix.coordinate.distanceTo(
+      LocationCoordinate(latitude: city.latitude, longitude: city.longitude),
+    );
+    return distanceMeters > 60000 ? null : name;
   }
 }
 

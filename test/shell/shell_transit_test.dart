@@ -26,6 +26,82 @@ void main() {
     });
 
     testWidgets(
+      'global idle actions replace Bay Area starters outside the Bay Area',
+      (tester) async {
+        final harness = ShellHarness(
+          location: locationSnapshotInLondon(),
+          city: londonTestCity,
+        );
+        addTearDown(harness.dispose);
+        await harness.pump(tester);
+
+        expect(idleAction('global_departures'), findsOneWidget);
+        expect(idleAction('global_reach'), findsOneWidget);
+        expect(idleAction('global_status'), findsOneWidget);
+        expect(idleAction('nearby_departures'), findsNothing);
+        expect(idleAction('starter_route'), findsNothing);
+        expect(idleAction('starter_departures'), findsNothing);
+        expect(find.textContaining('Live departures · London'), findsWidgets);
+
+        await tapIdleAction(tester, 'global_departures');
+        await pumpUntilShell(
+          tester,
+          () => harness.transitModel.promptLog.isNotEmpty,
+        );
+
+        expect(
+          harness.transitModel.promptLog.first,
+          contains(
+            'Request: Next departures from the closest transit stop to my '
+            'current location',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'global idle chips skip a stale far-away Explore city label',
+      (tester) async {
+        // Default harness city is San Francisco while the fix is in London;
+        // the chips must not claim San Francisco.
+        final harness = ShellHarness(location: locationSnapshotInLondon());
+        addTearDown(harness.dispose);
+        await harness.pump(tester);
+
+        expect(idleAction('global_departures'), findsOneWidget);
+        expect(
+          find.textContaining('Live departures · San Francisco'),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'nearby row outside the Bay Area sends the global departures query',
+      (tester) async {
+        final harness = ShellHarness(location: locationSnapshotInLondon());
+        addTearDown(harness.dispose);
+        await harness.pump(tester);
+
+        await tester.tap(
+          find.textContaining('Departures near your location').first,
+        );
+        await pumpUntilShell(
+          tester,
+          () => harness.transitModel.promptLog.isNotEmpty,
+        );
+
+        expect(
+          harness.transitModel.promptLog.first,
+          contains(
+            'Request: Next departures from the closest transit stop to my '
+            'current location',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
       'nearby-stop idle view renders the stop and sends departures',
       (tester) async {
         final harness = ShellHarness(

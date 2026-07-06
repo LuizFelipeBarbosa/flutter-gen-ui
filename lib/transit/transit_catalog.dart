@@ -356,8 +356,11 @@ final CatalogItem transitLiveDeparturesItem = CatalogItem(
       'stopCode': S.string(description: '511 stop code.'),
       'stopName': S.string(
         description:
-            'Stop or station name. Required for source global; for 511, the '
-            'exact stop name when the stop code is unknown.',
+            'Stop or station name — never a city or neighborhood. For '
+            'source global, set it only when the user names a specific '
+            'station; omit it for near-me requests so the app picks the '
+            'closest stop to lat/lng. For 511, the exact stop name when the '
+            'stop code is unknown.',
       ),
       'lat': S.number(
         description:
@@ -634,11 +637,13 @@ Prefer the custom Bay Area transit components over generic cards or text:
 - Use TransitLiveDepartures for live BART departure requests when you know the BART abbreviation.
 - Use TransitLiveDepartures with source "511" for live non-BART departures only when you know a 511 agency plus stop code, or an exact agency and stop name.
 - For Muni at 4th & King, use source "511", agency "SF", and stopName "4th & King".
-- Outside the SF Bay Area, use TransitLiveDepartures with source "global",
-  the station's stopName, and its approximate lat/lng from your knowledge.
-  The app finds the stop via Transitland and shows real-time departures where
-  the agency publishes them, scheduled otherwise. Never use bart or 511
-  outside the Bay Area.
+- Outside the SF Bay Area, use TransitLiveDepartures with source "global"
+  and lat/lng. When the user names a station, add its stopName and its
+  approximate lat/lng from your knowledge; for near-me requests pass only
+  the location snapshot's lat/lng and omit stopName — never pass a city
+  name as stopName. The app finds the stop via Transitland and shows
+  real-time departures where the agency publishes them, scheduled
+  otherwise. Never use bart or 511 outside the Bay Area.
 - Use TransitDepartures for planned estimates only when a live source cannot be resolved. Never fabricate live rows.
 - Use TransitAlert for service status.
 - Use TransitNote for brief extra context and warning fallbacks.
