@@ -61,3 +61,7 @@ the session scratchpad as `drive.mjs` (rewrite from this spec if gone):
 - `/eval` + monkey-patching `google.maps.Polyline` captures the actual
   paths handed to the map — decisive when pixels are ambiguous.
 - Map JSON console is quiet; check `/console` for Flutter `debugPrint`s.
+- To seed a saved itinerary, write localStorage on the app origin and reload:
+  `localStorage.setItem('flutter.bayhop.saved_itinerary.v1',
+  JSON.stringify(JSON.stringify({version:1, stops:[...]})))` — the double
+  encode is required (shared_preferences_web JSON-encodes every value).

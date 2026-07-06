@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bayhop/transit/transit_itinerary_pager.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
@@ -7,6 +8,7 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 final List<CatalogItem> transitCatalogItems = [
   transitSummaryItem,
   transitJourneyItem,
+  transitItineraryItem,
   transitDeparturesItem,
   transitLiveDeparturesItem,
   transitExploreBranchItem,
@@ -48,45 +50,50 @@ final CatalogItem transitSummaryItem = CatalogItem(
   ],
 );
 
+Map<String, Schema> _journeyProperties() => {
+  'recommended': S.boolean(
+    description: 'True for the best option. Use on one journey at most.',
+  ),
+  'tag': S.string(
+    description: 'Short label such as Fastest, Direct, Cheapest.',
+  ),
+  'from': S.string(description: 'Origin station or place.'),
+  'to': S.string(description: 'Destination station or place.'),
+  'depart': S.string(description: 'Departure clock time, H:MM or HH:MM.'),
+  'arrive': S.string(description: 'Arrival clock time, H:MM or HH:MM.'),
+  'duration': S.integer(description: 'Whole trip duration in minutes.'),
+  'changes': S.integer(description: 'Number of transfers.'),
+  'fare': S.string(description: 'Fare amount, with or without a dollar.'),
+  'crowd': S.string(
+    description: 'Estimated crowding.',
+    enumValues: ['Quiet', 'Some seats', 'Busy'],
+  ),
+  'legs': S.list(
+    description: 'Ordered trip legs.',
+    items: _legSchema,
+    minItems: 1,
+  ),
+};
+
+const List<String> _journeyRequired = [
+  'from',
+  'to',
+  'depart',
+  'arrive',
+  'duration',
+  'changes',
+  'legs',
+];
+
 final CatalogItem transitJourneyItem = CatalogItem(
   name: 'TransitJourney',
   dataSchema: S.object(
     description:
         'A trip option card with ride, change, and walk legs. Use one to '
-        'three cards for trip planning, soonest or best first.',
-    properties: {
-      'recommended': S.boolean(
-        description: 'True for the best option. Use on one journey at most.',
-      ),
-      'tag': S.string(
-        description: 'Short label such as Fastest, Direct, Cheapest.',
-      ),
-      'from': S.string(description: 'Origin station or place.'),
-      'to': S.string(description: 'Destination station or place.'),
-      'depart': S.string(description: 'Departure clock time, H:MM or HH:MM.'),
-      'arrive': S.string(description: 'Arrival clock time, H:MM or HH:MM.'),
-      'duration': S.integer(description: 'Whole trip duration in minutes.'),
-      'changes': S.integer(description: 'Number of transfers.'),
-      'fare': S.string(description: 'Fare amount, with or without a dollar.'),
-      'crowd': S.string(
-        description: 'Estimated crowding.',
-        enumValues: ['Quiet', 'Some seats', 'Busy'],
-      ),
-      'legs': S.list(
-        description: 'Ordered trip legs.',
-        items: _legSchema,
-        minItems: 1,
-      ),
-    },
-    required: [
-      'from',
-      'to',
-      'depart',
-      'arrive',
-      'duration',
-      'changes',
-      'legs',
-    ],
+        'three cards for trip planning, soonest or best first. Never use for '
+        'saved-itinerary planner segments; those use one TransitItinerary.',
+    properties: _journeyProperties(),
+    required: _journeyRequired,
   ),
   widgetBuilder: (context) {
     return TransitJourneyCard.fromJson(context.data as JsonMap);
@@ -114,6 +121,156 @@ final CatalogItem transitJourneyItem = CatalogItem(
             'to': 'SFO',
             'mins': 58,
             'stops': 18,
+          },
+        ],
+      },
+    ]),
+  ],
+);
+
+final Schema _modeOptionSchema = S.object(
+  description:
+      'A planner-backed walk or drive time for a segment with no transit '
+      'route. Copy exactly as supplied.',
+  properties: {
+    'mins': S.integer(description: 'Travel time in minutes.'),
+    'distanceMeters': S.integer(description: 'Route distance in meters.'),
+    'depart': S.string(description: 'Departure clock, H:MM.'),
+    'arrive': S.string(description: 'Arrival clock, H:MM.'),
+  },
+  required: ['mins'],
+);
+
+final Schema _itinerarySegmentSchema = S.object(
+  properties: {
+    'index': S.integer(description: '1-based segment position.'),
+    'status': S.string(
+      description: 'Whether the planner routed this segment.',
+      enumValues: ['available', 'alternatives', 'unavailable'],
+    ),
+    'from': S.string(description: 'Segment origin place name.'),
+    'to': S.string(description: 'Segment destination place name.'),
+    'fromLat': S.number(
+      description:
+          'Segment origin latitude; copy exactly — it powers the map '
+          'route preview.',
+    ),
+    'fromLng': S.number(description: 'Segment origin longitude; copy exactly.'),
+    'toLat': S.number(
+      description: 'Segment destination latitude; copy exactly.',
+    ),
+    'toLng': S.number(
+      description: 'Segment destination longitude; copy exactly.',
+    ),
+    'requestedDeparture': S.string(
+      description: 'Requested departure, YYYY-MM-DD HH:MM.',
+    ),
+    'journey': S.object(
+      description: 'The planner-backed journey for available segments.',
+      properties: _journeyProperties(),
+      required: _journeyRequired,
+    ),
+    'walk': _modeOptionSchema,
+    'drive': _modeOptionSchema,
+    'note': S.string(
+      description: 'Why the segment has no transit route, for alternatives '
+          'and unavailable status.',
+    ),
+  },
+  required: ['status', 'from', 'to'],
+);
+
+final CatalogItem transitItineraryItem = CatalogItem(
+  name: 'TransitItinerary',
+  dataSchema: S.object(
+    description:
+        'The saved-itinerary trip card: one swipeable page per stop-to-stop '
+        'segment. Use exactly one per saved-itinerary planner result and copy '
+        'the supplied segments in order.',
+    properties: {
+      'segments': S.list(
+        description: 'Ordered stop-to-stop segments of the saved itinerary.',
+        items: _itinerarySegmentSchema,
+        minItems: 1,
+      ),
+    },
+    required: ['segments'],
+  ),
+  widgetBuilder: (context) {
+    return TransitItineraryPager.fromJson(context.data as JsonMap);
+  },
+  exampleData: [
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'TransitItinerary',
+        'segments': [
+          {
+            'index': 1,
+            'status': 'available',
+            'from': 'Current location',
+            'to': 'Ferry Building',
+            'fromLat': 37.87205,
+            'fromLng': -122.26708,
+            'toLat': 37.79541,
+            'toLng': -122.39375,
+            'requestedDeparture': '2026-07-05 10:00',
+            'journey': {
+              'recommended': true,
+              'from': 'Current location',
+              'to': 'Ferry Building',
+              'depart': '10:04',
+              'arrive': '10:27',
+              'duration': 23,
+              'changes': 0,
+              'fare': '4.20',
+              'crowd': 'Some seats',
+              'legs': [
+                {'type': 'walk', 'to': 'Downtown Berkeley', 'mins': 4},
+                {
+                  'type': 'ride',
+                  'line': 'bart-red',
+                  'from': 'Downtown Berkeley',
+                  'to': 'Embarcadero',
+                  'mins': 17,
+                  'stops': 8,
+                },
+                {'type': 'walk', 'to': 'Ferry Building', 'mins': 2},
+              ],
+            },
+          },
+          {
+            'index': 2,
+            'status': 'alternatives',
+            'from': 'Ferry Building',
+            'to': 'Tartine Bakery',
+            'fromLat': 37.79541,
+            'fromLng': -122.39375,
+            'toLat': 37.76132,
+            'toLng': -122.42405,
+            'requestedDeparture': '2026-07-05 11:30',
+            'note':
+                'No transit route was found for this hop; the walk and '
+                'drive times are data-backed.',
+            'walk': {
+              'mins': 52,
+              'distanceMeters': 4100,
+              'depart': '11:30',
+              'arrive': '12:22',
+            },
+            'drive': {
+              'mins': 14,
+              'distanceMeters': 5600,
+              'depart': '11:30',
+              'arrive': '11:44',
+            },
+          },
+          {
+            'index': 3,
+            'status': 'unavailable',
+            'from': 'Tartine Bakery',
+            'to': 'Muir Woods',
+            'note': 'Google Routes returned no usable transit times.',
           },
         ],
       },
@@ -429,12 +586,18 @@ Prefer the custom Bay Area transit components over generic cards or text:
 - Use TransitDepartures for planned estimates only when a live source cannot be resolved. Never fabricate live rows.
 - Use TransitAlert for service status.
 - Use TransitNote for brief extra context and warning fallbacks.
-- For saved-itinerary planner-backed requests, render available segments as
-  TransitJourney cards in the supplied JSON order. Copy depart, arrive,
-  duration, changes, fare when present, and ordered legs exactly. Do not
-  recompute arrive or duration from leg minutes.
-- Render unavailable saved-itinerary segments as TransitNote cards with tone
-  "warning" only. Do not estimate fallback TransitJourney timing.
+- For saved-itinerary planner-backed requests, render exactly one
+  TransitItinerary component and copy the supplied component JSON exactly:
+  every segments entry in order, including alternatives and unavailable note
+  segments, each segment's fromLat/fromLng/toLat/toLng coordinates and its
+  walk/drive option objects, and each nested journey's depart, arrive,
+  duration, changes, fare, and ordered legs unchanged.
+  Do not recompute arrive or duration from leg minutes, never invent or drop
+  coordinates or walk/drive options, and
+  do not render per-segment TransitJourney cards.
+- If every saved-itinerary segment is unavailable (no journey and no walk or
+  drive options), render warning TransitNote cards only and no
+  TransitItinerary. Do not estimate fallback timing.
 
 Line ids must be one of: bart-yellow, bart-orange, bart-green, bart-blue,
 bart-red, bart-beige, muni-j, muni-k, muni-l, muni-m, muni-n, muni-t,

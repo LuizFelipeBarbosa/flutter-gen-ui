@@ -1,4 +1,5 @@
 import 'package:bayhop/transit/bart_departures_client.dart';
+import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,9 +35,52 @@ void main() {
 
     expect(find.text('Recommended'), findsOneWidget);
     expect(find.text('9:05 → 10:03'), findsOneWidget);
+    expect(find.text('BART Red · 58m'), findsOneWidget);
     expect(find.text('Ride to SFO'), findsOneWidget);
     expect(find.textContaining('Depart Downtown Berkeley'), findsOneWidget);
     expect(find.textContaining('Arrive SFO'), findsOneWidget);
+  });
+
+  testWidgets('TransitLegChips labels and colors each leg', (tester) async {
+    await tester.pumpWidget(
+      const _TestApp(
+        child: TransitLegChips(
+          legs: [
+            TransitLeg(type: TransitLegType.walk, minutes: 4, to: 'Station'),
+            TransitLeg(type: TransitLegType.ride, minutes: 17, line: 'muni-n'),
+            TransitLeg(
+              type: TransitLegType.change,
+              minutes: 5,
+              station: 'Embarcadero',
+            ),
+            TransitLeg(
+              type: TransitLegType.ride,
+              minutes: 30,
+              line: 'caltrain',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('4 min'), findsOneWidget);
+    expect(find.byIcon(Icons.directions_walk_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+    // The operator is not repeated when the line name already carries it.
+    expect(find.text('Caltrain · 30m'), findsOneWidget);
+
+    final muniLine = lineFor('muni-n');
+    final chipText = tester.widget<Text>(find.text('Muni N Judah · 17m'));
+    expect(chipText.style?.color, muniLine.textColor);
+    final chipBox = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('Muni N Judah · 17m'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((chipBox.decoration as BoxDecoration?)?.color, muniLine.color);
   });
 
   testWidgets('TransitJourneyCard auto-selects recommended route', (
@@ -47,7 +91,7 @@ void main() {
     await tester.pumpWidget(
       _TestApp(
         child: TransitRouteSelectionScope(
-          onJourneySelected: (journey) => selectedJourney = journey,
+          onRouteSelected: (selection) => selectedJourney = selection.journey,
           child: TransitJourneyCard.fromJson(const {
             'recommended': true,
             'tag': 'Direct',
@@ -87,7 +131,7 @@ void main() {
     await tester.pumpWidget(
       _TestApp(
         child: TransitRouteSelectionScope(
-          onJourneySelected: (journey) => selectedJourney = journey,
+          onRouteSelected: (selection) => selectedJourney = selection.journey,
           child: TransitJourneyCard.fromJson(const {
             'recommended': true,
             'tag': 'Planner-backed',
@@ -127,7 +171,7 @@ void main() {
     await tester.pumpWidget(
       _TestApp(
         child: TransitRouteSelectionScope(
-          onJourneySelected: (journey) => selectedJourney = journey,
+          onRouteSelected: (selection) => selectedJourney = selection.journey,
           child: TransitJourneyCard.fromJson(const {
             'recommended': false,
             'tag': 'Direct',

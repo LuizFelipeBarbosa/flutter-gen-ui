@@ -84,8 +84,9 @@ void main() {
         contains('Saved itinerary transit planner status: available'),
       );
       expect(prompt, contains('Ordered saved-itinerary planner facts JSON'));
-      expect(prompt, contains('"component": "TransitJourney"'));
-      expect(prompt, contains('Copy each TransitJourney field exactly'));
+      expect(prompt, contains('"component": "TransitItinerary"'));
+      expect(prompt, contains('Render exactly one TransitItinerary'));
+      expect(prompt, contains('copy the supplied component JSON exactly'));
     });
 
     test('routeSavedItinerary is a no-op with no stops', () async {
@@ -166,7 +167,194 @@ void main() {
         expect(harness.controller.routeOverlay.value, same(upgraded));
       },
     );
+
+    test(
+      'walk selection publishes a provisional line, then walk geometry',
+      () async {
+        final harness = _Harness();
+        addTearDown(harness.dispose);
+        harness.directionsClient.result = _decodedWalkRoute();
+
+        harness.controller.handleRouteSelected(
+          TransitRouteSelection(
+            journey: _journey(from: 'Tartine Bakery', to: 'Dolores Park'),
+            mode: TransitRouteMode.walk,
+            origin: const LocationCoordinate(
+              latitude: 37.76132,
+              longitude: -122.42405,
+            ),
+            destination: const LocationCoordinate(
+              latitude: 37.75965,
+              longitude: -122.42692,
+            ),
+          ),
+        );
+
+        // The provisional straight line publishes immediately, dashed.
+        final provisional = harness.controller.routeOverlay.value!;
+        expect(harness.controller.routePreviewUnavailable.value, isFalse);
+        expect(provisional.id, endsWith(':walk'));
+        expect(provisional.segments.single.dashed, isTrue);
+        expect(provisional.segments.single.points, hasLength(2));
+
+        await harness.pumpQueue();
+
+        final upgraded = harness.controller.routeOverlay.value!;
+        expect(upgraded.id, provisional.id);
+        expect(harness.directionsClient.requestedModes, [
+          DirectionsTravelMode.walk,
+        ]);
+        expect(upgraded.segments.single.dashed, isTrue);
+        expect(upgraded.segments.single.points, hasLength(3));
+      },
+    );
+
+    test(
+      'coordinate-backed selections draw and upgrade for unknown names',
+      () async {
+        final harness = _Harness();
+        addTearDown(harness.dispose);
+        harness.directionsClient.result = _decodedTransitRoute();
+
+        harness.controller.handleRouteSelected(
+          TransitRouteSelection(
+            journey: _journey(from: 'Praca da Se', to: 'Beco do Batman'),
+            origin: const LocationCoordinate(
+              latitude: -23.5503,
+              longitude: -46.6339,
+            ),
+            destination: const LocationCoordinate(
+              latitude: -23.5588,
+              longitude: -46.6889,
+            ),
+          ),
+        );
+
+        expect(harness.controller.routeOverlay.value, isNotNull);
+        expect(harness.controller.routePreviewUnavailable.value, isFalse);
+
+        await harness.pumpQueue();
+
+        expect(harness.directionsClient.requestedModes, [
+          DirectionsTravelMode.transit,
+        ]);
+      },
+    );
+
+    test(
+      'journeys without drawable legs fall back to endpoint coordinates',
+      () async {
+        final harness = _Harness();
+        addTearDown(harness.dispose);
+
+        // Known station names, but nothing synthesizable from the legs.
+        harness.controller.handleJourneySelected(
+          const TransitJourney(
+            from: 'Downtown Berkeley',
+            to: 'SFO',
+            depart: '9:05',
+            arrive: '10:03',
+            duration: 58,
+            changes: 0,
+            fare: '',
+            crowd: '',
+            legs: [],
+            recommended: false,
+            tag: '',
+          ),
+        );
+
+        expect(harness.controller.routeOverlay.value, isNotNull);
+        expect(harness.controller.routePreviewUnavailable.value, isFalse);
+        await harness.pumpQueue();
+        // The upgrade fetch was attempted from name-resolved coordinates.
+        expect(harness.directionsClient.fetchCount, 1);
+      },
+    );
+
+    test('walk and drive selections of one hop cache separately', () async {
+      final harness = _Harness();
+      addTearDown(harness.dispose);
+      final journey = _journey(from: 'Tartine Bakery', to: 'Dolores Park');
+      const origin = LocationCoordinate(
+        latitude: 37.76132,
+        longitude: -122.42405,
+      );
+      const destination = LocationCoordinate(
+        latitude: 37.75965,
+        longitude: -122.42692,
+      );
+
+      harness.directionsClient.result = _decodedWalkRoute();
+      harness.controller.handleRouteSelected(
+        TransitRouteSelection(
+          journey: journey,
+          mode: TransitRouteMode.walk,
+          origin: origin,
+          destination: destination,
+        ),
+      );
+      await harness.pumpQueue();
+      final walkId = harness.controller.routeOverlay.value!.id;
+
+      harness.directionsClient.result = _decodedDriveRoute();
+      harness.controller.handleRouteSelected(
+        TransitRouteSelection(
+          journey: journey,
+          mode: TransitRouteMode.drive,
+          origin: origin,
+          destination: destination,
+        ),
+      );
+      await harness.pumpQueue();
+      final driveId = harness.controller.routeOverlay.value!.id;
+
+      expect(harness.directionsClient.fetchCount, 2);
+      expect(walkId, isNot(driveId));
+      expect(
+        harness.controller.routeOverlay.value!.segments.single.dashed,
+        isFalse,
+      );
+
+      // Re-selecting walk serves the cache without a third fetch.
+      harness.controller.handleRouteSelected(
+        TransitRouteSelection(
+          journey: journey,
+          mode: TransitRouteMode.walk,
+          origin: origin,
+          destination: destination,
+        ),
+      );
+      await harness.pumpQueue();
+      expect(harness.directionsClient.fetchCount, 2);
+      expect(harness.controller.routeOverlay.value!.id, walkId);
+    });
   });
+}
+
+DirectionsRoute _decodedWalkRoute() {
+  return const DirectionsRoute(
+    mode: DirectionsTravelMode.walk,
+    durationMinutes: 12,
+    distanceMeters: 900,
+    overviewPoints: [
+      LocationCoordinate(latitude: 37.76132, longitude: -122.42405),
+      LocationCoordinate(latitude: 37.7605, longitude: -122.4255),
+      LocationCoordinate(latitude: 37.75965, longitude: -122.42692),
+    ],
+  );
+}
+
+DirectionsRoute _decodedDriveRoute() {
+  return const DirectionsRoute(
+    mode: DirectionsTravelMode.drive,
+    durationMinutes: 5,
+    distanceMeters: 2100,
+    overviewPoints: [
+      LocationCoordinate(latitude: 37.76132, longitude: -122.42405),
+      LocationCoordinate(latitude: 37.75965, longitude: -122.42692),
+    ],
+  );
 }
 
 DirectionsRoute _decodedTransitRoute() {

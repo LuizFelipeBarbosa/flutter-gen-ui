@@ -9,6 +9,7 @@ void main() {
 
     expect(itemNames, contains('TransitSummary'));
     expect(itemNames, contains('TransitJourney'));
+    expect(itemNames, contains('TransitItinerary'));
     expect(itemNames, contains('TransitDepartures'));
     expect(itemNames, contains('TransitLiveDepartures'));
     expect(itemNames, contains('TransitExploreBranch'));
@@ -63,22 +64,35 @@ void main() {
     expect(requiredFields, isNot(contains('fare')));
   });
 
+  test('TransitItinerary requires ordered segments', () {
+    final requiredFields = transitItineraryItem.dataSchema.required;
+
+    expect(requiredFields, containsAll(['component', 'segments']));
+  });
+
   test('saved-itinerary rules preserve planner-backed segment fields', () {
-    expect(systemPrompt, contains('preserve the'));
-    expect(systemPrompt, contains('segment order'));
-    expect(systemPrompt, contains('Copy depart, arrive, duration, changes'));
+    expect(systemPrompt, contains('Render exactly one'));
+    expect(systemPrompt, contains('TransitItinerary'));
+    expect(systemPrompt, contains('copy the supplied segments array exactly'));
     expect(systemPrompt, contains('Do not recompute arrive or duration'));
-    expect(transitCatalogRules, contains('supplied JSON order'));
-    expect(transitCatalogRules, contains('Copy depart, arrive'));
-    expect(transitCatalogRules, contains('Do not'));
+    expect(transitCatalogRules, contains('render exactly one'));
+    expect(transitCatalogRules, contains('TransitItinerary component'));
+    expect(transitCatalogRules, contains('every segments entry in order'));
     expect(transitCatalogRules, contains('recompute arrive or duration'));
+    expect(
+      transitCatalogRules,
+      contains('do not render per-segment TransitJourney cards'),
+    );
   });
 
   test('saved-itinerary unavailable segments fall back to warning notes', () {
-    expect(systemPrompt, contains('tone "warning" only'));
+    expect(systemPrompt, contains('warning TransitNote cards'));
     expect(systemPrompt, contains('Do not render'));
-    expect(systemPrompt, contains('TransitJourney or TransitDepartures'));
-    expect(transitCatalogRules, contains('TransitNote cards with tone'));
+    expect(
+      systemPrompt,
+      contains('TransitItinerary, TransitJourney, or TransitDepartures'),
+    );
+    expect(transitCatalogRules, contains('render warning TransitNote'));
     expect(transitCatalogRules, contains('Do not estimate fallback'));
   });
 }

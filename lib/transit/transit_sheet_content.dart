@@ -234,7 +234,7 @@ class _TransitResultArea extends StatelessWidget {
     final surface = id == null
         ? null
         : TransitRouteSelectionScope(
-            onJourneySelected: controller.handleJourneySelected,
+            onRouteSelected: controller.handleRouteSelected,
             child: Surface(
               surfaceContext: controller.session.contextFor(id),
               actionDelegate: actionDelegate,

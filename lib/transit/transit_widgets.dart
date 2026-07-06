@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bayhop/explore/explore_widgets.dart' as explore_widgets;
+import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/_json.dart' as json_value;
 import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
@@ -9,24 +10,49 @@ import 'package:bayhop/transit/transit_lines.dart';
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
+/// How a selected route should be drawn and fetched on the map.
+enum TransitRouteMode { transit, walk, drive }
+
+/// A route selection published to the map: the journey (labels, legs, and the
+/// overlay-id basis), the travel mode to draw it in, and exact endpoint
+/// coordinates when the selection source knows them (saved-itinerary hops) —
+/// coordinates make the map work outside the Bay Area stop tables.
+class TransitRouteSelection {
+  const TransitRouteSelection({
+    required this.journey,
+    this.mode = TransitRouteMode.transit,
+    this.origin,
+    this.destination,
+  });
+
+  final TransitJourney journey;
+  final TransitRouteMode mode;
+  final LocationCoordinate? origin;
+  final LocationCoordinate? destination;
+}
+
 class TransitRouteSelectionScope extends InheritedWidget {
   const TransitRouteSelectionScope({
-    required this.onJourneySelected,
+    required this.onRouteSelected,
     required super.child,
     super.key,
   });
 
-  final ValueChanged<TransitJourney> onJourneySelected;
+  final ValueChanged<TransitRouteSelection> onRouteSelected;
 
   static TransitRouteSelectionScope? maybeOf(BuildContext context) {
     return context.getInheritedWidgetOfExactType<TransitRouteSelectionScope>();
   }
 
-  void selectJourney(TransitJourney journey) => onJourneySelected(journey);
+  void selectJourney(TransitJourney journey) =>
+      onRouteSelected(TransitRouteSelection(journey: journey));
+
+  void selectRoute(TransitRouteSelection selection) =>
+      onRouteSelected(selection);
 
   @override
   bool updateShouldNotify(TransitRouteSelectionScope oldWidget) {
-    return oldWidget.onJourneySelected != onJourneySelected;
+    return oldWidget.onRouteSelected != onRouteSelected;
   }
 }
 
@@ -229,7 +255,7 @@ abstract final class TransitPlaceSearch {
 }
 
 /// A single trip option, rendered as BayHop's featured-route card: a hero
-/// duration, a [BayHopJourneyStrip], and an expandable step-by-step timeline.
+/// duration, a [TransitLegChips] row, and an expandable step-by-step timeline.
 class TransitJourneyCard extends StatefulWidget {
   const TransitJourneyCard({required this.journey, super.key});
 
@@ -256,8 +282,8 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
   @override
   void didUpdateWidget(covariant TransitJourneyCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_journeyStateKey(oldWidget.journey) !=
-        _journeyStateKey(widget.journey)) {
+    if (transitJourneyStateKey(oldWidget.journey) !=
+        transitJourneyStateKey(widget.journey)) {
       _isOpen = widget.journey.recommended;
       _scheduleRecommendedRouteSelection();
     }
@@ -267,7 +293,7 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
     if (!widget.journey.recommended) return;
     if (!widget.journey.hasUsableTiming) return;
 
-    final key = _journeyStateKey(widget.journey);
+    final key = transitJourneyStateKey(widget.journey);
     if (_lastAutoSelectedJourneyKey == key) return;
     _lastAutoSelectedJourneyKey = key;
 
@@ -292,7 +318,6 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
     }
 
     final timeline = journey.timeline;
-    final strip = _JourneyStripData.fromJourney(journey);
     final badge = journey.recommended
         ? 'Recommended'
         : (journey.tag.isNotEmpty ? journey.tag : 'Route');
@@ -316,7 +341,7 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
             children: [
               Row(
                 children: [
-                  _BadgePill(
+                  TransitBadgePill(
                     label: badge,
                     recommended: journey.recommended,
                   ),
@@ -332,26 +357,19 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
                 ],
               ),
               const SizedBox(height: 11),
-              _JourneyHero(journey: journey, arrive: timeline.arrive),
-              const SizedBox(height: 16),
-              BayHopJourneyStrip(
-                segments: strip.segments,
-                startColor: strip.startColor,
-                endColor: strip.endColor,
-                walkStart: strip.walkStart,
-                walkEnd: strip.walkEnd,
-                showWalkLabels: strip.showWalkLabels,
-              ),
+              TransitJourneyHero(journey: journey, arrive: timeline.arrive),
+              const SizedBox(height: 14),
+              TransitLegChips(legs: journey.legs),
               if (!_isOpen)
                 const Padding(
                   padding: EdgeInsets.only(top: 13),
-                  child: _StepByStepHint(),
+                  child: TransitStepsToggleHint(open: false),
                 ),
               if (_isOpen) ...[
                 const SizedBox(height: 15),
-                _JourneySteps(timeline: timeline),
+                TransitJourneySteps(timeline: timeline),
                 const SizedBox(height: 2),
-                const _HideStepsHint(),
+                const TransitStepsToggleHint(open: true),
               ],
             ],
           ),
@@ -361,8 +379,15 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
   }
 }
 
-class _JourneyHero extends StatelessWidget {
-  const _JourneyHero({required this.journey, required this.arrive});
+/// The card's headline row: the big minute count, depart/arrive clocks, and
+/// the change/crowding facts. Shared by [TransitJourneyCard] and the
+/// saved-itinerary pager.
+class TransitJourneyHero extends StatelessWidget {
+  const TransitJourneyHero({
+    required this.journey,
+    required this.arrive,
+    super.key,
+  });
 
   final TransitJourney journey;
   final String arrive;
@@ -435,8 +460,14 @@ class _JourneyHero extends StatelessWidget {
   }
 }
 
-class _BadgePill extends StatelessWidget {
-  const _BadgePill({required this.label, required this.recommended});
+/// The dark card badge ("Recommended", a tag, or the pager's "Saved
+/// itinerary" label), with a star when [recommended].
+class TransitBadgePill extends StatelessWidget {
+  const TransitBadgePill({
+    required this.label,
+    this.recommended = false,
+    super.key,
+  });
 
   final String label;
   final bool recommended;
@@ -471,62 +502,44 @@ class _BadgePill extends StatelessWidget {
   }
 }
 
-class _StepByStepHint extends StatelessWidget {
-  const _StepByStepHint();
+/// The "Step-by-step" / "Hide steps" affordance under a journey summary.
+class TransitStepsToggleHint extends StatelessWidget {
+  const TransitStepsToggleHint({required this.open, super.key});
+
+  /// Whether the step list is currently expanded.
+  final bool open;
 
   @override
   Widget build(BuildContext context) {
+    final color = open ? BayHopColors.faint : BayHopColors.aiBlue;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(
-          'Step-by-step',
+          open ? 'Hide steps' : 'Step-by-step',
           style: BayHopText.body(
             size: 12,
             weight: FontWeight.w600,
-            color: BayHopColors.aiBlue,
+            color: color,
           ),
         ),
         const SizedBox(width: 5),
-        const Icon(
-          Icons.keyboard_arrow_down_rounded,
+        Icon(
+          open
+              ? Icons.keyboard_arrow_up_rounded
+              : Icons.keyboard_arrow_down_rounded,
           size: 16,
-          color: BayHopColors.aiBlue,
+          color: color,
         ),
       ],
     );
   }
 }
 
-class _HideStepsHint extends StatelessWidget {
-  const _HideStepsHint();
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          'Hide steps',
-          style: BayHopText.body(
-            size: 12,
-            weight: FontWeight.w600,
-            color: BayHopColors.faint,
-          ),
-        ),
-        const SizedBox(width: 5),
-        const Icon(
-          Icons.keyboard_arrow_up_rounded,
-          size: 16,
-          color: BayHopColors.faint,
-        ),
-      ],
-    );
-  }
-}
-
-class _JourneySteps extends StatelessWidget {
-  const _JourneySteps({required this.timeline});
+/// The expanded step-by-step timeline: one railed row per origin, ride,
+/// change, walk, and destination step.
+class TransitJourneySteps extends StatelessWidget {
+  const TransitJourneySteps({required this.timeline, super.key});
 
   final TransitTimeline timeline;
 
@@ -771,87 +784,109 @@ class _StepRailPainter extends CustomPainter {
       old.spec != spec || old.isFirst != isFirst || old.isLast != isLast;
 }
 
-/// Builds [BayHopJourneyStrip] inputs from a journey's legs: leading/trailing
-/// walks become the dotted tails, rides become colored segments, and changes
-/// insert a dark transfer node before the following ride.
-class _JourneyStripData {
-  const _JourneyStripData({
-    required this.segments,
-    required this.startColor,
-    required this.endColor,
-    required this.walkStart,
-    required this.walkEnd,
-    required this.showWalkLabels,
-  });
+/// The at-a-glance journey diagram: one labeled chip per leg, in trip order.
+/// Ride chips carry the line color and name ("BART Red · 58m"), walk chips a
+/// walking icon and minutes, and changes render as a small arrow so transfers
+/// read without expanding the step list.
+class TransitLegChips extends StatelessWidget {
+  const TransitLegChips({required this.legs, super.key});
 
-  factory _JourneyStripData.fromJourney(TransitJourney journey) {
-    final legs = journey.legs;
-    var start = 0;
-    var end = legs.length;
-    var walkStart = '3';
-    var walkEnd = '4';
-    var hasWalkLabel = false;
+  final List<TransitLeg> legs;
 
-    if (legs.isNotEmpty && legs.first.type == TransitLegType.walk) {
-      walkStart = '${legs.first.minutes}';
-      hasWalkLabel = true;
-      start = 1;
-    }
-    if (end > start && legs[end - 1].type == TransitLegType.walk) {
-      walkEnd = '${legs[end - 1].minutes}';
-      hasWalkLabel = true;
-      end = end - 1;
-    }
-
-    final middle = legs.sublist(start, end);
-    final segments = <BayHopSegment>[];
-    var pendingTransfer = false;
-    for (final leg in middle) {
-      switch (leg.type) {
-        case TransitLegType.ride:
-          segments.add(
-            BayHopSegment(
-              color: lineFor(leg.line).color,
-              weight: leg.minutes.clamp(1, 100).toDouble(),
-              transfer: pendingTransfer,
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final leg in legs)
+          switch (leg.type) {
+            TransitLegType.ride => _RideChip(leg: leg),
+            TransitLegType.walk => _WalkChip(minutes: leg.minutes),
+            TransitLegType.change => const Icon(
+              Icons.arrow_forward_rounded,
+              size: 13,
+              color: BayHopColors.faint,
             ),
-          );
-          pendingTransfer = false;
-        case TransitLegType.change:
-          pendingTransfer = true;
-        case TransitLegType.walk:
-          segments.add(
-            BayHopSegment(
-              color: BayHopColors.faintLine,
-              weight: leg.minutes.clamp(2, 100).toDouble(),
-              dashed: true,
-            ),
-          );
-      }
-    }
-
-    if (segments.isEmpty) {
-      segments.add(
-        BayHopSegment(color: lineFor(journey.firstRide?.line).color),
-      );
-    }
-
-    return _JourneyStripData(
-      segments: segments,
-      startColor: lineFor(journey.firstRide?.line).color,
-      endColor: lineFor(journey.lastRide?.line).color,
-      walkStart: walkStart,
-      walkEnd: walkEnd,
-      showWalkLabels: hasWalkLabel,
+          },
+      ],
     );
   }
+}
 
-  final List<BayHopSegment> segments;
-  final Color startColor;
-  final Color endColor;
-  final String walkStart;
-  final String walkEnd;
-  final bool showWalkLabels;
+class _RideChip extends StatelessWidget {
+  const _RideChip({required this.leg});
+
+  final TransitLeg leg;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = lineFor(leg.line);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: line.color,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        _rideChipLabel(line, leg.minutes),
+        style: BayHopText.body(
+          size: 11.5,
+          weight: FontWeight.w700,
+          color: line.textColor,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
+}
+
+String _rideChipLabel(TransitLine line, int minutes) {
+  final name = _shortLineName(line);
+  // Avoid "Caltrain Caltrain": only prefix the operator when the line name
+  // doesn't already carry it.
+  final title = name.toLowerCase().startsWith(line.operatorName.toLowerCase())
+      ? name
+      : '${line.operatorName} $name'.trim();
+  return minutes > 0 ? '$title · ${minutes}m' : title;
+}
+
+class _WalkChip extends StatelessWidget {
+  const _WalkChip({required this.minutes});
+
+  final int minutes;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: BayHopColors.chipBg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.directions_walk_rounded,
+            size: 13,
+            color: BayHopColors.muted,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            '$minutes min',
+            style: BayHopText.body(
+              size: 11.5,
+              weight: FontWeight.w600,
+              color: BayHopColors.muted,
+              height: 1.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// A departures board: a station header with a live/planned status, then a
@@ -2381,7 +2416,9 @@ String _formatClock(int minutes) {
   return '$hours:${mins.toString().padLeft(2, '0')}';
 }
 
-String _journeyStateKey(TransitJourney journey) {
+/// A stable identity for a journey's data, used to run select-on-appear
+/// side effects exactly once per distinct journey payload.
+String transitJourneyStateKey(TransitJourney journey) {
   final legs = journey.legs
       .map(
         (leg) =>

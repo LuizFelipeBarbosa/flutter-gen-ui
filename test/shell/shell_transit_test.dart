@@ -78,11 +78,14 @@ void main() {
         );
         expect(prompt, contains('Ordered saved-itinerary planner facts JSON'));
         expect(prompt, contains('"status": "available"'));
-        expect(prompt, contains('"component": "TransitJourney"'));
+        expect(prompt, contains('"component": "TransitItinerary"'));
         expect(prompt, contains('"depart": "9:30"'));
         expect(prompt, contains('"arrive": "9:42"'));
         expect(prompt, contains('"duration": 12'));
-        expect(prompt, contains('Copy each TransitJourney field exactly'));
+        // Hop coordinates ride along so the map can draw the route anywhere.
+        expect(prompt, contains('"fromLat"'));
+        expect(prompt, contains('"toLng"'));
+        expect(prompt, contains('Render exactly one TransitItinerary'));
       },
     );
 
@@ -252,7 +255,7 @@ void main() {
           prompt,
           contains('Saved itinerary transit planner status: available'),
         );
-        expect(prompt, contains('"component": "TransitJourney"'));
+        expect(prompt, contains('"component": "TransitItinerary"'));
         expect(prompt, contains(r'"fare": "$2.75"'));
       },
     );

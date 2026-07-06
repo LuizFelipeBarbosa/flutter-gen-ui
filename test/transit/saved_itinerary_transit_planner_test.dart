@@ -1,3 +1,5 @@
+import 'package:bayhop/directions/directions_models.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
@@ -8,7 +10,11 @@ void main() {
   group('SavedItineraryTransitPlanner', () {
     test('plans one saved stop from the current location', () async {
       final client = _FakeTransitRouteClient();
-      final planner = SavedItineraryTransitPlanner(client: client);
+      final directions = _FakeDirectionsClient();
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
 
       final plan = await planner.plan(
         stops: [
@@ -38,6 +44,8 @@ void main() {
         plan.toPromptContext(),
         contains('Current location to Ferry Building'),
       );
+      // Transit routed, so no walk/drive fallback fetches happen.
+      expect(directions.requestedModes, isEmpty);
     });
 
     test('serializes ordered journey cards and unavailable notes', () async {
@@ -48,7 +56,11 @@ void main() {
           const GoogleRoutesTransitException('No route'),
         ],
       );
-      final planner = SavedItineraryTransitPlanner(client: client);
+      final directions = _FakeDirectionsClient();
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
 
       final plan = await planner.plan(
         stops: [
@@ -75,21 +87,24 @@ void main() {
           'each segment.';
 
       expect(plan.status, SavedItineraryTransitPlanStatus.partial);
+      expect(plan.notes.single, approximateNote);
       expect(
         plan.toStructuredJson(),
         {
-          'status': 'partial',
+          'component': 'TransitItinerary',
           'segments': [
             {
               'index': 1,
               'status': 'available',
               'from': 'Current location',
               'to': 'Coffee',
+              'fromLat': 37.78,
+              'fromLng': -122.41,
+              'toLat': 37.776,
+              'toLng': -122.408,
               'requestedDeparture': '2026-06-27 10:00',
-              'component': 'TransitJourney',
               'journey': {
                 'recommended': true,
-                'tag': 'Saved itinerary segment 1',
                 'from': 'Current location',
                 'to': 'Coffee',
                 'depart': '10:00',
@@ -114,8 +129,11 @@ void main() {
               'status': 'unavailable',
               'from': 'Coffee',
               'to': 'Museum',
+              'fromLat': 37.776,
+              'fromLng': -122.408,
+              'toLat': 37.785,
+              'toLng': -122.401,
               'requestedDeparture': '2026-06-27 10:30',
-              'component': 'TransitNote',
               'note': 'No route. Do not fabricate times for this segment.',
             },
             {
@@ -123,14 +141,16 @@ void main() {
               'status': 'available',
               'from': 'Museum',
               'to': 'Dinner',
+              'fromLat': 37.785,
+              'fromLng': -122.401,
+              'toLat': 37.789,
+              'toLng': -122.39,
               // The failed segment's requested departure (10:30) plus the
               // Museum dwell (60 min): the chain recovers with an earliest
               // estimate instead of starving.
               'requestedDeparture': '2026-06-27 11:30',
-              'component': 'TransitJourney',
               'journey': {
                 'recommended': false,
-                'tag': 'Saved itinerary segment 3',
                 'from': 'Museum',
                 'to': 'Dinner',
                 'depart': '11:30',
@@ -151,9 +171,13 @@ void main() {
               },
             },
           ],
-          'notes': [approximateNote],
         },
       );
+      // The failed hop tried the walk/drive fallback before giving up.
+      expect(directions.requestedModes, [
+        DirectionsTravelMode.walk,
+        DirectionsTravelMode.drive,
+      ]);
     });
 
     test('propagates stop dwell time across multi-stop routing', () async {
@@ -339,7 +363,10 @@ void main() {
       final client = _FakeTransitRouteClient(
         error: const GoogleRoutesTransitException('Google Routes failed'),
       );
-      final planner = SavedItineraryTransitPlanner(client: client);
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: _FakeDirectionsClient(),
+      );
 
       final plan = await planner.plan(
         stops: [
@@ -376,7 +403,10 @@ void main() {
 
     test('marks zero-duration planner responses unavailable', () async {
       final client = _FakeTransitRouteClient(durationMinutes: 0);
-      final planner = SavedItineraryTransitPlanner(client: client);
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: _FakeDirectionsClient(),
+      );
 
       final plan = await planner.plan(
         stops: [
@@ -391,7 +421,236 @@ void main() {
       expect(plan.segments.single.note, contains('no usable transit times'));
       expect(plan.toPromptContext(), contains('do not fabricate'));
     });
+
+    test('offers walk and drive options when transit does not route', () async {
+      final client = _FakeTransitRouteClient(
+        outcomes: [const GoogleRoutesTransitException('No route')],
+      );
+      final directions = _FakeDirectionsClient(
+        walkOutcome: _route(
+          DirectionsTravelMode.walk,
+          minutes: 52,
+          meters: 4100,
+        ),
+        driveOutcome: _route(
+          DirectionsTravelMode.drive,
+          minutes: 14,
+          meters: 5600,
+        ),
+      );
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
+
+      final plan = await planner.plan(
+        stops: [
+          _stop('stop-1', 'Coffee', latitude: 37.776, longitude: -122.408),
+          _stop('stop-2', 'Museum', latitude: 37.785, longitude: -122.401),
+        ],
+        departureTime: DateTime.parse('2026-06-27T10:00:00'),
+      );
+
+      expect(plan.status, SavedItineraryTransitPlanStatus.partial);
+      expect(plan.hasAvailableSegments, isFalse);
+      expect(plan.hasRenderableSegments, isTrue);
+
+      final structured = plan.toStructuredJson();
+      expect(structured['component'], 'TransitItinerary');
+      expect(
+        (structured['segments']! as List).single,
+        {
+          'index': 1,
+          'status': 'alternatives',
+          'from': 'Coffee',
+          'to': 'Museum',
+          'fromLat': 37.776,
+          'fromLng': -122.408,
+          'toLat': 37.785,
+          'toLng': -122.401,
+          // Departure 10:00 plus the Coffee dwell (60 min).
+          'requestedDeparture': '2026-06-27 11:00',
+          'walk': {
+            'mins': 52,
+            'distanceMeters': 4100,
+            'depart': '11:00',
+            'arrive': '11:52',
+          },
+          'drive': {
+            'mins': 14,
+            'distanceMeters': 5600,
+            'depart': '11:00',
+            'arrive': '11:14',
+          },
+          'note':
+              'No transit route was found for this hop; the walk and drive '
+              'times are data-backed.',
+        },
+      );
+      expect(plan.toPromptContext(), contains('walk 52 min'));
+      expect(plan.toPromptContext(), contains('drive 14 min'));
+    });
+
+    test('excludes multi-hour walks from the fallback options', () async {
+      final client = _FakeTransitRouteClient(
+        outcomes: [const GoogleRoutesTransitException('No route')],
+      );
+      final directions = _FakeDirectionsClient(
+        walkOutcome: _route(
+          DirectionsTravelMode.walk,
+          minutes: 200,
+          meters: 16000,
+        ),
+        driveOutcome: _route(
+          DirectionsTravelMode.drive,
+          minutes: 30,
+          meters: 24000,
+        ),
+      );
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
+
+      final plan = await planner.plan(
+        stops: [
+          _stop('stop-1', 'Coffee', latitude: 37.776, longitude: -122.408),
+          _stop('stop-2', 'Museum', latitude: 38.1, longitude: -122.9),
+        ],
+        departureTime: DateTime.parse('2026-06-27T10:00:00'),
+      );
+
+      final segment =
+          (plan.toStructuredJson()['segments']! as List).single
+              as Map<String, Object?>;
+      expect(segment['status'], 'alternatives');
+      expect(segment.containsKey('walk'), isFalse);
+      expect((segment['drive']! as Map)['mins'], 30);
+    });
+
+    test('advances the departure baseline by the faster option', () async {
+      final client = _FakeTransitRouteClient(
+        outcomes: [const GoogleRoutesTransitException('No route'), 10],
+      );
+      final directions = _FakeDirectionsClient(
+        walkOutcome: _route(
+          DirectionsTravelMode.walk,
+          minutes: 52,
+          meters: 4100,
+        ),
+        driveOutcome: _route(
+          DirectionsTravelMode.drive,
+          minutes: 14,
+          meters: 5600,
+        ),
+      );
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
+
+      final plan = await planner.plan(
+        stops: [
+          _stop('stop-1', 'Coffee', latitude: 37.776, longitude: -122.408),
+          _stop('stop-2', 'Museum', latitude: 37.785, longitude: -122.401),
+          _stop('stop-3', 'Dinner', latitude: 37.789, longitude: -122.39),
+        ],
+        departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
+      );
+
+      expect(plan.status, SavedItineraryTransitPlanStatus.partial);
+      // Hop 1 departs 11:00 (10:00 + Coffee dwell); the 14-min drive is the
+      // faster option, so hop 2 departs 11:14 + Museum dwell (60) = 12:14.
+      expect(
+        client.requests.last.departureTime,
+        DateTime.parse('2026-06-27T12:14:00Z'),
+      );
+      // No baseline-approximate note: the option advanced the chain.
+      expect(plan.notes.where((note) => note.contains('earliest estimates')),
+          isEmpty);
+    });
+
+    test('an all-alternatives plan stays renderable', () async {
+      final client = _FakeTransitRouteClient(
+        error: const GoogleRoutesTransitException('No route'),
+      );
+      final directions = _FakeDirectionsClient(
+        walkOutcome: _route(DirectionsTravelMode.walk, minutes: 8, meters: 600),
+        driveOutcome: _route(
+          DirectionsTravelMode.drive,
+          minutes: 4,
+          meters: 1200,
+        ),
+      );
+      final planner = SavedItineraryTransitPlanner(
+        client: client,
+        directionsClient: directions,
+      );
+
+      final plan = await planner.plan(
+        stops: [
+          _stop('stop-1', 'Coffee', latitude: 37.776, longitude: -122.408),
+          _stop('stop-2', 'Museum', latitude: 37.785, longitude: -122.401),
+          _stop('stop-3', 'Dinner', latitude: 37.789, longitude: -122.39),
+        ],
+        departureTime: DateTime.parse('2026-06-27T10:00:00Z'),
+      );
+
+      expect(plan.status, SavedItineraryTransitPlanStatus.partial);
+      expect(plan.hasAvailableSegments, isFalse);
+      expect(plan.hasRenderableSegments, isTrue);
+      expect(
+        plan.segments.every((segment) => segment.hasModeOptions),
+        isTrue,
+      );
+    });
   });
+}
+
+DirectionsRoute _route(
+  DirectionsTravelMode mode, {
+  required int minutes,
+  required int meters,
+}) {
+  return DirectionsRoute(
+    mode: mode,
+    durationMinutes: minutes,
+    distanceMeters: meters,
+    overviewPoints: const [
+      LocationCoordinate(latitude: 37.776, longitude: -122.408),
+      LocationCoordinate(latitude: 37.785, longitude: -122.401),
+    ],
+  );
+}
+
+/// Scripted walk/drive client: each mode returns its scripted route or
+/// throws, mirroring the no-network test default.
+class _FakeDirectionsClient implements DirectionsClient {
+  _FakeDirectionsClient({this.walkOutcome, this.driveOutcome});
+
+  final DirectionsRoute? walkOutcome;
+  final DirectionsRoute? driveOutcome;
+  final requestedModes = <DirectionsTravelMode>[];
+
+  @override
+  Future<DirectionsRoute> fetchRoute({
+    required LocationCoordinate origin,
+    required LocationCoordinate destination,
+    required DirectionsTravelMode mode,
+    DateTime? departureTime,
+  }) async {
+    requestedModes.add(mode);
+    final outcome = mode == DirectionsTravelMode.walk
+        ? walkOutcome
+        : mode == DirectionsTravelMode.drive
+        ? driveOutcome
+        : null;
+    if (outcome != null) return outcome;
+    throw const GoogleDirectionsException('not scripted');
+  }
+
+  @override
+  void close() {}
 }
 
 ItineraryStop _stop(

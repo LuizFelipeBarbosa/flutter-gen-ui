@@ -9,8 +9,10 @@ import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/inception_model_client.dart';
 import 'package:bayhop/model/model_client.dart';
+import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
+import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_route_geometry.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
@@ -88,16 +90,50 @@ class TransitModeController {
   }
 
   /// Draws the tapped journey on the map, or flags that no preview exists.
+  void handleJourneySelected(TransitJourney journey) =>
+      handleRouteSelected(TransitRouteSelection(journey: journey));
+
+  /// Draws the selected route on the map, or flags that no preview exists.
   ///
-  /// The synthesized (stop-table) overlay publishes immediately and doubles
-  /// as the fallback; a Google Routes fetch then swaps in real street/track
-  /// geometry when it succeeds.
-  void handleJourneySelected(TransitJourney journey) {
+  /// A provisional overlay publishes immediately and doubles as the
+  /// fallback: the synthesized stop-table path for transit journeys, or a
+  /// straight origin→destination line when the selection carries exact
+  /// coordinates (saved-itinerary hops, any geography). A Google Routes
+  /// fetch then swaps in real street/track geometry when it succeeds.
+  void handleRouteSelected(TransitRouteSelection selection) {
+    final journey = selection.journey;
+    final mode = selection.mode;
     final currentLocation = _locationListenable.value.fix?.coordinate;
-    final overlay = buildTransitJourneyRouteOverlay(
+
+    final origin =
+        selection.origin ??
+        transitRouteCoordinateFor(
+          journey.from,
+          lineId: journey.firstRide?.line,
+          currentLocation: currentLocation,
+        );
+    final destination =
+        selection.destination ??
+        transitRouteCoordinateFor(
+          journey.to,
+          lineId: journey.lastRide?.line,
+          currentLocation: currentLocation,
+        );
+
+    MapRouteOverlay? overlay;
+    if (mode == TransitRouteMode.transit) {
+      overlay = buildTransitJourneyRouteOverlay(
+        journey,
+        currentLocation: currentLocation,
+      );
+    }
+    overlay ??= _provisionalOverlay(
       journey,
-      currentLocation: currentLocation,
+      mode: mode,
+      origin: origin,
+      destination: destination,
     );
+
     routeOverlay.value = overlay;
     routePreviewUnavailable.value = overlay == null;
     if (overlay == null) return;
@@ -107,68 +143,132 @@ class TransitModeController {
       routeOverlay.value = cached;
       return;
     }
+    if (origin == null || destination == null) return;
     if (!_geometryFetchesInFlight.add(overlay.id)) return;
-    unawaited(_upgradeJourneyGeometry(journey, overlay, currentLocation));
+    unawaited(
+      _upgradeRouteGeometry(
+        provisional: overlay,
+        mode: mode,
+        origin: origin,
+        destination: destination,
+        fromLabel: journey.from,
+        toLabel: journey.to,
+      ),
+    );
   }
 
-  Future<void> _upgradeJourneyGeometry(
-    TransitJourney journey,
-    MapRouteOverlay synthesized,
-    LocationCoordinate? currentLocation,
-  ) async {
-    try {
-      final origin = transitRouteCoordinateFor(
-        journey.from,
-        lineId: journey.firstRide?.line,
-        currentLocation: currentLocation,
-      );
-      final destination = transitRouteCoordinateFor(
-        journey.to,
-        lineId: journey.lastRide?.line,
-        currentLocation: currentLocation,
-      );
-      if (origin == null || destination == null) return;
+  /// A straight origin→destination line in the mode's map style, published
+  /// while real geometry loads — and kept if the fetch fails.
+  MapRouteOverlay? _provisionalOverlay(
+    TransitJourney journey, {
+    required TransitRouteMode mode,
+    required LocationCoordinate? origin,
+    required LocationCoordinate? destination,
+  }) {
+    if (origin == null || destination == null) return null;
 
+    final line = lineFor(journey.firstRide?.line);
+    final segment = switch (mode) {
+      TransitRouteMode.walk => MapRouteSegment(
+        points: [origin, destination],
+        color: BayHopRouteColors.walk,
+        label: 'Walk',
+        dashed: true,
+      ),
+      TransitRouteMode.drive => MapRouteSegment(
+        points: [origin, destination],
+        color: BayHopColors.aiBlue,
+        label: 'Drive',
+      ),
+      TransitRouteMode.transit => MapRouteSegment(
+        points: [origin, destination],
+        color: line.color,
+        label: line.label,
+      ),
+    };
+
+    return MapRouteOverlay(
+      id: _selectionOverlayId(journey, mode),
+      segments: [segment],
+      markers: [
+        MapRouteMarker(
+          coordinate: origin,
+          label: journey.from,
+          kind: MapRouteMarkerKind.origin,
+          color: BayHopRouteColors.walk,
+        ),
+        MapRouteMarker(
+          coordinate: destination,
+          label: journey.to,
+          kind: MapRouteMarkerKind.destination,
+          color: BayHopColors.aiBlue,
+        ),
+      ],
+    );
+  }
+
+  /// Walk/drive selections of the same hop must not share a cache entry (or
+  /// camera signature) with each other or the transit journey.
+  String _selectionOverlayId(TransitJourney journey, TransitRouteMode mode) {
+    final base = transitJourneyOverlayId(journey);
+    return mode == TransitRouteMode.transit ? base : '$base:${mode.name}';
+  }
+
+  Future<void> _upgradeRouteGeometry({
+    required MapRouteOverlay provisional,
+    required TransitRouteMode mode,
+    required LocationCoordinate origin,
+    required LocationCoordinate destination,
+    required String fromLabel,
+    required String toLabel,
+  }) async {
+    try {
       final route = await _directionsClient.fetchRoute(
         origin: origin,
         destination: destination,
-        mode: DirectionsTravelMode.transit,
-        departureTime: _currentTime(),
+        mode: switch (mode) {
+          TransitRouteMode.transit => DirectionsTravelMode.transit,
+          TransitRouteMode.walk => DirectionsTravelMode.walk,
+          TransitRouteMode.drive => DirectionsTravelMode.drive,
+        },
+        departureTime: mode == TransitRouteMode.transit
+            ? _currentTime()
+            : null,
       );
 
       final upgraded = buildDirectionsRouteOverlay(
         route,
         origin: origin,
         originLabel: _markerLabel(
-          synthesized,
+          provisional,
           MapRouteMarkerKind.origin,
-          journey.from,
+          fromLabel,
         ),
         destination: DirectionsPlace(
           label: _markerLabel(
-            synthesized,
+            provisional,
             MapRouteMarkerKind.destination,
-            journey.to,
+            toLabel,
           ),
           coordinate: destination,
         ),
-        // The synthesized overlay's id, so the camera signature (and this
+        // The provisional overlay's id, so the camera signature (and this
         // cache entry) stay stable across the geometry swap.
-        overlayId: synthesized.id,
+        overlayId: provisional.id,
       );
       if (upgraded.segments.isEmpty) return;
 
-      _cacheJourneyGeometry(synthesized.id, upgraded);
-      // Publish only if this journey is still the one on the map.
-      if (routeOverlay.value?.id == synthesized.id) {
+      _cacheJourneyGeometry(provisional.id, upgraded);
+      // Publish only if this route is still the one on the map.
+      if (routeOverlay.value?.id == provisional.id) {
         routeOverlay.value = upgraded;
       }
     } on Exception catch (error) {
-      // The synthesized overlay stays on screen — real geometry is only an
+      // The provisional overlay stays on screen — real geometry is only an
       // upgrade, never a requirement.
       debugPrint('Transit route geometry upgrade failed: $error');
     } finally {
-      _geometryFetchesInFlight.remove(synthesized.id);
+      _geometryFetchesInFlight.remove(provisional.id);
     }
   }
 
@@ -241,29 +341,34 @@ class TransitModeController {
     final structuredFacts = _prettyJson(plan.toStructuredJson());
     final statusAndNotes = _plannerStatusAndNotes(plan);
 
-    if (!plan.hasAvailableSegments) {
+    if (!plan.hasRenderableSegments) {
       return '$query\n'
           '$statusAndNotes\n'
           'Ordered saved-itinerary planner facts JSON:\n'
           '$structuredFacts\n'
           'Transit planner facts are unavailable for every segment. Render '
           'each unavailable segment as a TransitNote with tone "warning" '
-          'only. Do not render TransitJourney or TransitDepartures cards for '
-          'this request. Never use 0-minute placeholder route times.';
+          'only. Do not render a TransitItinerary, TransitJourney, or '
+          'TransitDepartures card for this request. Never use 0-minute '
+          'placeholder route times.';
     }
 
     return '$query\n'
         '$statusAndNotes\n'
-        'Ordered saved-itinerary planner facts JSON:\n'
+        'Ordered saved-itinerary planner facts JSON (a ready-to-render '
+        'TransitItinerary component):\n'
         '$structuredFacts\n'
-        'Render available planner-backed segments in the JSON order as '
-        'TransitJourney cards. Copy each TransitJourney field exactly, '
-        'including depart, arrive, duration, changes, fare when present, and '
-        'the ordered legs; do not recompute arrive or duration from leg '
-        'minutes. Render unavailable segments as TransitNote cards with tone '
-        '"warning" only, in their saved-itinerary position. Do not estimate, '
-        'alter, or replace route times, and never use 0-minute placeholder '
-        'route times.';
+        'Render exactly one TransitItinerary component and copy the supplied '
+        'component JSON exactly: every segments entry in order, including '
+        "alternatives and unavailable note segments, every segment's "
+        'fromLat/fromLng/toLat/toLng coordinates and walk/drive option '
+        "objects, and each nested journey's depart, arrive, duration, "
+        'changes, fare when present, and ordered legs unchanged. Never '
+        'invent, round, or drop coordinates or walk/drive options. Do not '
+        'recompute arrive or duration from leg minutes, and do not render '
+        'per-segment TransitJourney or TransitNote cards for these segments. '
+        'Do not estimate, alter, or replace route times, and never use '
+        '0-minute placeholder route times.';
   }
 }
 

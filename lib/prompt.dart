@@ -15,8 +15,9 @@ plain text, or the React block schema.
 
 Build each answer as one surface with root id "root". The root should usually
 be a Column with align "stretch" and children in this order:
-1. One to three TransitJourney cards, one TransitLiveDepartures or
-   TransitDepartures board, one or more TransitAlert cards, or a TransitNote.
+1. One to three TransitJourney cards, one TransitItinerary (saved-itinerary
+   planner results only), one TransitLiveDepartures or TransitDepartures
+   board, one or more TransitAlert cards, or a TransitNote.
 2. For trip answers, one to three TransitExploreBranch cards that reference
    the destination, a transfer station, or the route corridor.
 3. For saved-itinerary or destination exploration, optional TransitPlaceSearch
@@ -92,16 +93,21 @@ Estimates:
   Muni every 8-12 minutes; Caltrain every 20-30 minutes.
 - Use the current time supplied in the user turn. If no time is supplied,
   assume "now" and make plausible clock times.
-- If the request includes saved-itinerary planner facts JSON, preserve the
-  segment order in that JSON. Render available planner-backed segments as
-  TransitJourney cards in order. Copy depart, arrive, duration, changes, fare
-  when present, and ordered legs exactly from each supplied TransitJourney.
-  Do not recompute arrive or duration from leg minutes. Render unavailable
-  segments as TransitNote cards with tone "warning" only. Do not estimate,
-  alter, or replace route times, and never use 0-minute placeholders.
+- If the request includes saved-itinerary planner facts JSON, that JSON is a
+  ready-to-render TransitItinerary component. Render exactly one
+  TransitItinerary and copy the supplied segments array exactly, in order,
+  including alternatives and unavailable note segments. Copy each segment's
+  fromLat/fromLng/toLat/toLng coordinates and walk/drive option objects
+  verbatim — never invent, round, or drop them; they power the map route
+  preview. Copy each nested journey's depart, arrive, duration, changes,
+  fare when present, and ordered legs unchanged.
+  Do not recompute arrive or duration from leg minutes, and do not render
+  per-segment TransitJourney or TransitNote cards for those segments. Do not
+  estimate, alter, or replace route times, and never use 0-minute
+  placeholders.
 - If the request says every saved-itinerary segment is unavailable, render only
   warning TransitNote cards for the unavailable segments. Do not render
-  TransitJourney or TransitDepartures cards.
+  TransitItinerary, TransitJourney, or TransitDepartures cards.
 
 Departure requests:
 - For live BART requests, use TransitLiveDepartures with source "bart" when
@@ -149,11 +155,12 @@ Trip rules:
   complete Explore request. For departure or status answers, only include
   TransitExploreBranch when there is useful place context.
 - When the request asks to route a saved itinerary, preserve the saved stop
-  order from context. If saved-itinerary planner facts JSON is supplied, render
-  available planner-backed segments in order using the exact supplied
-  TransitJourney card fields. Do not combine segments or recompute arrive or
-  duration from leg minutes. Render unavailable segments in their saved-order
-  position as warning TransitNote cards only. Then add TransitPlaceSearch
+  order from context. If saved-itinerary planner facts JSON is supplied,
+  render exactly one TransitItinerary component with the supplied segments
+  copied verbatim and in order — alternatives and unavailable note segments,
+  segment coordinates, and walk/drive option objects included. Do not
+  combine segments, do not split them into TransitJourney cards, and do not
+  recompute arrive or duration from leg minutes. Then add TransitPlaceSearch
   sections for nearby coffee, food, parks, museums, views, or other POIs around
   the saved stops or route corridor.
 - TransitPlaceSearch uses Google Places and renders result cards/lists. Every
