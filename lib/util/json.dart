@@ -29,6 +29,14 @@ String? nullableString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
+/// Like [nullableString], but trims surrounding whitespace before the
+/// empty check.
+String? nullableTrimmedString(Object? value) {
+  if (value == null) return null;
+  final text = value.toString().trim();
+  return text.isEmpty ? null : text;
+}
+
 int integer(Object? value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.round();
@@ -39,6 +47,15 @@ int integer(Object? value, {int fallback = 0}) {
 int? nullableInteger(Object? value) {
   if (value == null) return null;
   return integer(value);
+}
+
+/// Like [nullableInteger], but returns null (instead of 0) for strings that
+/// fail to parse and for unsupported types.
+int? strictNullableInteger(Object? value) {
+  if (value is int) return value;
+  if (value is double) return value.round();
+  if (value is String) return int.tryParse(value);
+  return null;
 }
 
 double? nullableDouble(Object? value) {
@@ -58,4 +75,16 @@ bool boolean(Object? value, {required bool fallback}) {
     };
   }
   return fallback;
+}
+
+bool? nullableBoolean(Object? value) {
+  if (value is bool) return value;
+  if (value is String) {
+    return switch (value.toLowerCase()) {
+      'true' => true,
+      'false' => false,
+      _ => null,
+    };
+  }
+  return null;
 }

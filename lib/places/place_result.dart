@@ -1,3 +1,5 @@
+import 'package:bayhop/util/json.dart' as json_util;
+
 class PlaceResult {
   const PlaceResult({
     required this.id,
@@ -19,34 +21,36 @@ class PlaceResult {
   });
 
   factory PlaceResult.fromJson(Map<String, Object?> json) {
-    final displayName = _map(json['displayName']);
-    final currentHours = _map(json['currentOpeningHours']);
-    final regularHours = _map(json['regularOpeningHours']);
-    final location = _map(json['location']);
-    final accessibilityOptions = _map(json['accessibilityOptions']);
+    final displayName = json_util.map(json['displayName']);
+    final currentHours = json_util.map(json['currentOpeningHours']);
+    final regularHours = json_util.map(json['regularOpeningHours']);
+    final location = json_util.map(json['location']);
+    final accessibilityOptions = json_util.map(json['accessibilityOptions']);
 
     return PlaceResult(
       id: _placeId(json),
       displayName:
-          _nullableString(displayName['text']) ??
-          _nullableString(json['displayName']) ??
+          json_util.nullableTrimmedString(displayName['text']) ??
+          json_util.nullableTrimmedString(json['displayName']) ??
           'Place',
-      formattedAddress: _nullableString(json['formattedAddress']),
-      rating: _nullableDouble(json['rating']),
-      userRatingCount: _nullableInt(json['userRatingCount']),
-      priceLevel: _nullableString(json['priceLevel']),
+      formattedAddress: json_util.nullableTrimmedString(
+        json['formattedAddress'],
+      ),
+      rating: json_util.nullableDouble(json['rating']),
+      userRatingCount: json_util.strictNullableInteger(json['userRatingCount']),
+      priceLevel: json_util.nullableTrimmedString(json['priceLevel']),
       googleMapsUri: _nullableUri(json['googleMapsUri']),
       websiteUri: _nullableUri(json['websiteUri']),
-      phoneNumber: _nullableString(json['nationalPhoneNumber']),
+      phoneNumber: json_util.nullableTrimmedString(json['nationalPhoneNumber']),
       openNow:
-          _nullableBool(currentHours['openNow']) ??
-          _nullableBool(regularHours['openNow']),
-      latitude: _nullableDouble(location['latitude']),
-      longitude: _nullableDouble(location['longitude']),
+          json_util.nullableBoolean(currentHours['openNow']) ??
+          json_util.nullableBoolean(regularHours['openNow']),
+      latitude: json_util.nullableDouble(location['latitude']),
+      longitude: json_util.nullableDouble(location['longitude']),
       types: _stringList(json['types']),
       photos: _photoList(json['photos']),
       weekdayDescriptions: _stringList(regularHours['weekdayDescriptions']),
-      wheelchairAccessibleEntrance: _nullableBool(
+      wheelchairAccessibleEntrance: json_util.nullableBoolean(
         accessibilityOptions['wheelchairAccessibleEntrance'],
       ),
     );
@@ -110,9 +114,9 @@ class PlacePhoto {
 
   factory PlacePhoto.fromJson(Map<String, Object?> json) {
     return PlacePhoto(
-      name: _nullableString(json['name']) ?? '',
-      widthPx: _nullableInt(json['widthPx']),
-      heightPx: _nullableInt(json['heightPx']),
+      name: json_util.nullableTrimmedString(json['name']) ?? '',
+      widthPx: json_util.strictNullableInteger(json['widthPx']),
+      heightPx: json_util.strictNullableInteger(json['heightPx']),
       authorAttributions: _photoAttributionList(json['authorAttributions']),
     );
   }
@@ -152,7 +156,7 @@ class PlacePhotoAttribution {
 
   factory PlacePhotoAttribution.fromJson(Map<String, Object?> json) {
     return PlacePhotoAttribution(
-      displayName: _nullableString(json['displayName']),
+      displayName: json_util.nullableTrimmedString(json['displayName']),
       uri: _nullableUri(json['uri']),
       photoUri: _nullableUri(json['photoUri']),
     );
@@ -277,59 +281,24 @@ class PlaceResultListData {
   }
 }
 
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
 String _placeId(Map<String, Object?> json) {
-  final id = _nullableString(json['id']);
+  final id = json_util.nullableTrimmedString(json['id']);
   if (id != null) return id;
 
-  final resourceName = _nullableString(json['name']);
+  final resourceName = json_util.nullableTrimmedString(json['name']);
   if (resourceName != null && resourceName.startsWith('places/')) {
     return resourceName.substring('places/'.length);
   }
 
-  return resourceName ?? _nullableString(json['displayName']) ?? 'place';
+  return resourceName ??
+      json_util.nullableTrimmedString(json['displayName']) ??
+      'place';
 }
 
-String? _nullableString(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
 
-double? _nullableDouble(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
-int? _nullableInt(Object? value) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value);
-  return null;
-}
-
-bool? _nullableBool(Object? value) {
-  if (value is bool) return value;
-  if (value is String) {
-    return switch (value.toLowerCase()) {
-      'true' => true,
-      'false' => false,
-      _ => null,
-    };
-  }
-  return null;
-}
 
 Uri? _nullableUri(Object? value) {
-  final text = _nullableString(value);
+  final text = json_util.nullableTrimmedString(value);
   if (text == null) return null;
   return Uri.tryParse(text);
 }
@@ -339,7 +308,7 @@ List<String> _stringList(Object? value) {
 
   final labels = <String>[];
   for (final item in value) {
-    final label = _nullableString(item);
+    final label = json_util.nullableTrimmedString(item);
     if (label != null) labels.add(label);
   }
   return labels;
@@ -352,7 +321,7 @@ List<PlacePhoto> _photoList(Object? value) {
   for (final item in value) {
     if (item is! Map) continue;
 
-    final photo = PlacePhoto.fromJson(_map(item));
+    final photo = PlacePhoto.fromJson(json_util.map(item));
     if (photo.name.isNotEmpty) photos.add(photo);
   }
   return photos;
@@ -364,7 +333,7 @@ List<PlacePhotoAttribution> _photoAttributionList(Object? value) {
   final attributions = <PlacePhotoAttribution>[];
   for (final item in value) {
     if (item is Map) {
-      attributions.add(PlacePhotoAttribution.fromJson(_map(item)));
+      attributions.add(PlacePhotoAttribution.fromJson(json_util.map(item)));
     }
   }
   return attributions;
