@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:bayhop/util/json.dart' as json_value;
@@ -118,7 +118,7 @@ class _LiveTransitDeparturesBoardState
   late final LiveDeparturesClient _client =
       widget.client ?? LiveDeparturesClient();
   Timer? _refreshTimer;
-  BartDepartureBoard? _board;
+  LiveDepartureBoard? _board;
   Object? _error;
   DateTime? _updatedAt;
   bool _loading = true;
@@ -222,7 +222,7 @@ class _LiveTransitDeparturesBoardState
     );
   }
 
-  _LiveDepartureStatus _liveDepartureStatusFor(BartDepartureBoard? board) {
+  _LiveDepartureStatus _liveDepartureStatusFor(LiveDepartureBoard? board) {
     if (board == null) return _LiveDepartureStatus.offlineEstimate;
     if (_error != null) return _LiveDepartureStatus.cached;
     if (!board.live) return _LiveDepartureStatus.planned;
@@ -333,23 +333,23 @@ class _LoadingCard extends StatelessWidget {
   }
 }
 
-BartDepartureBoard _estimatedBartDepartureBoard(
+LiveDepartureBoard _estimatedLiveDepartureBoard(
   String stationAbbr,
   String? stationName,
 ) {
-  return BartDepartureBoard(
+  return LiveDepartureBoard(
     station: _estimatedBartStationName(stationAbbr, stationName),
     live: false,
     departures: _estimatedBartDeparturesFor(stationAbbr),
   );
 }
 
-BartDepartureBoard? _fallbackBoardFor(
+LiveDepartureBoard? _fallbackBoardFor(
   LiveDeparturesRequest request,
   String? displayName,
 ) {
   if (request.source != LiveDeparturesSource.bart) return null;
-  return _estimatedBartDepartureBoard(request.stationAbbr ?? '', displayName);
+  return _estimatedLiveDepartureBoard(request.stationAbbr ?? '', displayName);
 }
 
 String _sourceLabelFor(LiveDeparturesRequest request) {
@@ -385,7 +385,7 @@ String _estimatedBartStationName(String stationAbbr, String? stationName) {
   return normalizedStation.isEmpty ? 'BART station' : normalizedStation;
 }
 
-List<BartDeparture> _estimatedBartDeparturesFor(String stationAbbr) {
+List<LiveDeparture> _estimatedBartDeparturesFor(String stationAbbr) {
   final normalizedStation = _normalizeBartStationAbbr(stationAbbr);
   if (normalizedStation == 'OAKL') return _oakConnectorDepartures;
   if (normalizedStation == 'COLS') return _coliseumDepartures;
@@ -449,25 +449,25 @@ const _peninsulaStations = {
 };
 
 const _sfCoreDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-yellow',
     destination: 'SFO / Millbrae',
     minutes: 4,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-red',
     destination: 'Richmond',
     minutes: 7,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-blue',
     destination: 'Dublin/Pleasanton',
     minutes: 10,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-green',
     destination: 'Berryessa/North San Jose',
     minutes: 13,
@@ -476,19 +476,19 @@ const _sfCoreDepartures = [
 ];
 
 const _eastBayNorthDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-red',
     destination: 'SFO / Millbrae',
     minutes: 5,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-orange',
     destination: 'Berryessa/North San Jose',
     minutes: 8,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-yellow',
     destination: 'Antioch',
     minutes: 12,
@@ -497,13 +497,13 @@ const _eastBayNorthDepartures = [
 ];
 
 const _peninsulaDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-yellow',
     destination: 'Antioch',
     minutes: 6,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-red',
     destination: 'Richmond',
     minutes: 14,
@@ -512,19 +512,19 @@ const _peninsulaDepartures = [
 ];
 
 const _coliseumDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: oakAirportConnectorLineId,
     destination: 'Oakland Airport',
     minutes: oakAirportConnectorMinutes,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-orange',
     destination: 'Richmond',
     minutes: 6,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-green',
     destination: 'Berryessa/North San Jose',
     minutes: 11,
@@ -533,19 +533,19 @@ const _coliseumDepartures = [
 ];
 
 const _oakConnectorDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: oakAirportConnectorLineId,
     destination: 'Coliseum',
     minutes: 3,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: oakAirportConnectorLineId,
     destination: 'Coliseum',
     minutes: oakAirportConnectorMinutes,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: oakAirportConnectorLineId,
     destination: 'Coliseum',
     minutes: 15,
@@ -554,19 +554,19 @@ const _oakConnectorDepartures = [
 ];
 
 const _defaultBartDepartures = [
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-yellow',
     destination: 'SFO / Millbrae',
     minutes: 5,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-orange',
     destination: 'Richmond',
     minutes: 9,
     live: false,
   ),
-  BartDeparture(
+  LiveDeparture(
     line: 'bart-blue',
     destination: 'Dublin/Pleasanton',
     minutes: 14,

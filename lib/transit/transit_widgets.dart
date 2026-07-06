@@ -1,8 +1,8 @@
 import 'package:bayhop/explore/explore_widgets.dart' as explore_widgets;
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_models.dart';
 import 'package:bayhop/util/json.dart' as json_value;
@@ -917,7 +917,7 @@ class TransitDeparturesCard extends StatelessWidget {
   }
 
   factory TransitDeparturesCard.fromBartBoard(
-    BartDepartureBoard board, {
+    LiveDepartureBoard board, {
     String? statusLabel,
   }) {
     return TransitDeparturesCard(

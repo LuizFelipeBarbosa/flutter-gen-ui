@@ -79,8 +79,8 @@ class LiveDeparturesRequest {
   }
 }
 
-class BartDeparture {
-  const BartDeparture({
+class LiveDeparture {
+  const LiveDeparture({
     required this.line,
     required this.destination,
     required this.minutes,
@@ -114,8 +114,8 @@ class BartDeparture {
   final String? lineColorHex;
 }
 
-class BartDepartureBoard {
-  const BartDepartureBoard({
+class LiveDepartureBoard {
+  const LiveDepartureBoard({
     required this.station,
     required this.departures,
     this.live = true,
@@ -125,7 +125,7 @@ class BartDepartureBoard {
   });
 
   final String station;
-  final List<BartDeparture> departures;
+  final List<LiveDeparture> departures;
   final bool live;
   final String sourceLabel;
   final DateTime? fetchedAt;
@@ -207,17 +207,17 @@ class LiveDeparturesClient {
   final Map<String, Map<String, TransitRouteInfo>> _routesByAgency = {};
   final Map<String, List<TransitStopInfo>> _stopsByAgency = {};
 
-  Future<BartDepartureBoard> fetch(LiveDeparturesRequest request) async {
+  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
     return _fetchWithCache(request);
   }
 
-  Future<BartDepartureBoard> fetchBartDepartures(String stationAbbr) {
+  Future<LiveDepartureBoard> fetchBartDepartures(String stationAbbr) {
     return _fetchWithCache(
       LiveDeparturesRequest.bart(stationAbbr: stationAbbr),
     );
   }
 
-  Future<BartDepartureBoard> fetch511Departures({
+  Future<LiveDepartureBoard> fetch511Departures({
     String? agency,
     String? agencyName,
     String? stopCode,
@@ -235,7 +235,7 @@ class LiveDeparturesClient {
     );
   }
 
-  Future<BartDepartureBoard> _fetchWithCache(
+  Future<LiveDepartureBoard> _fetchWithCache(
     LiveDeparturesRequest request,
   ) async {
     final cacheKey = request.cacheKey;
@@ -328,7 +328,7 @@ class LiveDeparturesClient {
     return stops;
   }
 
-  Future<BartDepartureBoard> _fetchBartDeparturesFromNetwork(
+  Future<LiveDepartureBoard> _fetchBartDeparturesFromNetwork(
     String stationAbbr,
   ) async {
     final normalizedStation = _normalizeStationAbbr(stationAbbr);
@@ -353,7 +353,7 @@ class LiveDeparturesClient {
     return _boardFromBartJson(decoded, normalizedStation, fetchedAt);
   }
 
-  Future<BartDepartureBoard> _fetch511DeparturesFromNetwork(
+  Future<LiveDepartureBoard> _fetch511DeparturesFromNetwork(
     LiveDeparturesRequest request,
   ) async {
     _require511Key();
@@ -392,7 +392,7 @@ class LiveDeparturesClient {
     }
 
     final fetchedAt = _now();
-    final departures = <BartDeparture>[];
+    final departures = <LiveDeparture>[];
     for (final visit in visits) {
       final journey = json_util.map(visit['MonitoredVehicleJourney']);
       final call = json_util.map(journey['MonitoredCall']);
@@ -413,7 +413,7 @@ class LiveDeparturesClient {
 
       final minutes = _minutesUntil(serviceTime.time, fetchedAt);
       departures.add(
-        BartDeparture(
+        LiveDeparture(
           line: _lineIdFor511(agency.id, lineRef, route, publishedLineName),
           destination: _field(
             journey,
@@ -447,7 +447,7 @@ class LiveDeparturesClient {
         : _clean(request.stopName).isEmpty
         ? _stopLabel(stops)
         : _clean(request.stopName);
-    return BartDepartureBoard(
+    return LiveDepartureBoard(
       station: stationName,
       sourceLabel: agency.name,
       fetchedAt: fetchedAt,
@@ -455,7 +455,7 @@ class LiveDeparturesClient {
     );
   }
 
-  Future<BartDepartureBoard> _fetchTransitlandDeparturesFromNetwork(
+  Future<LiveDepartureBoard> _fetchTransitlandDeparturesFromNetwork(
     LiveDeparturesRequest request,
   ) async {
     _requireTransitlandKey();
@@ -508,7 +508,7 @@ class LiveDeparturesClient {
     ]);
 
     for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-      final departures = <BartDeparture>[];
+      final departures = <LiveDeparture>[];
       String? groupStation;
       String? agencyName;
       for (var index = 0; index < flat.length; index++) {
@@ -527,7 +527,7 @@ class LiveDeparturesClient {
       departures.sort((a, b) => a.minutes.compareTo(b.minutes));
       final live = departures.any((departure) => departure.live);
       final station = groupStation ?? _clean(request.stopName);
-      return BartDepartureBoard(
+      return LiveDepartureBoard(
         station: station.isEmpty ? 'Nearby stop' : station,
         sourceLabel: agencyName ?? 'Transitland',
         live: live,
@@ -688,7 +688,7 @@ class LiveDeparturesClient {
     }
   }
 
-  BartDepartureBoard _boardFromProxyJson(
+  LiveDepartureBoard _boardFromProxyJson(
     Map<String, Object?> json,
     String stationAbbr,
     DateTime fetchedAt,
@@ -700,7 +700,7 @@ class LiveDeparturesClient {
             .map((departure) => _departureFromProxy(departure, boardFetchedAt))
             .toList()
           ..sort((a, b) => a.minutes.compareTo(b.minutes));
-    return BartDepartureBoard(
+    return LiveDepartureBoard(
       station: json_util.string(json['station'], stationAbbr),
       departures: departures.take(8).toList(),
       sourceLabel: json_util.string(json['sourceLabel'], 'BART'),
@@ -710,7 +710,7 @@ class LiveDeparturesClient {
     );
   }
 
-  BartDeparture _departureFromProxy(
+  LiveDeparture _departureFromProxy(
     Map<String, Object?> json,
     DateTime fetchedAt,
   ) {
@@ -729,7 +729,7 @@ class LiveDeparturesClient {
     final serviceTime = hasUsableServiceTime
         ? providedServiceTime
         : _relativeServiceTime(fetchedAt, minutes);
-    return BartDeparture(
+    return LiveDeparture(
       line: _proxyLineId(json['line']),
       destination: json_util.string(json['dest'], 'Transit'),
       platform: json_util.nullableString(json['plat']),
@@ -749,7 +749,7 @@ class LiveDeparturesClient {
     );
   }
 
-  BartDepartureBoard _boardFromBartJson(
+  LiveDepartureBoard _boardFromBartJson(
     Map<String, Object?> json,
     String stationAbbr,
     DateTime fetchedAt,
@@ -766,12 +766,12 @@ class LiveDeparturesClient {
       );
     }
 
-    final departures = <BartDeparture>[];
+    final departures = <LiveDeparture>[];
     for (final etd in json_util.mapList(station['etd'])) {
       for (final estimate in json_util.mapList(etd['estimate'])) {
         final minutes = _minutes(estimate['minutes']);
         departures.add(
-          BartDeparture(
+          LiveDeparture(
             line: _lineIdForBartColor(estimate['color']),
             destination: json_util.string(etd['destination'], 'Train'),
             platform: json_util.nullableString(estimate['platform']),
@@ -792,31 +792,31 @@ class LiveDeparturesClient {
     }
 
     departures.sort((a, b) => a.minutes.compareTo(b.minutes));
-    return BartDepartureBoard(
+    return LiveDepartureBoard(
       station: json_util.string(station['name'], stationAbbr),
       departures: departures.take(8).toList(),
       fetchedAt: fetchedAt,
     );
   }
 
-  BartDepartureBoard _oakAirportConnectorBoard() {
-    return const BartDepartureBoard(
+  LiveDepartureBoard _oakAirportConnectorBoard() {
+    return const LiveDepartureBoard(
       station: 'Oakland Airport',
       live: false,
       departures: [
-        BartDeparture(
+        LiveDeparture(
           line: oakAirportConnectorLineId,
           destination: 'Coliseum',
           minutes: 3,
           live: false,
         ),
-        BartDeparture(
+        LiveDeparture(
           line: oakAirportConnectorLineId,
           destination: 'Coliseum',
           minutes: oakAirportConnectorMinutes,
           live: false,
         ),
-        BartDeparture(
+        LiveDeparture(
           line: oakAirportConnectorLineId,
           destination: 'Coliseum',
           minutes: 15,
@@ -967,14 +967,14 @@ class BartDeparturesClient extends LiveDeparturesClient {
   });
 
   @override
-  Future<BartDepartureBoard> fetch(LiveDeparturesRequest request) {
+  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) {
     if (request.source == LiveDeparturesSource.bart) {
       return fetchDepartures(request.stationAbbr ?? request.stationName ?? '');
     }
     return super.fetch(request);
   }
 
-  Future<BartDepartureBoard> fetchDepartures(String stationAbbr) {
+  Future<LiveDepartureBoard> fetchDepartures(String stationAbbr) {
     return super.fetchBartDepartures(stationAbbr);
   }
 }
@@ -995,7 +995,7 @@ class BartDeparturesException extends LiveDeparturesException {
 class _CachedBoard {
   const _CachedBoard({required this.board, required this.fetchedAt});
 
-  final BartDepartureBoard board;
+  final LiveDepartureBoard board;
   final DateTime fetchedAt;
 }
 

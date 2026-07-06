@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:bayhop/transit/bart_departures_client.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/util/json.dart' as json_util;
 
@@ -30,7 +30,7 @@ class TransitlandBoard {
     this.agencyName,
   });
 
-  final List<BartDeparture> departures;
+  final List<LiveDeparture> departures;
   final String? stationName;
   final String? agencyName;
 }
@@ -168,7 +168,7 @@ TransitlandBoard parseTransitlandDepartureBoard(
   required DateTime fetchedAt,
   String? lineFilter,
 }) {
-  final departures = <BartDeparture>[];
+  final departures = <LiveDeparture>[];
   String? stationName;
   String? agencyName;
 
@@ -201,7 +201,7 @@ TransitlandBoard parseTransitlandDepartureBoard(
           : 'Transit';
 
       departures.add(
-        BartDeparture(
+        LiveDeparture(
           line: transitlandLineIdFor(
             json_util.nullableInteger(route['route_type']),
           ),

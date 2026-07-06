@@ -1,5 +1,5 @@
-import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
@@ -992,7 +992,7 @@ class _TestApp extends StatelessWidget {
 
 class _FailingBartDeparturesClient extends BartDeparturesClient {
   @override
-  Future<BartDepartureBoard> fetchDepartures(String stationAbbr) async {
+  Future<LiveDepartureBoard> fetchDepartures(String stationAbbr) async {
     throw const BartDeparturesException('demo key unavailable');
   }
 
@@ -1002,7 +1002,7 @@ class _FailingBartDeparturesClient extends BartDeparturesClient {
 
 class _FailingGlobalDeparturesClient extends LiveDeparturesClient {
   @override
-  Future<BartDepartureBoard> fetch(LiveDeparturesRequest request) async {
+  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
     throw const LiveDeparturesException('No transit stops found nearby');
   }
 
@@ -1014,13 +1014,13 @@ class _CachedThenFailingBartDeparturesClient extends BartDeparturesClient {
   var _calls = 0;
 
   @override
-  Future<BartDepartureBoard> fetchDepartures(String stationAbbr) async {
+  Future<LiveDepartureBoard> fetchDepartures(String stationAbbr) async {
     _calls += 1;
     if (_calls == 1) {
-      return const BartDepartureBoard(
+      return const LiveDepartureBoard(
         station: 'Walnut Creek',
         departures: [
-          BartDeparture(
+          LiveDeparture(
             line: 'bart-yellow',
             destination: 'Antioch',
             minutes: 4,
