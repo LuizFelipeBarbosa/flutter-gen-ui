@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 /// Error thrown when an Open-Meteo geocoding request fails.
@@ -32,20 +33,20 @@ class GeocodedCity {
   /// Parses a single geocoding result, or returns null when [json] is
   /// missing a required `name`, `latitude`, or `longitude` field.
   static GeocodedCity? tryParse(Map<String, Object?> json) {
-    final name = _nullableString(json['name']);
-    final latitude = _nullableDouble(json['latitude']);
-    final longitude = _nullableDouble(json['longitude']);
+    final name = json_util.nullableTrimmedString(json['name']);
+    final latitude = json_util.nullableDouble(json['latitude']);
+    final longitude = json_util.nullableDouble(json['longitude']);
     if (name == null || latitude == null || longitude == null) return null;
 
     return GeocodedCity(
       name: name,
       latitude: latitude,
       longitude: longitude,
-      admin1: _nullableString(json['admin1']),
-      country: _nullableString(json['country']),
-      countryCode: _nullableString(json['country_code']),
-      timezone: _nullableString(json['timezone']),
-      population: _nullableInt(json['population']),
+      admin1: json_util.nullableTrimmedString(json['admin1']),
+      country: json_util.nullableTrimmedString(json['country']),
+      countryCode: json_util.nullableTrimmedString(json['country_code']),
+      timezone: json_util.nullableTrimmedString(json['timezone']),
+      population: json_util.strictNullableInteger(json['population']),
     );
   }
 
@@ -145,7 +146,9 @@ class OpenMeteoGeocodingClient {
       }
 
       final decoded = jsonDecode(_responseBody(response));
-      final results = _mapList(_map(decoded)['results']);
+      final results = json_util.strictMapList(
+        json_util.map(decoded)['results'],
+      );
 
       final cities = <GeocodedCity>[];
       for (final result in results) {
@@ -186,40 +189,4 @@ String _responseBody(http.Response response) {
       .decode(response.bodyBytes)
       .replaceFirst(RegExp(r'^\uFEFF'), '')
       .trim();
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-List<Map<String, Object?>> _mapList(Object? value) {
-  if (value is! List) return const [];
-
-  return [
-    for (final item in value)
-      if (item is Map) _map(item),
-  ];
-}
-
-String? _nullableString(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
-double? _nullableDouble(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
-int? _nullableInt(Object? value) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value);
-  return null;
 }
