@@ -5,6 +5,7 @@ import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 enum TransitRoutingPreference {
@@ -336,7 +337,7 @@ GoogleRoutesTransitJourney _journeyFromResponse(
   required String destinationName,
   required DateTime? fallbackDeparture,
 }) {
-  final routes = _mapList(_map(data)['routes']);
+  final routes = json_util.strictMapList(json_util.map(data)['routes']);
   if (routes.isEmpty) {
     throw const GoogleRoutesTransitException(
       'Google Routes did not return a transit route',
@@ -352,8 +353,8 @@ GoogleRoutesTransitJourney _journeyFromResponse(
   var trailingWalkMinutes = 0;
   var hasSeenRide = false;
 
-  for (final routeLeg in _mapList(route['legs'])) {
-    for (final step in _mapList(routeLeg['steps'])) {
+  for (final routeLeg in json_util.strictMapList(route['legs'])) {
+    for (final step in json_util.strictMapList(routeLeg['steps'])) {
       final parsed = _legFromStep(step);
       if (parsed == null) continue;
       if (parsed.leg.type == 'ride') {
@@ -450,10 +451,10 @@ int _changeCount(List<GoogleRoutesTransitLeg> legs) {
 }
 
 _ParsedTransitLeg? _legFromStep(Map<String, Object?> step) {
-  final transitDetails = _map(step['transitDetails']);
+  final transitDetails = json_util.map(step['transitDetails']);
   if (transitDetails.isNotEmpty) return _rideLegFromStep(step, transitDetails);
 
-  if (_string(step['travelMode']).toUpperCase() == 'WALK') {
+  if (json_util.trimmedString(step['travelMode']).toUpperCase() == 'WALK') {
     return _ParsedTransitLeg(
       leg: GoogleRoutesTransitLeg.walk(
         durationMinutes: _stepDurationMinutes(step),
@@ -469,11 +470,11 @@ _ParsedTransitLeg _rideLegFromStep(
   Map<String, Object?> step,
   Map<String, Object?> transitDetails,
 ) {
-  final stopDetails = _map(transitDetails['stopDetails']);
-  final departureStop = _map(stopDetails['departureStop']);
-  final arrivalStop = _map(stopDetails['arrivalStop']);
-  final line = _map(transitDetails['transitLine']);
-  final vehicle = _map(line['vehicle']);
+  final stopDetails = json_util.map(transitDetails['stopDetails']);
+  final departureStop = json_util.map(stopDetails['departureStop']);
+  final arrivalStop = json_util.map(stopDetails['arrivalStop']);
+  final line = json_util.map(transitDetails['transitLine']);
+  final vehicle = json_util.map(line['vehicle']);
   final lineId = transitLineIdFor(line, vehicle);
   final style = regionalLineIds.contains(lineId)
       ? transitLineStyleFor(line)
@@ -496,9 +497,9 @@ _ParsedTransitLeg _rideLegFromStep(
     leg: GoogleRoutesTransitLeg.ride(
       durationMinutes: durationMinutes,
       lineId: lineId,
-      from: _string(departureStop['name']),
-      to: _string(arrivalStop['name']),
-      stopCount: _nullableInt(transitDetails['stopCount']),
+      from: json_util.trimmedString(departureStop['name']),
+      to: json_util.trimmedString(arrivalStop['name']),
+      stopCount: json_util.strictNullableInteger(transitDetails['stopCount']),
       lineColor: style?.colorHex ?? '',
       lineLabel: style?.label ?? '',
       operatorName: style?.operatorName ?? '',
@@ -519,23 +520,30 @@ class _ParsedTransitLeg {
 }
 
 String _walkDestination(Map<String, Object?> step) {
-  final instructions = _string(
-    _map(step['navigationInstruction'])['instructions'],
+  final instructions = json_util.trimmedString(
+    json_util.map(step['navigationInstruction'])['instructions'],
   );
   return instructions.isEmpty ? 'next stop' : instructions;
 }
 
 String _fare(Map<String, Object?> route) {
-  final fare = _map(_map(route['travelAdvisory'])['transitFare']);
-  final localizedText = _string(_map(fare['localizedText'])['text']);
+  final fare = json_util.map(
+    json_util.map(route['travelAdvisory'])['transitFare'],
+  );
+  final localizedText = json_util.trimmedString(
+    json_util.map(fare['localizedText'])['text'],
+  );
   if (localizedText.isNotEmpty) return localizedText;
 
-  final units = int.tryParse(_string(fare['units']));
-  final nanos = _nullableInt(fare['nanos']) ?? 0;
+  final units = int.tryParse(json_util.trimmedString(fare['units']));
+  final nanos = json_util.strictNullableInteger(fare['nanos']) ?? 0;
   if (units == null && nanos == 0) return '';
 
   final value = (units ?? 0) + nanos / 1000000000;
-  return formatFareAmount(value, currencyCode: _string(fare['currencyCode']));
+  return formatFareAmount(
+    value,
+    currencyCode: json_util.trimmedString(fare['currencyCode']),
+  );
 }
 
 int _stepDurationMinutes(Map<String, Object?> step) {
@@ -546,7 +554,7 @@ int _stepDurationMinutes(Map<String, Object?> step) {
 }
 
 int _durationMinutes(Object? value) {
-  final text = _string(value);
+  final text = json_util.trimmedString(value);
   final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
   if (match == null) return 0;
   final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
@@ -562,7 +570,7 @@ int? _minutesBetween(DateTime? depart, DateTime? arrive) {
 }
 
 DateTime? _dateTime(Object? value) {
-  final text = _string(value);
+  final text = json_util.trimmedString(value);
   if (text.isEmpty) return null;
   return DateTime.tryParse(text);
 }
@@ -575,40 +583,13 @@ String _clock(DateTime? value) {
 
 String _errorMessage(http.Response response) {
   try {
-    final error = _map(_map(jsonDecode(response.body))['error']);
-    final message = _string(error['message']);
+    final error = json_util.map(
+      json_util.map(jsonDecode(response.body))['error'],
+    );
+    final message = json_util.trimmedString(error['message']);
     if (message.isNotEmpty) return message;
   } on Object {
     // Fall through to status code.
   }
   return 'Google Routes HTTP ${response.statusCode}';
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-List<Map<String, Object?>> _mapList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value)
-      if (item is Map)
-        item.map((key, value) => MapEntry(key.toString(), value)),
-  ];
-}
-
-String _string(Object? value) {
-  if (value == null) return '';
-  final text = value.toString().trim();
-  return text;
-}
-
-int? _nullableInt(Object? value) {
-  if (value is int) return value;
-  if (value is num) return value.round();
-  if (value is String) return int.tryParse(value);
-  return null;
 }
