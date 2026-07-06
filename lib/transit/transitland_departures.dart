@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:bayhop/transit/_json.dart' as json_util;
 import 'package:bayhop/transit/bart_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 
 /// Pure parsing/selection helpers for the Transitland v2 REST API, kept free
 /// of HTTP so they are unit-testable with canned JSON.

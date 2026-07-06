@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:bayhop/explore/explore_context_scope.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/places/places.dart';
-import 'package:bayhop/transit/_json.dart' as json_value;
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 

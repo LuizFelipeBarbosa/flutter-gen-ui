@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:bayhop/transit/_json.dart' as json_util;
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transitland_departures.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 enum LiveDeparturesSource { bart, sf511, global }

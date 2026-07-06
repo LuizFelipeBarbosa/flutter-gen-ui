@@ -1,8 +1,8 @@
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/_json.dart' as json_value;
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
+import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
 
 /// A data-backed walk or drive time for a hop with no usable transit route.

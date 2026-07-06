@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/places/places.dart';
-import 'package:bayhop/transit/_json.dart' as json_value;
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
+import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
