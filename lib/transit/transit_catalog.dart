@@ -177,7 +177,8 @@ final Schema _itinerarySegmentSchema = S.object(
     'walk': _modeOptionSchema,
     'drive': _modeOptionSchema,
     'note': S.string(
-      description: 'Why the segment has no transit route, for alternatives '
+      description:
+          'Why the segment has no transit route, for alternatives '
           'and unavailable status.',
     ),
   },

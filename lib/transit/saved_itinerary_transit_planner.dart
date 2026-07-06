@@ -152,8 +152,7 @@ class SavedItineraryTransitPlanner {
       );
     }
 
-    if (segments.isEmpty ||
-        segments.every((segment) => !segment.renderable)) {
+    if (segments.isEmpty || segments.every((segment) => !segment.renderable)) {
       return SavedItineraryTransitPlan(
         status: SavedItineraryTransitPlanStatus.unavailable,
         segments: segments,
@@ -215,7 +214,8 @@ class SavedItineraryTransitPlanner {
         origin: origin,
         destination: destination,
         departureTime: departureTime,
-        transitNote: '${error.message}. Do not fabricate times for this '
+        transitNote:
+            '${error.message}. Do not fabricate times for this '
             'segment.',
       );
     } on Object catch (error) {

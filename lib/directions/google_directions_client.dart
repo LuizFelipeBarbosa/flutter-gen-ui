@@ -7,6 +7,7 @@ import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -79,32 +80,31 @@ class GoogleDirectionsClient implements DirectionsClient {
     }
 
     try {
-      final response = await _httpClient
-          .post(
-            _uri('/directions/v2:computeRoutes'),
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Goog-Api-Key': key,
-              'X-Goog-FieldMask': mode == DirectionsTravelMode.transit
-                  ? transitFieldMask
-                  : baseFieldMask,
-            },
-            body: jsonEncode(
-              _requestBody(
-                origin: origin,
-                destination: destination,
-                mode: mode,
-                departureTime: departureTime,
-              ),
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.post(
+          http_json.resolveApiPath(baseUrl, '/directions/v2:computeRoutes'),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': key,
+            'X-Goog-FieldMask': mode == DirectionsTravelMode.transit
+                ? transitFieldMask
+                : baseFieldMask,
+          },
+          body: jsonEncode(
+            _requestBody(
+              origin: origin,
+              destination: destination,
+              mode: mode,
+              departureTime: departureTime,
             ),
-          )
-          .timeout(timeout);
+          ),
+        ),
+        timeout: timeout,
+        onErrorResponse: (response) =>
+            GoogleDirectionsException(_errorMessage(response)),
+      );
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw GoogleDirectionsException(_errorMessage(response));
-      }
-
-      return _routeFromResponse(jsonDecode(response.body), mode: mode);
+      return _routeFromResponse(decoded, mode: mode);
     } on GoogleDirectionsException {
       rethrow;
     } on TimeoutException {
@@ -121,13 +121,6 @@ class GoogleDirectionsClient implements DirectionsClient {
   @override
   void close() {
     if (_ownsClient) _httpClient.close();
-  }
-
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root$path');
   }
 }
 

@@ -231,9 +231,7 @@ class TransitModeController {
           TransitRouteMode.walk => DirectionsTravelMode.walk,
           TransitRouteMode.drive => DirectionsTravelMode.drive,
         },
-        departureTime: mode == TransitRouteMode.transit
-            ? _currentTime()
-            : null,
+        departureTime: mode == TransitRouteMode.transit ? _currentTime() : null,
       );
 
       final upgraded = buildDirectionsRouteOverlay(

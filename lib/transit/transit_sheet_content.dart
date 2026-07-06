@@ -675,7 +675,8 @@ class _TransitIdleContentGenerator {
       subtitle: cityLabel == null
           ? 'Live departures'
           : 'Live departures · $cityLabel',
-      query: 'Next departures from the closest transit stop to my current '
+      query:
+          'Next departures from the closest transit stop to my current '
           'location',
       icon: Icons.departure_board_rounded,
       tint: const Color(0x1F0091D2),
@@ -688,7 +689,8 @@ class _TransitIdleContentGenerator {
       actionKey: 'global_reach',
       title: 'Where can I go in 30 minutes?',
       subtitle: cityLabel == null ? 'Trip ideas' : 'Trip ideas · $cityLabel',
-      query: 'Show the best places I can reach by transit in about 30 '
+      query:
+          'Show the best places I can reach by transit in about 30 '
           'minutes from my current location, with route options',
       icon: Icons.alt_route_rounded,
       tint: const Color(0x1FED1C24),
@@ -703,7 +705,8 @@ class _TransitIdleContentGenerator {
       subtitle: cityLabel == null
           ? 'Service status'
           : 'Service status · $cityLabel',
-      query: 'Are there any transit delays or disruptions near my current '
+      query:
+          'Are there any transit delays or disruptions near my current '
           'location right now?',
       icon: Icons.warning_amber_rounded,
       tint: const Color(0x24E8920B),

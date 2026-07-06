@@ -5,6 +5,7 @@ import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -81,31 +82,30 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
     }
 
     try {
-      final response = await _httpClient
-          .post(
-            _uri('/directions/v2:computeRoutes'),
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Goog-Api-Key': key,
-              'X-Goog-FieldMask': defaultFieldMask,
-            },
-            body: jsonEncode(
-              _requestBody(
-                origin: origin,
-                destination: destination,
-                departureTime: departureTime,
-                routingPreference: routingPreference,
-              ),
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.post(
+          http_json.resolveApiPath(baseUrl, '/directions/v2:computeRoutes'),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': key,
+            'X-Goog-FieldMask': defaultFieldMask,
+          },
+          body: jsonEncode(
+            _requestBody(
+              origin: origin,
+              destination: destination,
+              departureTime: departureTime,
+              routingPreference: routingPreference,
             ),
-          )
-          .timeout(timeout);
-
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw GoogleRoutesTransitException(_errorMessage(response));
-      }
+          ),
+        ),
+        timeout: timeout,
+        onErrorResponse: (response) =>
+            GoogleRoutesTransitException(_errorMessage(response)),
+      );
 
       return _journeyFromResponse(
-        jsonDecode(response.body),
+        decoded,
         originName: originName,
         destinationName: destinationName,
         fallbackDeparture: departureTime,
@@ -130,13 +130,6 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
   @override
   void close() {
     if (_ownsClient) _httpClient.close();
-  }
-
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root$path');
   }
 }
 

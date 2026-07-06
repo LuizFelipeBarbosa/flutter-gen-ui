@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/places/place_result.dart';
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -187,23 +188,19 @@ class GooglePlacesClient {
     }
 
     try {
-      final response = await _httpClient
-          .post(
-            _uri(path),
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Goog-Api-Key': key,
-              'X-Goog-FieldMask': fieldMask,
-            },
-            body: jsonEncode(body),
-          )
-          .timeout(timeout);
-
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw PlacesException(_errorMessage(response));
-      }
-
-      final decoded = jsonDecode(_responseBody(response));
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.post(
+          _uri(path),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': key,
+            'X-Goog-FieldMask': fieldMask,
+          },
+          body: jsonEncode(body),
+        ),
+        timeout: timeout,
+        onErrorResponse: (response) => PlacesException(_errorMessage(response)),
+      );
       final places = json_util.strictMapList(json_util.map(decoded)['places']);
       return [for (final place in places) PlaceResult.fromJson(place)];
     } on PlacesException {
@@ -217,12 +214,7 @@ class GooglePlacesClient {
     }
   }
 
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root/v1/$path');
-  }
+  Uri _uri(String path) => http_json.resolveApiPath(baseUrl, '/v1/$path');
 }
 
 void _validateMaxResultCount(int value) {
@@ -269,15 +261,8 @@ List<String>? _nonEmptyList(List<String> values) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
-String _responseBody(http.Response response) {
-  return utf8
-      .decode(response.bodyBytes)
-      .replaceFirst(RegExp(r'^\uFEFF'), '')
-      .trim();
-}
-
 String _errorMessage(http.Response response) {
-  final body = _responseBody(response);
+  final body = http_json.responseBody(response);
   if (body.isEmpty) {
     return 'Google Places HTTP ${response.statusCode}';
   }

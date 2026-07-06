@@ -322,14 +322,16 @@ DateTime? _utcDateTime(Object? value) {
   if (text.isEmpty) return null;
   final parsed = DateTime.tryParse(text);
   if (parsed == null) return null;
-  return parsed.isUtc ? parsed : DateTime.utc(
-    parsed.year,
-    parsed.month,
-    parsed.day,
-    parsed.hour,
-    parsed.minute,
-    parsed.second,
-  );
+  return parsed.isUtc
+      ? parsed
+      : DateTime.utc(
+          parsed.year,
+          parsed.month,
+          parsed.day,
+          parsed.hour,
+          parsed.minute,
+          parsed.second,
+        );
 }
 
 /// Parses a timestamp only when it pins its own zone (a trailing `Z` or a

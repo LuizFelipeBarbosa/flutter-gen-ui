@@ -313,8 +313,7 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
                     index: index,
                     selectedMode:
                         _modeFor(index, segment) ?? TransitRouteMode.walk,
-                    onModeSelected: (mode) =>
-                        _handleModeSelected(index, mode),
+                    onModeSelected: (mode) => _handleModeSelected(index, mode),
                   );
                 } else {
                   page = _NotePage(segment: segment);
