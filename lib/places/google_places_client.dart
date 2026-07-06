@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/places/place_result.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 enum NearbyRankPreference { popularity, distance }
@@ -203,7 +204,7 @@ class GooglePlacesClient {
       }
 
       final decoded = jsonDecode(_responseBody(response));
-      final places = _mapList(_map(decoded)['places']);
+      final places = json_util.strictMapList(json_util.map(decoded)['places']);
       return [for (final place in places) PlaceResult.fromJson(place)];
     } on PlacesException {
       rethrow;
@@ -282,35 +283,15 @@ String _errorMessage(http.Response response) {
   }
 
   try {
-    final data = _map(jsonDecode(body));
-    final error = _map(data['error']);
-    final message = _string(error['message']) ?? _string(data['message']);
+    final data = json_util.map(jsonDecode(body));
+    final error = json_util.map(data['error']);
+    final message =
+        json_util.nullableTrimmedString(error['message']) ??
+        json_util.nullableTrimmedString(data['message']);
     if (message != null) return message;
   } on FormatException {
     return 'Google Places HTTP ${response.statusCode}';
   }
 
   return 'Google Places HTTP ${response.statusCode}';
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-List<Map<String, Object?>> _mapList(Object? value) {
-  if (value is! List) return const [];
-
-  return [
-    for (final item in value)
-      if (item is Map) _map(item),
-  ];
-}
-
-String? _string(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
 }

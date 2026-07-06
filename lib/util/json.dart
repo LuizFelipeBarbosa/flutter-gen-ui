@@ -17,6 +17,16 @@ List<JsonObject> mapList(Object? value) {
   ];
 }
 
+/// Like [mapList], but a bare map is not wrapped into a single-element list.
+List<JsonObject> strictMapList(Object? value) {
+  if (value is! List) return const [];
+
+  return [
+    for (final item in value)
+      if (item is Map) map(item),
+  ];
+}
+
 String string(Object? value, [String fallback = '']) {
   if (value == null) return fallback;
   final text = value.toString();
