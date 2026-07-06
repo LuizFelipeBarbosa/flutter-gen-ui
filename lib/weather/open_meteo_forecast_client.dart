@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 /// Error thrown when an Open-Meteo forecast request fails.
@@ -103,15 +104,17 @@ class OpenMeteoForecastClient {
       }
 
       final decoded = jsonDecode(_responseBody(response));
-      final data = _map(decoded);
-      final current = _map(data['current']);
+      final data = json_util.map(decoded);
+      final current = json_util.map(data['current']);
 
       return WeatherSnapshot(
         fetchedAt: _now(),
-        temperatureC: _nullableDouble(current['temperature_2m']),
-        weatherCode: _nullableInt(current['weather_code']),
-        timezone: _nullableString(data['timezone']),
-        utcOffsetSeconds: _nullableInt(data['utc_offset_seconds']),
+        temperatureC: json_util.nullableDouble(current['temperature_2m']),
+        weatherCode: json_util.strictNullableInteger(current['weather_code']),
+        timezone: json_util.nullableTrimmedString(data['timezone']),
+        utcOffsetSeconds: json_util.strictNullableInteger(
+          data['utc_offset_seconds'],
+        ),
       );
     } on WeatherException {
       rethrow;
@@ -160,31 +163,4 @@ String _responseBody(http.Response response) {
       .decode(response.bodyBytes)
       .replaceFirst(RegExp(r'^\uFEFF'), '')
       .trim();
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-String? _nullableString(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
-double? _nullableDouble(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
-int? _nullableInt(Object? value) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value);
-  return null;
 }
