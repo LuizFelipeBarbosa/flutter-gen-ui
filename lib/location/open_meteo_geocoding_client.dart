@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -127,25 +127,25 @@ class OpenMeteoGeocodingClient {
     final trimmedQuery = query.trim();
     if (trimmedQuery.isEmpty) return const [];
 
-    final uri = _uri('/v1/search').replace(
-      queryParameters: {
-        'name': trimmedQuery,
-        'count': '$count',
-        'language': language,
-        'format': 'json',
-      },
-    );
+    final uri = http_json
+        .resolveApiPath(baseUrl, '/v1/search')
+        .replace(
+          queryParameters: {
+            'name': trimmedQuery,
+            'count': '$count',
+            'language': language,
+            'format': 'json',
+          },
+        );
 
     try {
-      final response = await _httpClient.get(uri).timeout(timeout);
-
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw GeocodingException(
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.get(uri),
+        timeout: timeout,
+        onErrorResponse: (response) => GeocodingException(
           'Open-Meteo geocoding HTTP ${response.statusCode}',
-        );
-      }
-
-      final decoded = jsonDecode(_responseBody(response));
+        ),
+      );
       final results = json_util.strictMapList(
         json_util.map(decoded)['results'],
       );
@@ -175,18 +175,4 @@ class OpenMeteoGeocodingClient {
   void close() {
     if (_ownsHttpClient) _httpClient.close();
   }
-
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root$path');
-  }
-}
-
-String _responseBody(http.Response response) {
-  return utf8
-      .decode(response.bodyBytes)
-      .replaceFirst(RegExp(r'^\uFEFF'), '')
-      .trim();
 }

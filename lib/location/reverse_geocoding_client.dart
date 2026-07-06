@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -69,21 +69,26 @@ class ReverseGeocodingClient {
     required double latitude,
     required double longitude,
   }) async {
-    final uri = _uri('/data/reverse-geocode-client').replace(
-      queryParameters: {
-        'latitude': '$latitude',
-        'longitude': '$longitude',
-        'localityLanguage': 'en',
-      },
-    );
+    final uri = http_json
+        .resolveApiPath(baseUrl, '/data/reverse-geocode-client')
+        .replace(
+          queryParameters: {
+            'latitude': '$latitude',
+            'longitude': '$longitude',
+            'localityLanguage': 'en',
+          },
+        );
 
     try {
-      final response = await _httpClient.get(uri).timeout(timeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
-      }
-
-      final decoded = jsonDecode(_responseBody(response));
+      // The non-2xx exception is swallowed by the on-Object handler below:
+      // this client reports null on any failure rather than throwing.
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.get(uri),
+        timeout: timeout,
+        onErrorResponse: (response) => http.ClientException(
+          'Reverse geocoding HTTP ${response.statusCode}',
+        ),
+      );
       final data = json_util.map(decoded);
       return ReverseGeocodedPlace(
         city: json_util.nullableTrimmedString(data['city']),
@@ -103,20 +108,6 @@ class ReverseGeocodingClient {
   void close() {
     if (_ownsHttpClient) _httpClient.close();
   }
-
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root$path');
-  }
-}
-
-String _responseBody(http.Response response) {
-  return utf8
-      .decode(response.bodyBytes)
-      .replaceFirst(RegExp(r'^\uFEFF'), '')
-      .trim();
 }
 
 String? _nonEmpty(String? value) {

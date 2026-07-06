@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
+import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
@@ -85,25 +85,24 @@ class OpenMeteoForecastClient {
     required double latitude,
     required double longitude,
   }) async {
-    final uri = _uri('/v1/forecast').replace(
-      queryParameters: {
-        'latitude': '$latitude',
-        'longitude': '$longitude',
-        'current': 'temperature_2m,weather_code',
-        'timezone': 'auto',
-      },
-    );
+    final uri = http_json
+        .resolveApiPath(baseUrl, '/v1/forecast')
+        .replace(
+          queryParameters: {
+            'latitude': '$latitude',
+            'longitude': '$longitude',
+            'current': 'temperature_2m,weather_code',
+            'timezone': 'auto',
+          },
+        );
 
     try {
-      final response = await _httpClient.get(uri).timeout(timeout);
-
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw WeatherException(
-          'Open-Meteo HTTP ${response.statusCode}',
-        );
-      }
-
-      final decoded = jsonDecode(_responseBody(response));
+      final decoded = await http_json.fetchJson(
+        send: () => _httpClient.get(uri),
+        timeout: timeout,
+        onErrorResponse: (response) =>
+            WeatherException('Open-Meteo HTTP ${response.statusCode}'),
+      );
       final data = json_util.map(decoded);
       final current = json_util.map(data['current']);
 
@@ -131,13 +130,6 @@ class OpenMeteoForecastClient {
   void close() {
     if (_ownsHttpClient) _httpClient.close();
   }
-
-  Uri _uri(String path) {
-    final root = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    return Uri.parse('$root$path');
-  }
 }
 
 String? _weatherLabel(int? code) {
@@ -156,11 +148,4 @@ String? _weatherLabel(int? code) {
     95 || 96 || 97 || 98 || 99 => 'thunderstorm',
     _ => null,
   };
-}
-
-String _responseBody(http.Response response) {
-  return utf8
-      .decode(response.bodyBytes)
-      .replaceFirst(RegExp(r'^\uFEFF'), '')
-      .trim();
 }
