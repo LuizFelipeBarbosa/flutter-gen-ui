@@ -177,22 +177,31 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       unawaited(_locationController.startTracking());
     }
     // Selecting a journey frames its route; follow mode would fight that.
-    _transitController.routeOverlay.addListener(_disableFollowOnRouteOverlay);
-    _transitController.routeOverlay.addListener(_syncActiveRouteOverlay);
-    _directionsController
-      ..addListener(_syncActiveRouteOverlay)
-      ..routeOverlay.addListener(_syncActiveRouteOverlay);
+    _listen(_transitController.routeOverlay, _disableFollowOnRouteOverlay);
+    _listen(_transitController.routeOverlay, _syncActiveRouteOverlay);
+    _listen(_directionsController, _syncActiveRouteOverlay);
+    _listen(_directionsController.routeOverlay, _syncActiveRouteOverlay);
     _syncActiveRouteOverlay();
-    _itineraryController
-      ..addListener(_persistItinerary)
-      ..addListener(_syncSavedItineraryMarkers);
-    _mode.addListener(_syncExploreActive);
-    _cityController.addListener(_persistExploreContext);
-    _preferencesController.addListener(_persistExploreContext);
-    _gameProgressController.addListener(_persistGameProgress);
+    _listen(_itineraryController, _persistItinerary);
+    _listen(_itineraryController, _syncSavedItineraryMarkers);
+    _listen(_mode, _syncExploreActive);
+    _listen(_cityController, _persistExploreContext);
+    _listen(_preferencesController, _persistExploreContext);
+    _listen(_gameProgressController, _persistGameProgress);
     unawaited(_loadItinerary());
     unawaited(_loadExploreState());
   }
+
+  /// Subscribes [listener] and records the pair for removal in [dispose],
+  /// so the add and remove lists cannot drift apart. Listeners that are
+  /// added or removed mid-lifecycle (e.g. `_defaultCityFromLocation`) stay
+  /// hand-managed.
+  void _listen(Listenable listenable, VoidCallback listener) {
+    listenable.addListener(listener);
+    _listenerRemovers.add(() => listenable.removeListener(listener));
+  }
+
+  final List<void Function()> _listenerRemovers = [];
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -224,19 +233,10 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _transitController.routeOverlay
-      ..removeListener(_disableFollowOnRouteOverlay)
-      ..removeListener(_syncActiveRouteOverlay);
-    _directionsController
-      ..removeListener(_syncActiveRouteOverlay)
-      ..routeOverlay.removeListener(_syncActiveRouteOverlay);
-    _itineraryController
-      ..removeListener(_persistItinerary)
-      ..removeListener(_syncSavedItineraryMarkers);
-    _mode.removeListener(_syncExploreActive);
-    _cityController.removeListener(_persistExploreContext);
-    _preferencesController.removeListener(_persistExploreContext);
-    _gameProgressController.removeListener(_persistGameProgress);
+    for (final removeListener in _listenerRemovers.reversed) {
+      removeListener();
+    }
+    _listenerRemovers.clear();
     _locationController.removeListener(_defaultCityFromLocation);
     _transitController.dispose();
     _exploreController.dispose();
@@ -276,12 +276,18 @@ class _BayHopShellPageState extends State<BayHopShellPage>
 
   void _persistItinerary() {
     if (_isLoadingItinerary) return;
+    _persistGuarded(
+      'itinerary',
+      _itineraryStore.save(_itineraryController.value),
+    );
+  }
+
+  /// Fire-and-forget [save], logging failures — persistence must never take
+  /// down the shell.
+  void _persistGuarded(String what, Future<void> save) {
     unawaited(
-      _itineraryStore.save(_itineraryController.value).catchError((
-        Object error,
-        StackTrace stackTrace,
-      ) {
-        debugPrint('Failed to save itinerary: $error');
+      save.catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Failed to save $what: $error');
         debugPrintStack(stackTrace: stackTrace);
       }),
     );
@@ -321,32 +327,23 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   void _persistExploreContext() {
     if (_isLoadingExploreState) return;
     final city = _cityController.value;
-    unawaited(
-      _exploreContextStore
-          .save(
-            StoredExploreContext(
-              // Approximate cities are re-derived from location each launch.
-              city: (city?.isApproximate ?? false) ? null : city,
-              preferences: _preferencesController.value,
-            ),
-          )
-          .catchError((Object error, StackTrace stackTrace) {
-            debugPrint('Failed to save explore context: $error');
-            debugPrintStack(stackTrace: stackTrace);
-          }),
+    _persistGuarded(
+      'explore context',
+      _exploreContextStore.save(
+        StoredExploreContext(
+          // Approximate cities are re-derived from location each launch.
+          city: (city?.isApproximate ?? false) ? null : city,
+          preferences: _preferencesController.value,
+        ),
+      ),
     );
   }
 
   void _persistGameProgress() {
     if (_isLoadingExploreState) return;
-    unawaited(
-      _gameProgressStore.save(_gameProgressController.value).catchError((
-        Object error,
-        StackTrace stackTrace,
-      ) {
-        debugPrint('Failed to save game progress: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      }),
+    _persistGuarded(
+      'game progress',
+      _gameProgressStore.save(_gameProgressController.value),
     );
   }
 
