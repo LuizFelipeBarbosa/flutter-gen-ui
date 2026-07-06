@@ -3,6 +3,9 @@ import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
+import 'package:bayhop/transit/saved_itinerary_transit_plan.dart';
+
+export 'package:bayhop/transit/saved_itinerary_transit_plan.dart';
 
 /// Beyond this distance the user's current location is not a useful transit
 /// origin (they are planning a remote city), so the plan starts at the first
@@ -44,107 +47,18 @@ class SavedItineraryTransitPlanner {
 
     final segments = <SavedItineraryTransitSegment>[];
     final notes = <String>[];
-    // The running departure baseline. When a segment cannot be timed the
-    // baseline simply stops advancing instead of starving later segments:
-    // they are still routed with real Google data for their requested
-    // departure, and a note flags the linkage as an earliest estimate.
-    var nextDeparture = departureTime;
-    var baselineApproximate = false;
-    var plannedFromApproximateBaseline = false;
+    final baseline = _PlanBaseline(departureTime);
 
-    if (currentLocation == null) {
-      notes.add(
-        'Current location is unavailable, so the first saved stop is the '
-        'starting point.',
-      );
-    } else {
-      final firstStop = stops.first;
-      final destination = _coordinateFor(firstStop);
-      if (destination == null) {
-        segments.add(
-          SavedItineraryTransitSegment.unavailable(
-            fromName: 'Current location',
-            toName: firstStop.title,
-            requestedDepartureTime: nextDeparture,
-            origin: currentLocation,
-            note:
-                'Missing coordinates for ${firstStop.title}; no '
-                'data-backed transit time is available.',
-          ),
-        );
-        baselineApproximate = true;
-      } else if (distanceMetersBetween(currentLocation, destination) >
-          _maxCurrentLocationOriginMeters) {
-        final distanceLabel = formatDistanceMeters(
-          distanceMetersBetween(currentLocation, destination),
-        );
-        notes.add(
-          'Current location is $distanceLabel from ${firstStop.title}, so '
-          'the plan starts at the first saved stop.',
-        );
-      } else {
-        final segment = await _planSegment(
-          fromName: 'Current location',
-          toName: firstStop.title,
-          origin: currentLocation,
-          destination: destination,
-          departureTime: nextDeparture,
-        );
-        segments.add(segment);
-        final departureAfter = _nextDepartureAfterTravel(
-          segment,
-          nextDeparture,
-        );
-        if (departureAfter == null) {
-          baselineApproximate = true;
-        } else {
-          nextDeparture = departureAfter;
-        }
-      }
-    }
+    await _planCurrentLocationLeg(
+      currentLocation: currentLocation,
+      firstStop: stops.first,
+      segments: segments,
+      notes: notes,
+      baseline: baseline,
+    );
+    await _planStopChain(stops: stops, segments: segments, baseline: baseline);
 
-    for (var index = 0; index < stops.length - 1; index++) {
-      final fromStop = stops[index];
-      final toStop = stops[index + 1];
-      nextDeparture = nextDeparture.add(
-        Duration(minutes: fromStop.durationMinutes),
-      );
-
-      final origin = _coordinateFor(fromStop);
-      final destination = _coordinateFor(toStop);
-      if (origin == null || destination == null) {
-        segments.add(
-          SavedItineraryTransitSegment.unavailable(
-            fromName: fromStop.title,
-            toName: toStop.title,
-            requestedDepartureTime: nextDeparture,
-            origin: origin,
-            destination: destination,
-            note: _missingCoordinateNote(fromStop, toStop),
-          ),
-        );
-        baselineApproximate = true;
-        continue;
-      }
-
-      if (baselineApproximate) plannedFromApproximateBaseline = true;
-      final segment = await _planSegment(
-        fromName: fromStop.title,
-        toName: toStop.title,
-        origin: origin,
-        destination: destination,
-        departureTime: nextDeparture,
-      );
-      segments.add(segment);
-      final departureAfter = _nextDepartureAfterTravel(segment, nextDeparture);
-      if (departureAfter == null) {
-        baselineApproximate = true;
-      } else {
-        nextDeparture = departureAfter;
-      }
-    }
-
-    if (plannedFromApproximateBaseline) {
+    if (baseline.plannedFromApproximate) {
       notes.add(
         'An earlier segment could not be timed, so later departures are '
         'earliest estimates based on the requested departure shown for each '
@@ -170,6 +84,103 @@ class SavedItineraryTransitPlanner {
       segments: segments,
       notes: notes,
     );
+  }
+
+  /// Plans the current-location -> first-stop leg, or records why the plan
+  /// starts at the first saved stop instead.
+  Future<void> _planCurrentLocationLeg({
+    required LocationCoordinate? currentLocation,
+    required ItineraryStop firstStop,
+    required List<SavedItineraryTransitSegment> segments,
+    required List<String> notes,
+    required _PlanBaseline baseline,
+  }) async {
+    if (currentLocation == null) {
+      notes.add(
+        'Current location is unavailable, so the first saved stop is the '
+        'starting point.',
+      );
+      return;
+    }
+
+    final destination = _coordinateFor(firstStop);
+    if (destination == null) {
+      segments.add(
+        SavedItineraryTransitSegment.unavailable(
+          fromName: 'Current location',
+          toName: firstStop.title,
+          requestedDepartureTime: baseline.nextDeparture,
+          origin: currentLocation,
+          note:
+              'Missing coordinates for ${firstStop.title}; no '
+              'data-backed transit time is available.',
+        ),
+      );
+      baseline.approximate = true;
+    } else if (distanceMetersBetween(currentLocation, destination) >
+        _maxCurrentLocationOriginMeters) {
+      final distanceLabel = formatDistanceMeters(
+        distanceMetersBetween(currentLocation, destination),
+      );
+      notes.add(
+        'Current location is $distanceLabel from ${firstStop.title}, so '
+        'the plan starts at the first saved stop.',
+      );
+    } else {
+      final segment = await _planSegment(
+        fromName: 'Current location',
+        toName: firstStop.title,
+        origin: currentLocation,
+        destination: destination,
+        departureTime: baseline.nextDeparture,
+      );
+      segments.add(segment);
+      baseline.advanceAfter(segment);
+    }
+  }
+
+  /// Plans each saved stop-to-stop hop, advancing the departure baseline by
+  /// the visit duration at each origin stop.
+  Future<void> _planStopChain({
+    required List<ItineraryStop> stops,
+    required List<SavedItineraryTransitSegment> segments,
+    required _PlanBaseline baseline,
+  }) async {
+    for (var index = 0; index < stops.length - 1; index++) {
+      final fromStop = stops[index];
+      final toStop = stops[index + 1];
+      baseline.nextDeparture = baseline.nextDeparture.add(
+        Duration(minutes: fromStop.durationMinutes),
+      );
+
+      final origin = _coordinateFor(fromStop);
+      final destination = _coordinateFor(toStop);
+      if (origin == null || destination == null) {
+        segments.add(
+          SavedItineraryTransitSegment.unavailable(
+            fromName: fromStop.title,
+            toName: toStop.title,
+            requestedDepartureTime: baseline.nextDeparture,
+            origin: origin,
+            destination: destination,
+            note: _missingCoordinateNote(fromStop, toStop),
+          ),
+        );
+        baseline.approximate = true;
+        continue;
+      }
+
+      if (baseline.approximate) baseline.plannedFromApproximate = true;
+      final segment = await _planSegment(
+        fromName: fromStop.title,
+        toName: toStop.title,
+        origin: origin,
+        destination: destination,
+        departureTime: baseline.nextDeparture,
+      );
+      segments.add(segment);
+      baseline.advanceAfter(segment);
+    }
   }
 
   Future<SavedItineraryTransitSegment> _planSegment({
@@ -314,222 +325,35 @@ class SavedItineraryTransitPlanner {
   }
 }
 
+/// The running departure baseline. When a segment cannot be timed the
+/// baseline simply stops advancing instead of starving later segments:
+/// they are still routed with real Google data for their requested
+/// departure, and a note flags the linkage as an earliest estimate.
+class _PlanBaseline {
+  _PlanBaseline(this.nextDeparture);
+
+  DateTime nextDeparture;
+  bool approximate = false;
+  bool plannedFromApproximate = false;
+
+  /// Advances past [segment]'s travel time, or marks the baseline
+  /// approximate when the segment carries no usable timing.
+  void advanceAfter(SavedItineraryTransitSegment segment) {
+    final departureAfter = _nextDepartureAfterTravel(segment, nextDeparture);
+    if (departureAfter == null) {
+      approximate = true;
+    } else {
+      nextDeparture = departureAfter;
+    }
+  }
+}
+
 bool _hasUsableTiming(GoogleRoutesTransitJourney journey) {
   if (journey.durationMinutes <= 0) return false;
   if (journey.departClock == '--:--' || journey.arriveClock == '--:--') {
     return false;
   }
   return journey.legs.any((leg) => leg.durationMinutes > 0);
-}
-
-enum SavedItineraryTransitPlanStatus { available, partial, unavailable }
-
-class SavedItineraryTransitPlan {
-  const SavedItineraryTransitPlan({
-    required this.status,
-    required this.segments,
-    this.notes = const [],
-  });
-
-  final SavedItineraryTransitPlanStatus status;
-  final List<SavedItineraryTransitSegment> segments;
-  final List<String> notes;
-
-  bool get available => status == SavedItineraryTransitPlanStatus.available;
-  bool get hasAvailableSegments {
-    return segments.any((segment) => segment.available);
-  }
-
-  /// Whether any hop gives the user a route to select — a transit journey or
-  /// walk/drive options. Gates whether a TransitItinerary is rendered at all.
-  bool get hasRenderableSegments {
-    return segments.any((segment) => segment.renderable);
-  }
-
-  /// The ready-to-render TransitItinerary component payload: the model is
-  /// instructed to copy this JSON verbatim as one component, so every
-  /// stop-to-stop hop becomes one page of the itinerary pager card.
-  Map<String, Object?> toStructuredJson() {
-    return {
-      'component': 'TransitItinerary',
-      'segments': _structuredSegments(),
-    };
-  }
-
-  String toPromptContext() {
-    final buffer = StringBuffer(
-      'Saved itinerary transit planner status: ${status.name}. ',
-    );
-    if (notes.isNotEmpty) buffer.write('Notes: ${notes.join(' ')} ');
-    if (segments.isEmpty) return buffer.toString().trim();
-
-    buffer.write('Segments: ');
-    for (var index = 0; index < segments.length; index++) {
-      if (index > 0) buffer.write(' ');
-      buffer.write('${index + 1}. ${segments[index].toPromptFacts()}');
-    }
-    return buffer.toString().trim();
-  }
-
-  List<Map<String, Object?>> _structuredSegments() {
-    final firstAvailableIndex = segments.indexWhere(
-      (segment) => segment.available,
-    );
-
-    return [
-      for (var index = 0; index < segments.length; index++)
-        segments[index].toStructuredJson(
-          index: index + 1,
-          recommended: index == firstAvailableIndex,
-        ),
-    ];
-  }
-}
-
-/// A data-backed walk or drive time for a hop with no usable transit route.
-/// Clocks are computed from the hop's requested departure — the Routes API
-/// does not accept a departure time for WALK or DRIVE.
-class SavedItineraryModeOption {
-  const SavedItineraryModeOption({
-    required this.minutes,
-    required this.distanceMeters,
-    required this.departClock,
-    required this.arriveClock,
-  });
-
-  final int minutes;
-  final int distanceMeters;
-  final String departClock;
-  final String arriveClock;
-
-  Map<String, Object?> toJson() {
-    return {
-      'mins': minutes,
-      if (distanceMeters > 0) 'distanceMeters': distanceMeters,
-      'depart': departClock,
-      'arrive': arriveClock,
-    };
-  }
-
-  String toPromptFacts(String modeLabel) {
-    return '$modeLabel $minutes min (depart $departClock, '
-        'arrive $arriveClock)';
-  }
-}
-
-class SavedItineraryTransitSegment {
-  const SavedItineraryTransitSegment.available({
-    required this.fromName,
-    required this.toName,
-    required this.journey,
-    this.requestedDepartureTime,
-    this.origin,
-    this.destination,
-  }) : note = null,
-       walkOption = null,
-       driveOption = null;
-
-  const SavedItineraryTransitSegment.unavailable({
-    required this.fromName,
-    required this.toName,
-    required this.note,
-    this.requestedDepartureTime,
-    this.origin,
-    this.destination,
-  }) : journey = null,
-       walkOption = null,
-       driveOption = null;
-
-  const SavedItineraryTransitSegment.alternatives({
-    required this.fromName,
-    required this.toName,
-    required this.note,
-    this.walkOption,
-    this.driveOption,
-    this.requestedDepartureTime,
-    this.origin,
-    this.destination,
-  }) : journey = null;
-
-  final String fromName;
-  final String toName;
-  final DateTime? requestedDepartureTime;
-  final GoogleRoutesTransitJourney? journey;
-  final SavedItineraryModeOption? walkOption;
-  final SavedItineraryModeOption? driveOption;
-  final LocationCoordinate? origin;
-  final LocationCoordinate? destination;
-  final String? note;
-
-  bool get available => journey != null;
-  bool get hasModeOptions => walkOption != null || driveOption != null;
-
-  /// Whether this hop gives the user a route to select — a transit journey
-  /// or at least one walk/drive option.
-  bool get renderable => available || hasModeOptions;
-
-  Map<String, Object?> toStructuredJson({
-    required int index,
-    required bool recommended,
-  }) {
-    final segment = {
-      'index': index,
-      'status': available
-          ? 'available'
-          : hasModeOptions
-          ? 'alternatives'
-          : 'unavailable',
-      'from': fromName,
-      'to': toName,
-      'fromLat': _roundCoordinate(origin?.latitude),
-      'fromLng': _roundCoordinate(origin?.longitude),
-      'toLat': _roundCoordinate(destination?.latitude),
-      'toLng': _roundCoordinate(destination?.longitude),
-      'requestedDeparture': requestedDepartureTime == null
-          ? null
-          : _formatDateTime(requestedDepartureTime!),
-    };
-
-    final journey = this.journey;
-    if (journey == null) {
-      return {
-        ...segment,
-        'walk': walkOption?.toJson(),
-        'drive': driveOption?.toJson(),
-        'note': note,
-      }..removeWhere((_, value) => value == null || value == '');
-    }
-
-    return {
-      ...segment,
-      'journey': journey.toTransitJourneyJson(
-        recommended: recommended,
-        tag: '',
-      ),
-    }..removeWhere((_, value) => value == null || value == '');
-  }
-
-  String toPromptFacts() {
-    final routeLabel = '$fromName to $toName';
-    final plannedAt = requestedDepartureTime == null
-        ? ''
-        : ' requested departure ${_formatDateTime(requestedDepartureTime!)}.';
-    final journey = this.journey;
-    if (journey == null) {
-      if (hasModeOptions) {
-        final options = [
-          if (walkOption case final walk?) walk.toPromptFacts('walk'),
-          if (driveOption case final drive?) drive.toPromptFacts('drive'),
-        ].join(' or ');
-        return '$routeLabel has no transit route; data-backed options: '
-                '$options.$plannedAt'
-            .trim();
-      }
-      return '$routeLabel unavailable.$plannedAt ${note ?? ''}'.trim();
-    }
-
-    return '${journey.toPromptFacts(label: routeLabel)}$plannedAt';
-  }
 }
 
 LocationCoordinate? _coordinateFor(ItineraryStop stop) {
@@ -575,22 +399,6 @@ DateTime? _nextDepartureAfterTravel(
 String _clockOf(DateTime value) {
   final local = value.isUtc ? value.toLocal() : value;
   return '${local.hour}:${local.minute.toString().padLeft(2, '0')}';
-}
-
-/// 5 decimals ≈ 1 m — plenty for route endpoints, and keeps the
-/// LLM-copied JSON compact.
-double? _roundCoordinate(double? value) {
-  if (value == null) return null;
-  return double.parse(value.toStringAsFixed(5));
-}
-
-String _formatDateTime(DateTime value) {
-  final local = value.isUtc ? value.toLocal() : value;
-  final hour = local.hour.toString().padLeft(2, '0');
-  final minute = local.minute.toString().padLeft(2, '0');
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${local.month.toString().padLeft(2, '0')}-'
-      '${local.day.toString().padLeft(2, '0')} $hour:$minute';
 }
 
 const _plannerUnavailableNote =
