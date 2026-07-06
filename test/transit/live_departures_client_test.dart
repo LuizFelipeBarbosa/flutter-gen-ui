@@ -824,7 +824,14 @@ void main() {
               }
               return _jsonResponse({
                 'stops': [
-                  {'onestop_id': 's-match', 'stop_name': 'Union Square'},
+                  {
+                    'onestop_id': 's-match',
+                    'stop_name': 'Union Square',
+                    'geometry': {
+                      'type': 'Point',
+                      'coordinates': [-122.11, 37.11],
+                    },
+                  },
                 ],
               });
             }
@@ -875,6 +882,55 @@ void main() {
         expect(radiusUrl, isNotNull);
         expect(searchUrl.queryParameters['search'], 'Union Square');
         expect(board.station, 'Union Square');
+      },
+    );
+
+    test(
+      'search fallback rejects a same-named stop in another city',
+      () async {
+        final client = LiveDeparturesClient(
+          transitlandApiKey: 'test-tl-key',
+          now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/api/v2/rest/stops') {
+              if (request.url.queryParameters.containsKey('lat')) {
+                return _jsonResponse({'stops': <Object?>[]});
+              }
+              // The text search matches by name only — this Union Square is
+              // in New York, ~4,000 km from the requested SF coordinates.
+              return _jsonResponse({
+                'stops': [
+                  {
+                    'onestop_id': 's-nyc',
+                    'stop_name': 'Union Square',
+                    'geometry': {
+                      'type': 'Point',
+                      'coordinates': [-73.9904, 40.7359],
+                    },
+                  },
+                ],
+              });
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        await expectLater(
+          client.fetch(
+            const LiveDeparturesRequest.global(
+              stopName: 'Union Square',
+              lat: 37.788,
+              lng: -122.4075,
+            ),
+          ),
+          throwsA(
+            isA<LiveDeparturesException>().having(
+              (error) => error.message,
+              'message',
+              contains('No transit stops found matching "Union Square"'),
+            ),
+          ),
+        );
       },
     );
 

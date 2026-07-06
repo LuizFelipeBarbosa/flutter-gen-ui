@@ -205,6 +205,61 @@ void main() {
       final groups = selectTransitlandStopGroups(stops, maxGroups: 2);
       expect(groups, hasLength(2));
     });
+
+    test(
+      'maxDistanceMeters drops far-away and coordinate-less stops',
+      () {
+        final stops = [
+          const TransitlandStop(
+            key: 'sf',
+            name: 'Union Square',
+            lat: 37.788,
+            lng: -122.4075,
+          ),
+          const TransitlandStop(
+            key: 'nyc',
+            name: 'Union Square',
+            lat: 40.7359,
+            lng: -73.9904,
+          ),
+          const TransitlandStop(key: 'no-geo', name: 'Union Square'),
+        ];
+
+        final groups = selectTransitlandStopGroups(
+          stops,
+          stopName: 'Union Square',
+          nearLat: 37.7885,
+          nearLng: -122.4,
+          maxDistanceMeters: 25000,
+        );
+
+        expect(groups.single.single.key, 'sf');
+      },
+    );
+
+    test(
+      'maxDistanceMeters with no survivors returns empty',
+      () {
+        final stops = [
+          const TransitlandStop(
+            key: 'nyc',
+            name: 'Union Square',
+            lat: 40.7359,
+            lng: -73.9904,
+          ),
+        ];
+
+        final groups = selectTransitlandStopGroups(
+          stops,
+          stopName: 'Union Square',
+          nearLat: 37.7885,
+          nearLng: -122.4,
+          maxDistanceMeters: 25000,
+        );
+
+        expect(groups, isEmpty);
+      },
+    );
   });
 
   group('parseTransitlandStops location types', () {
@@ -372,17 +427,18 @@ void main() {
     });
 
     test(
-      'falls back to service_date + departure_time when no UTC stamps exist',
+      'uses offset-carrying scheduled_local when scheduled_utc is missing',
       () {
-        final fetchedAt = DateTime(2026, 7, 5, 18, 20);
+        final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
         final board = parseTransitlandDepartureBoard({
           'stops': [
             {
               'stop_name': 'Main St',
               'departures': [
                 {
-                  'service_date': '2026-07-05',
-                  'departure_time': '18:30:00',
+                  'departure': {
+                    'scheduled_local': '2026-07-05T19:30:00+01:00',
+                  },
                   'trip': {
                     'route': {'route_long_name': 'Blue Line'},
                   },
@@ -394,34 +450,42 @@ void main() {
 
         final departure = board.departures.single;
         expect(departure.live, isFalse);
-        expect(departure.serviceTimeKind, 'ScheduledLocal');
+        expect(departure.serviceTimeKind, 'ScheduledUtc');
         expect(departure.minutes, 10);
-        expect(departure.serviceTime, DateTime(2026, 7, 5, 18, 30));
       },
     );
 
-    test('GTFS hours >= 24 roll over to the next day', () {
-      final fetchedAt = DateTime(2026, 7, 5, 23, 55);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'service_date': '2026-07-05',
-                'departure_time': '25:10:00',
-                'trip': {
-                  'route': {'route_long_name': 'Night Bus'},
+    test(
+      'drops rows whose only timestamps are zoneless — a remote feed clock '
+      'must never be read in the device timezone',
+      () {
+        final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
+        final board = parseTransitlandDepartureBoard({
+          'stops': [
+            {
+              'departures': [
+                {
+                  'service_date': '2026-07-05',
+                  'departure_time': '18:30:00',
+                  'departure': {'scheduled': '18:30:00'},
+                  'trip': {
+                    'route': {'route_long_name': 'Zoneless Line'},
+                  },
                 },
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
+                {
+                  'departure': {'scheduled_local': '2026-07-05T18:30:00'},
+                  'trip': {
+                    'route': {'route_long_name': 'Offsetless Local'},
+                  },
+                },
+              ],
+            },
+          ],
+        }, fetchedAt: fetchedAt);
 
-      final departure = board.departures.single;
-      expect(departure.serviceTime, DateTime(2026, 7, 6, 1, 10));
-      expect(departure.minutes, 75);
-    });
+        expect(board.departures, isEmpty);
+      },
+    );
 
     test('rows more than 60s in the past are dropped', () {
       final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);

@@ -102,6 +102,7 @@ List<List<TransitlandStop>> selectTransitlandStopGroups(
   bool requireNameMatch = false,
   double? nearLat,
   double? nearLng,
+  double? maxDistanceMeters,
   int maxGroups = 3,
   int maxStopsPerGroup = 3,
 }) {
@@ -109,13 +110,24 @@ List<List<TransitlandStop>> selectTransitlandStopGroups(
 
   final needle = _normalize(stopName ?? '');
   var pool = stops;
+  if (maxDistanceMeters != null && nearLat != null && nearLng != null) {
+    // A name search is worldwide, so a same-named stop in another city can
+    // outrank the intended one; anything unverifiably far gets dropped.
+    final boundDegrees = maxDistanceMeters / 111320;
+    final boundSq = boundDegrees * boundDegrees;
+    pool = [
+      for (final stop in pool)
+        if (_stopDistanceSq(stop, nearLat, nearLng) <= boundSq) stop,
+    ];
+    if (pool.isEmpty) return const [];
+  }
   if (needle.isNotEmpty) {
     final exact = [
-      for (final stop in stops)
+      for (final stop in pool)
         if (_normalize(stop.name) == needle) stop,
     ];
     final partial = [
-      for (final stop in stops)
+      for (final stop in pool)
         if (_normalize(stop.name).contains(needle) ||
             needle.contains(_normalize(stop.name)))
           stop,
@@ -130,18 +142,12 @@ List<List<TransitlandStop>> selectTransitlandStopGroups(
   }
 
   if (nearLat != null && nearLng != null) {
-    double distanceSq(TransitlandStop stop) {
-      final lat = stop.lat;
-      final lng = stop.lng;
-      if (lat == null || lng == null) return double.maxFinite;
-      // Equirectangular approximation — plenty at neighborhood scale.
-      final dLat = lat - nearLat;
-      final dLng = (lng - nearLng) * math.cos(nearLat * math.pi / 180);
-      return dLat * dLat + dLng * dLng;
-    }
-
     pool = [...pool]
-      ..sort((a, b) => distanceSq(a).compareTo(distanceSq(b)));
+      ..sort(
+        (a, b) => _stopDistanceSq(a, nearLat, nearLng).compareTo(
+          _stopDistanceSq(b, nearLat, nearLng),
+        ),
+      );
   }
 
   final groups = <String, List<TransitlandStop>>{};
@@ -252,6 +258,18 @@ String transitlandLineIdFor(int? routeType) {
   return regionalTransitLineId;
 }
 
+/// Squared distance in degrees² via the equirectangular approximation —
+/// plenty at city scale. Stops without coordinates sort/filter as infinitely
+/// far.
+double _stopDistanceSq(TransitlandStop stop, double nearLat, double nearLng) {
+  final lat = stop.lat;
+  final lng = stop.lng;
+  if (lat == null || lng == null) return double.maxFinite;
+  final dLat = lat - nearLat;
+  final dLng = (lng - nearLng) * math.cos(nearLat * math.pi / 180);
+  return dLat * dLat + dLng * dLng;
+}
+
 class _TransitlandServiceTime {
   const _TransitlandServiceTime({
     required this.time,
@@ -271,7 +289,12 @@ _TransitlandServiceTime? _serviceTimeFor(
   final departure = json_util.map(stopTime['departure']);
 
   // Stored as local instants so the ETA clock renders in the viewer's zone.
-  final estimated = _utcDateTime(departure['estimated_utc']);
+  // Rows carrying no unambiguous instant (UTC or an explicit offset) are
+  // dropped: a remote board must never read a feed's wall-clock time in the
+  // viewer's device timezone.
+  final estimated =
+      _utcDateTime(departure['estimated_utc']) ??
+      _offsetAwareDateTime(departure['estimated_local']);
   if (estimated != null) {
     return _TransitlandServiceTime(
       time: estimated.toLocal(),
@@ -280,29 +303,18 @@ _TransitlandServiceTime? _serviceTimeFor(
     );
   }
 
-  final scheduledUtc = _utcDateTime(departure['scheduled_utc']);
-  if (scheduledUtc != null) {
+  final scheduled =
+      _utcDateTime(departure['scheduled_utc']) ??
+      _offsetAwareDateTime(departure['scheduled_local']);
+  if (scheduled != null) {
     return _TransitlandServiceTime(
-      time: scheduledUtc.toLocal(),
+      time: scheduled.toLocal(),
       live: false,
       kind: 'ScheduledUtc',
     );
   }
 
-  // Schedule-only feeds without UTC stamps: combine the service date with
-  // the GTFS clock time, read in the device's zone. Correct when the user is
-  // near the stop, which is the dominant case for a departures board.
-  final local = _localServiceTime(
-    json_util.string(stopTime['service_date']),
-    json_util.string(stopTime['departure_time']),
-    fetchedAt: fetchedAt,
-  );
-  if (local == null) return null;
-  return _TransitlandServiceTime(
-    time: local,
-    live: false,
-    kind: 'ScheduledLocal',
-  );
+  return null;
 }
 
 DateTime? _utcDateTime(Object? value) {
@@ -320,32 +332,14 @@ DateTime? _utcDateTime(Object? value) {
   );
 }
 
-DateTime? _localServiceTime(
-  String serviceDate,
-  String departureTime, {
-  required DateTime fetchedAt,
-}) {
-  final clock = RegExp(
-    r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$',
-  ).firstMatch(departureTime.trim());
-  if (clock == null) return null;
-
-  final hour = int.parse(clock.group(1)!);
-  final minute = int.parse(clock.group(2)!);
-  final second = int.tryParse(clock.group(3) ?? '') ?? 0;
-
-  var date = DateTime.tryParse(serviceDate.trim());
-  date ??= DateTime(fetchedAt.year, fetchedAt.month, fetchedAt.day);
-
-  // GTFS clock times roll past midnight (e.g. 25:10 = 1:10am next day).
-  return DateTime(
-    date.year,
-    date.month,
-    date.day + hour ~/ 24,
-    hour % 24,
-    minute,
-    second,
-  );
+/// Parses a timestamp only when it pins its own zone (a trailing `Z` or a
+/// `±hh:mm` offset, like Transitland's `scheduled_local`); zoneless strings
+/// would silently be read in the device timezone.
+DateTime? _offsetAwareDateTime(Object? value) {
+  final text = json_util.string(value).trim();
+  if (text.isEmpty) return null;
+  if (!RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(text)) return null;
+  return DateTime.tryParse(text)?.toUtc();
 }
 
 int? _minutesUntil(DateTime serviceTime, DateTime fetchedAt) {

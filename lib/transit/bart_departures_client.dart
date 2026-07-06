@@ -602,6 +602,11 @@ class LiveDeparturesClient {
     return selectTransitlandStopGroups(
       parseTransitlandStops(data),
       stopName: stopName,
+      nearLat: lat,
+      nearLng: lng,
+      // The text search is worldwide; with coordinates in hand, never show
+      // a same-named stop from another city as if it answered this one.
+      maxDistanceMeters: lat != null && lng != null ? 25000 : null,
     );
   }
 
