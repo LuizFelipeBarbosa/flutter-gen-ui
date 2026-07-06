@@ -42,6 +42,19 @@ void main() {
     expect(find.textContaining('Arrive SFO'), findsOneWidget);
   });
 
+  test('fareLabel dollar-prefixes bare amounts only', () {
+    TransitJourney journey(String fare) =>
+        TransitJourney.fromJson({'from': 'A', 'to': 'B', 'fare': fare});
+
+    expect(journey('11.95').fareLabel, r'$11.95');
+    expect(journey(r'$4.20').fareLabel, r'$4.20');
+    expect(journey('£2.80').fareLabel, '£2.80');
+    expect(journey('¥210').fareLabel, '¥210');
+    expect(journey('2.40 PLN').fareLabel, '2.40 PLN');
+    expect(journey('3.75-10.50').fareLabel, r'$3.75-10.50');
+    expect(journey('').fareLabel, '');
+  });
+
   testWidgets('TransitLegChips labels and colors each leg', (tester) async {
     await tester.pumpWidget(
       const _TestApp(

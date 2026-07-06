@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:bayhop/directions/directions_models.dart';
 import 'package:bayhop/directions/encoded_polyline.dart';
 import 'package:bayhop/location/location_point.dart';
+import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:http/http.dart' as http;
@@ -266,7 +267,7 @@ String _fare(Map<String, Object?> route) {
   if (units == null && nanos == 0) return '';
 
   final value = (units ?? 0) + nanos / 1000000000;
-  return '\$${value.toStringAsFixed(2)}';
+  return formatFareAmount(value, currencyCode: _string(fare['currencyCode']));
 }
 
 int _durationMinutes(Object? value) {

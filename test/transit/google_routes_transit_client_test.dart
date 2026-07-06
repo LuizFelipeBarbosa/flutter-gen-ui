@@ -369,6 +369,11 @@ void main() {
             (_) async => _jsonResponse({
               'routes': [
                 _route(
+                  fare: _money(
+                    units: '1',
+                    nanos: 750000000,
+                    currencyCode: 'GBP',
+                  ),
                   steps: [
                     _transitStep(
                       duration: '900s',
@@ -399,6 +404,8 @@ void main() {
             longitude: -0.1447,
           ),
         );
+
+        expect(journey.fare, '£1.75');
 
         final leg = journey.legs.single;
         expect(leg.lineId, 'regional-rail');
@@ -654,9 +661,13 @@ Map<String, Object?> _lineJson({
   return line;
 }
 
-Map<String, Object?> _money({required String units, required int nanos}) {
+Map<String, Object?> _money({
+  required String units,
+  required int nanos,
+  String currencyCode = 'USD',
+}) {
   return {
-    'currencyCode': 'USD',
+    'currencyCode': currencyCode,
     'units': units,
     'nanos': nanos,
   };

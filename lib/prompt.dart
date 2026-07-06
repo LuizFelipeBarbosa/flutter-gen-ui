@@ -49,7 +49,8 @@ Use these exact line ids:
   lineLabel, operatorName, and the route's official lineColor as 6 hex digits
   without # (e.g. London Victoria line 0019A8) on every ride leg — the app
   renders real agency colors from those fields. Never add lineColor to
-  bart-*, muni-*, or caltrain legs.
+  bart-*, muni-*, or caltrain legs. Quote fares in the local currency with
+  its symbol (e.g. £2.80, €3.20, ¥210); bare numbers render as US dollars.
 
 Key stations, in order:
 - BART Transbay core: West Oakland, Embarcadero, Montgomery St, Powell St,

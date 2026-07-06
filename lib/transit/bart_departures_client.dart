@@ -181,6 +181,9 @@ class LiveDeparturesClient {
     ),
     this.proxyBaseUrl = const String.fromEnvironment('BART_PROXY_BASE_URL'),
     this.timeout = const Duration(seconds: 8),
+    // Transitland computes departures for cold stops on demand, which can
+    // take tens of seconds on the first hit before their cache warms.
+    this.transitlandTimeout = const Duration(seconds: 25),
     this.cacheDuration = const Duration(seconds: 60),
     DateTime Function()? now,
   }) : _httpClient = httpClient ?? http.Client(),
@@ -196,6 +199,7 @@ class LiveDeparturesClient {
   final String transitlandApiKey;
   final String proxyBaseUrl;
   final Duration timeout;
+  final Duration transitlandTimeout;
   final Duration cacheDuration;
 
   final Map<String, _CachedBoard> _departureCache = {};
@@ -471,26 +475,37 @@ class LiveDeparturesClient {
     final stopErrors = <String>[];
     String? stationName;
     String? agencyName;
-    for (final stop in stops) {
-      try {
-        final data = await _getJson(
-          _transitlandUri('/stops/${stop.key}/departures', {
-            'next': '3600',
-            'limit': '10',
-          }),
-          service: 'Transitland departures',
-          buildException: LiveDeparturesException.new,
-        );
-        final board = parseTransitlandDepartureBoard(
-          data,
-          fetchedAt: fetchedAt,
-          lineFilter: request.lineFilter,
-        );
-        departures.addAll(board.departures);
-        stationName ??= board.stationName ?? stop.name;
-        agencyName ??= board.agencyName;
-      } on LiveDeparturesException catch (error) {
-        stopErrors.add(error.message);
+    // Fetched in parallel: cold Transitland stops can take tens of seconds
+    // each while their backend warms, and the boards are independent.
+    final boards = await Future.wait([
+      for (final stop in stops)
+        _getJson(
+              _transitlandUri('/stops/${stop.key}/departures', {
+                'next': '3600',
+                'limit': '10',
+              }),
+              service: 'Transitland departures',
+              buildException: LiveDeparturesException.new,
+              timeout: transitlandTimeout,
+            )
+            .then(
+              (data) => parseTransitlandDepartureBoard(
+                data,
+                fetchedAt: fetchedAt,
+                lineFilter: request.lineFilter,
+              ),
+            )
+            .then<Object>((board) => board)
+            .onError<LiveDeparturesException>((error, _) => error.message),
+    ]);
+    for (var index = 0; index < boards.length; index++) {
+      switch (boards[index]) {
+        case final TransitlandBoard board:
+          departures.addAll(board.departures);
+          stationName ??= board.stationName ?? stops[index].name;
+          agencyName ??= board.agencyName;
+        case final String errorMessage:
+          stopErrors.add(errorMessage);
       }
     }
 
@@ -614,9 +629,12 @@ class LiveDeparturesClient {
     Uri uri, {
     required String service,
     required LiveDeparturesException Function(String message) buildException,
+    Duration? timeout,
   }) async {
     try {
-      final response = await _httpClient.get(uri).timeout(timeout);
+      final response = await _httpClient
+          .get(uri)
+          .timeout(timeout ?? this.timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw buildException('$service HTTP ${response.statusCode}');
       }
@@ -911,6 +929,7 @@ class BartDeparturesClient extends LiveDeparturesClient {
     super.transitlandApiKey,
     super.proxyBaseUrl,
     super.timeout,
+    super.transitlandTimeout,
     super.cacheDuration,
     super.now,
   });

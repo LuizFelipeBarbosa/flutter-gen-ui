@@ -63,7 +63,11 @@ Map<String, Schema> _journeyProperties() => {
   'arrive': S.string(description: 'Arrival clock time, H:MM or HH:MM.'),
   'duration': S.integer(description: 'Whole trip duration in minutes.'),
   'changes': S.integer(description: 'Number of transfers.'),
-  'fare': S.string(description: 'Fare amount, with or without a dollar.'),
+  'fare': S.string(
+    description:
+        'Fare amount. Bare numbers render with a leading dollar; outside '
+        'the US include the local currency symbol, e.g. £2.80 or ¥210.',
+  ),
   'crowd': S.string(
     description: 'Estimated crowding.',
     enumValues: ['Quiet', 'Some seats', 'Busy'],

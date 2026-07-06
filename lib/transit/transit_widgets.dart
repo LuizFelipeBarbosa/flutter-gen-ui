@@ -1604,8 +1604,12 @@ class TransitJourney {
   }
 
   String get fareLabel {
-    if (fare.isEmpty) return '';
-    return fare.startsWith(r'$') ? fare : '\$$fare';
+    final text = fare.trim();
+    if (text.isEmpty) return '';
+    // Bare amounts keep the historic dollar prefix; fares that already carry
+    // a currency symbol or code render as supplied (£2.80, ¥210, 2.40 PLN).
+    final bareAmount = RegExp(r'^[\d.,\s\-–]+$').hasMatch(text);
+    return bareAmount ? '\$$text' : text;
   }
 
   String get factsLabel {
