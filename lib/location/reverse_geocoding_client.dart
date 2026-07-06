@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 /// A place resolved from reverse geocoding coordinates.
@@ -83,13 +84,15 @@ class ReverseGeocodingClient {
       }
 
       final decoded = jsonDecode(_responseBody(response));
-      final data = _map(decoded);
+      final data = json_util.map(decoded);
       return ReverseGeocodedPlace(
-        city: _nullableString(data['city']),
-        locality: _nullableString(data['locality']),
-        principalSubdivision: _nullableString(data['principalSubdivision']),
-        countryName: _nullableString(data['countryName']),
-        countryCode: _nullableString(data['countryCode']),
+        city: json_util.nullableTrimmedString(data['city']),
+        locality: json_util.nullableTrimmedString(data['locality']),
+        principalSubdivision: json_util.nullableTrimmedString(
+          data['principalSubdivision'],
+        ),
+        countryName: json_util.nullableTrimmedString(data['countryName']),
+        countryCode: json_util.nullableTrimmedString(data['countryCode']),
       );
     } on Object {
       return null;
@@ -114,19 +117,6 @@ String _responseBody(http.Response response) {
       .decode(response.bodyBytes)
       .replaceFirst(RegExp(r'^\uFEFF'), '')
       .trim();
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-String? _nullableString(Object? value) {
-  if (value == null) return null;
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
 }
 
 String? _nonEmpty(String? value) {
