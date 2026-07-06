@@ -39,6 +39,13 @@ String? nullableString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
+/// Like [string], but trims surrounding whitespace before the empty check.
+String trimmedString(Object? value, [String fallback = '']) {
+  if (value == null) return fallback;
+  final text = value.toString().trim();
+  return text.isEmpty ? fallback : text;
+}
+
 /// Like [nullableString], but trims surrounding whitespace before the
 /// empty check.
 String? nullableTrimmedString(Object? value) {

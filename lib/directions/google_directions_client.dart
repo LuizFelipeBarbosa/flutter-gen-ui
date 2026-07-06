@@ -7,6 +7,7 @@ import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/transit/google_routes_api_key.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
 abstract class DirectionsClient {
@@ -165,7 +166,7 @@ DirectionsRoute _routeFromResponse(
   Object? data, {
   required DirectionsTravelMode mode,
 }) {
-  final routes = _mapList(_map(data)['routes']);
+  final routes = json_util.strictMapList(json_util.map(data)['routes']);
   if (routes.isEmpty) {
     throw GoogleDirectionsException(
       'No ${mode.name} route found for this trip',
@@ -174,7 +175,9 @@ DirectionsRoute _routeFromResponse(
 
   final route = routes.first;
   final overviewPoints = decodeEncodedPolyline(
-    _string(_map(route['polyline'])['encodedPolyline']),
+    json_util.trimmedString(
+      json_util.map(route['polyline'])['encodedPolyline'],
+    ),
   );
   if (overviewPoints.length < 2) {
     throw const GoogleDirectionsException(
@@ -183,8 +186,9 @@ DirectionsRoute _routeFromResponse(
   }
 
   final steps = <DirectionsRouteStep>[
-    for (final leg in _mapList(route['legs']))
-      for (final step in _mapList(leg['steps'])) ?_stepFrom(step),
+    for (final leg in json_util.strictMapList(route['legs']))
+      for (final step in json_util.strictMapList(leg['steps']))
+        ?_stepFrom(step),
   ];
 
   var durationMinutes = _durationMinutes(route['duration']);
@@ -198,7 +202,7 @@ DirectionsRoute _routeFromResponse(
   return DirectionsRoute(
     mode: mode,
     durationMinutes: durationMinutes < 1 ? 1 : durationMinutes,
-    distanceMeters: _int(route['distanceMeters']),
+    distanceMeters: json_util.integer(route['distanceMeters']),
     fare: _fare(route),
     steps: steps,
     overviewPoints: overviewPoints,
@@ -207,14 +211,16 @@ DirectionsRoute _routeFromResponse(
 
 DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
   final points = decodeEncodedPolyline(
-    _string(_map(step['polyline'])['encodedPolyline']),
+    json_util.trimmedString(json_util.map(step['polyline'])['encodedPolyline']),
   );
   final durationMinutes = _durationMinutes(step['staticDuration']);
-  final transitDetails = _map(step['transitDetails']);
+  final transitDetails = json_util.map(step['transitDetails']);
 
   if (transitDetails.isEmpty) {
     if (points.length < 2) return null;
-    final travelMode = _string(step['travelMode']).toUpperCase();
+    final travelMode = json_util
+        .trimmedString(step['travelMode'])
+        .toUpperCase();
     return DirectionsRouteStep(
       travelMode: travelMode.isEmpty ? 'WALK' : travelMode,
       points: points,
@@ -222,11 +228,11 @@ DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
     );
   }
 
-  final stopDetails = _map(transitDetails['stopDetails']);
-  final line = _map(transitDetails['transitLine']);
-  final departureStop = _map(stopDetails['departureStop']);
-  final arrivalStop = _map(stopDetails['arrivalStop']);
-  final lineId = transitLineIdFor(line, _map(line['vehicle']));
+  final stopDetails = json_util.map(transitDetails['stopDetails']);
+  final line = json_util.map(transitDetails['transitLine']);
+  final departureStop = json_util.map(stopDetails['departureStop']);
+  final arrivalStop = json_util.map(stopDetails['arrivalStop']);
+  final lineId = transitLineIdFor(line, json_util.map(line['vehicle']));
   final style = regionalLineIds.contains(lineId)
       ? transitLineStyleFor(line)
       : null;
@@ -238,16 +244,18 @@ DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
     transitLineColorHex: style?.colorHex ?? '',
     transitLineLabel: style?.label ?? '',
     transitOperatorName: style?.operatorName ?? '',
-    transitHeadsign: _nullableString(transitDetails['headsign']),
-    departureStopName: _nullableString(departureStop['name']),
-    arrivalStopName: _nullableString(arrivalStop['name']),
+    transitHeadsign: json_util.nullableTrimmedString(
+      transitDetails['headsign'],
+    ),
+    departureStopName: json_util.nullableTrimmedString(departureStop['name']),
+    arrivalStopName: json_util.nullableTrimmedString(arrivalStop['name']),
     departureStopLocation: _stopLocation(departureStop),
     arrivalStopLocation: _stopLocation(arrivalStop),
   );
 }
 
 LocationCoordinate? _stopLocation(Map<String, Object?> stop) {
-  final latLng = _map(_map(stop['location'])['latLng']);
+  final latLng = json_util.map(json_util.map(stop['location'])['latLng']);
   final latitude = latLng['latitude'];
   final longitude = latLng['longitude'];
   if (latitude is! num || longitude is! num) return null;
@@ -258,20 +266,27 @@ LocationCoordinate? _stopLocation(Map<String, Object?> stop) {
 }
 
 String _fare(Map<String, Object?> route) {
-  final fare = _map(_map(route['travelAdvisory'])['transitFare']);
-  final localizedText = _string(_map(fare['localizedText'])['text']);
+  final fare = json_util.map(
+    json_util.map(route['travelAdvisory'])['transitFare'],
+  );
+  final localizedText = json_util.trimmedString(
+    json_util.map(fare['localizedText'])['text'],
+  );
   if (localizedText.isNotEmpty) return localizedText;
 
-  final units = int.tryParse(_string(fare['units']));
-  final nanos = _int(fare['nanos']);
+  final units = int.tryParse(json_util.trimmedString(fare['units']));
+  final nanos = json_util.integer(fare['nanos']);
   if (units == null && nanos == 0) return '';
 
   final value = (units ?? 0) + nanos / 1000000000;
-  return formatFareAmount(value, currencyCode: _string(fare['currencyCode']));
+  return formatFareAmount(
+    value,
+    currencyCode: json_util.trimmedString(fare['currencyCode']),
+  );
 }
 
 int _durationMinutes(Object? value) {
-  final text = _string(value);
+  final text = json_util.trimmedString(value);
   final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
   if (match == null) return 0;
   final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
@@ -281,44 +296,13 @@ int _durationMinutes(Object? value) {
 
 String _errorMessage(http.Response response) {
   try {
-    final error = _map(_map(jsonDecode(response.body))['error']);
-    final message = _string(error['message']);
+    final error = json_util.map(
+      json_util.map(jsonDecode(response.body))['error'],
+    );
+    final message = json_util.trimmedString(error['message']);
     if (message.isNotEmpty) return message;
   } on Object {
     // Fall through to status code.
   }
   return 'Google Routes HTTP ${response.statusCode}';
-}
-
-Map<String, Object?> _map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-List<Map<String, Object?>> _mapList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value)
-      if (item is Map)
-        item.map((key, value) => MapEntry(key.toString(), value)),
-  ];
-}
-
-String _string(Object? value) {
-  if (value == null) return '';
-  return value.toString().trim();
-}
-
-String? _nullableString(Object? value) {
-  final text = _string(value);
-  return text.isEmpty ? null : text;
-}
-
-int _int(Object? value) {
-  if (value is int) return value;
-  if (value is num) return value.round();
-  if (value is String) return int.tryParse(value) ?? 0;
-  return 0;
 }
