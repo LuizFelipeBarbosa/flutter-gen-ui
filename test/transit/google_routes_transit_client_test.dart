@@ -22,6 +22,11 @@ void main() {
         GoogleRoutesTransitClient.defaultFieldMask,
         contains('routes.legs.steps.transitDetails'),
       );
+      // Walk legs no longer carry per-turn instructions.
+      expect(
+        GoogleRoutesTransitClient.defaultFieldMask,
+        isNot(contains('navigationInstruction')),
+      );
     });
 
     test(
@@ -198,6 +203,63 @@ void main() {
       );
     });
 
+    test(
+      'collapses per-turn walk steps into single legs labeled by where '
+      'they lead',
+      () async {
+        final client = GoogleRoutesTransitClient(
+          apiKey: 'routes-key',
+          httpClient: MockClient(
+            (_) async => _jsonResponse({
+              'routes': [
+                _route(
+                  steps: [
+                    _walkStep(duration: '130s', instructions: 'Head north'),
+                    _walkStep(duration: '95s', instructions: 'Turn left'),
+                    _walkStep(duration: '75s', instructions: 'Turn right'),
+                    _transitStep(
+                      duration: '1500s',
+                      agency: 'BART',
+                      lineName: 'BART Red Line',
+                      lineShortName: 'Red',
+                      from: 'Downtown Berkeley',
+                      to: 'Embarcadero',
+                      departureTime: '2026-06-27T08:05:00-07:00',
+                      arrivalTime: '2026-06-27T08:30:00-07:00',
+                    ),
+                    _walkStep(duration: '70s', instructions: 'Head east'),
+                    _walkStep(duration: '40s', instructions: 'Turn left'),
+                  ],
+                ),
+              ],
+            }),
+          ),
+        );
+
+        final journey = await client.fetchBestRoute(
+          origin: const LocationCoordinate(latitude: 37.87, longitude: -122.27),
+          destination: const LocationCoordinate(
+            latitude: 37.795,
+            longitude: -122.393,
+          ),
+          destinationName: 'Ferry Building',
+        );
+
+        expect(journey.legs.map((leg) => leg.type), ['walk', 'ride', 'walk']);
+
+        // 130s + 95s + 75s = 300s rounds once to 5 min (not 3 + 2 + 2).
+        expect(journey.legs.first.durationMinutes, 5);
+        expect(journey.legs.first.to, 'Downtown Berkeley');
+
+        // 70s + 40s = 110s rounds once to 2 min.
+        expect(journey.legs.last.durationMinutes, 2);
+        expect(journey.legs.last.to, 'Ferry Building');
+
+        expect(journey.departClock, '8:00');
+        expect(journey.arriveClock, '8:32');
+      },
+    );
+
     test('maps Caltrain, Muni, walking, and transfers', () async {
       final client = GoogleRoutesTransitClient(
         apiKey: 'routes-key',
@@ -246,12 +308,25 @@ void main() {
       );
 
       expect(journey.changes, 1);
+      expect(journey.legs.map((leg) => leg.type), [
+        'ride',
+        'walk',
+        'change',
+        'ride',
+      ]);
       expect(journey.legs.map((leg) => leg.lineId), [
         'caltrain',
+        '',
         '',
         'muni-n',
       ]);
       expect(journey.legs[1].durationMinutes, 4);
+      expect(journey.legs[1].to, '4th & King');
+
+      // The 6-minute transfer gap minus the 4-minute walk leaves a 2-minute
+      // wait at the boarding stop.
+      expect(journey.legs[2].durationMinutes, 2);
+      expect(journey.legs[2].station, '4th & King');
       expect(journey.toPromptFacts(), contains('1 change'));
     });
 

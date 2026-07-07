@@ -17,16 +17,24 @@ Map<String, Object?> waypoint(LocationCoordinate coordinate) {
   };
 }
 
-/// Ceiling minutes from a Routes API duration string like `123s`; 0 when
-/// the value is missing, malformed, or non-positive.
-int durationMinutes(Object? value) {
+/// Seconds from a Routes API duration string like `123s`; 0 when the value
+/// is missing, malformed, or non-positive.
+double durationSeconds(Object? value) {
   final text = json_util.trimmedString(value);
   final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
   if (match == null) return 0;
   final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
-  if (seconds <= 0) return 0;
-  return (seconds / 60).ceil();
+  return seconds <= 0 ? 0 : seconds;
 }
+
+/// Ceiling minutes from a Routes API duration string like `123s`; 0 when
+/// the value is missing, malformed, or non-positive.
+int durationMinutes(Object? value) =>
+    minutesFromSeconds(durationSeconds(value));
+
+/// Ceiling display minutes for an accumulated duration in seconds.
+int minutesFromSeconds(double seconds) =>
+    seconds <= 0 ? 0 : (seconds / 60).ceil();
 
 /// The route's localized transit fare text, or a formatted units+nanos
 /// amount; empty when the route carries no fare.

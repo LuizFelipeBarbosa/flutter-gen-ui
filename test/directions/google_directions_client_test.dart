@@ -124,6 +124,36 @@ void main() {
     );
 
     test(
+      'collapses per-turn walk steps into one stretch with the total time',
+      () async {
+        final client = _client((_) => _turnByTurnTransitRoute());
+
+        final route = await client.fetchRoute(
+          origin: _origin,
+          destination: _destination,
+          mode: DirectionsTravelMode.transit,
+          departureTime: DateTime.utc(2026, 6, 27, 16),
+        );
+
+        expect(route.steps, hasLength(3));
+
+        // 130s + 95s + 75s = 300s rounds once to 5 min (not 3 + 2 + 2).
+        final walkToStation = route.steps.first;
+        expect(walkToStation.isTransit, isFalse);
+        expect(walkToStation.durationMinutes, 5);
+        expect(walkToStation.points, hasLength(9));
+
+        expect(route.steps[1].isTransit, isTrue);
+
+        // 70s + 40s = 110s rounds once to 2 min.
+        final walkToDestination = route.steps.last;
+        expect(walkToDestination.isTransit, isFalse);
+        expect(walkToDestination.durationMinutes, 2);
+        expect(walkToDestination.points, hasLength(6));
+      },
+    );
+
+    test(
       'populates line styling for an unknown foreign transit step',
       () async {
         final client = _client((_) => _foreignTransitRoute());
@@ -298,6 +328,54 @@ Map<String, Object?> _transitRoute() {
                   },
                 },
               },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+Map<String, Object?> _turnByTurnTransitRoute() {
+  Map<String, Object?> walkTurn(String staticDuration) => {
+    'travelMode': 'WALK',
+    'staticDuration': staticDuration,
+    'polyline': {'encodedPolyline': _encodedLine},
+  };
+
+  return {
+    'routes': [
+      {
+        'duration': '1560s',
+        'distanceMeters': 18500,
+        'polyline': {'encodedPolyline': _encodedLine},
+        'legs': [
+          {
+            'steps': [
+              walkTurn('130s'),
+              walkTurn('95s'),
+              walkTurn('75s'),
+              {
+                'travelMode': 'TRANSIT',
+                'staticDuration': '1200s',
+                'polyline': {'encodedPolyline': _encodedLine},
+                'transitDetails': {
+                  'stopDetails': {
+                    'departureStop': {'name': 'Downtown Berkeley'},
+                    'arrivalStop': {'name': 'Embarcadero'},
+                  },
+                  'transitLine': {
+                    'name': 'BART Red Line',
+                    'nameShort': 'Red',
+                    'agencies': [
+                      {'name': 'BART'},
+                    ],
+                    'vehicle': {'type': 'HEAVY_RAIL'},
+                  },
+                },
+              },
+              walkTurn('70s'),
+              walkTurn('40s'),
             ],
           },
         ],

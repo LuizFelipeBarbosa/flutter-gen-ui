@@ -168,11 +168,7 @@ DirectionsRoute _routeFromResponse(
     );
   }
 
-  final steps = <DirectionsRouteStep>[
-    for (final leg in json_util.strictMapList(route['legs']))
-      for (final step in json_util.strictMapList(leg['steps']))
-        ?_stepFrom(step),
-  ];
+  final steps = _stepsFrom(route);
 
   var durationMinutes = routes_common.durationMinutes(route['duration']);
   if (durationMinutes <= 0) {
@@ -192,25 +188,63 @@ DirectionsRoute _routeFromResponse(
   );
 }
 
-DirectionsRouteStep? _stepFrom(Map<String, Object?> step) {
-  final points = decodeEncodedPolyline(
-    json_util.trimmedString(json_util.map(step['polyline'])['encodedPolyline']),
-  );
-  final durationMinutes = routes_common.durationMinutes(step['staticDuration']);
-  final transitDetails = json_util.map(step['transitDetails']);
+/// Google returns one non-transit step per turn maneuver; each contiguous
+/// walk (or drive) stretch collapses into a single step carrying the full
+/// stretch geometry and its total time.
+List<DirectionsRouteStep> _stepsFrom(Map<String, Object?> route) {
+  final steps = <DirectionsRouteStep>[];
+  var stretchMode = '';
+  var stretchSeconds = 0.0;
+  var stretchPoints = <LocationCoordinate>[];
 
-  if (transitDetails.isEmpty) {
-    if (points.length < 2) return null;
-    final travelMode = json_util
-        .trimmedString(step['travelMode'])
-        .toUpperCase();
-    return DirectionsRouteStep(
-      travelMode: travelMode.isEmpty ? 'WALK' : travelMode,
-      points: points,
-      durationMinutes: durationMinutes,
-    );
+  void flushStretch() {
+    if (stretchPoints.length >= 2) {
+      steps.add(
+        DirectionsRouteStep(
+          travelMode: stretchMode,
+          points: stretchPoints,
+          durationMinutes: routes_common.minutesFromSeconds(stretchSeconds),
+        ),
+      );
+    }
+    stretchSeconds = 0;
+    stretchPoints = [];
   }
 
+  for (final leg in json_util.strictMapList(route['legs'])) {
+    for (final step in json_util.strictMapList(leg['steps'])) {
+      final points = decodeEncodedPolyline(
+        json_util.trimmedString(
+          json_util.map(step['polyline'])['encodedPolyline'],
+        ),
+      );
+      final transitDetails = json_util.map(step['transitDetails']);
+      if (transitDetails.isNotEmpty) {
+        flushStretch();
+        steps.add(_transitStepFrom(step, transitDetails, points));
+        continue;
+      }
+
+      final travelMode = json_util
+          .trimmedString(step['travelMode'])
+          .toUpperCase();
+      final mode = travelMode.isEmpty ? 'WALK' : travelMode;
+      if (mode != stretchMode) flushStretch();
+      stretchMode = mode;
+      stretchSeconds += routes_common.durationSeconds(step['staticDuration']);
+      stretchPoints.addAll(points);
+    }
+  }
+  flushStretch();
+  return steps;
+}
+
+DirectionsRouteStep _transitStepFrom(
+  Map<String, Object?> step,
+  Map<String, Object?> transitDetails,
+  List<LocationCoordinate> points,
+) {
+  final durationMinutes = routes_common.durationMinutes(step['staticDuration']);
   final stopDetails = json_util.map(transitDetails['stopDetails']);
   final line = json_util.map(transitDetails['transitLine']);
   final departureStop = json_util.map(stopDetails['departureStop']);

@@ -55,7 +55,6 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
       'routes.travelAdvisory.transitFare,'
       'routes.legs.steps.travelMode,'
       'routes.legs.steps.staticDuration,'
-      'routes.legs.steps.navigationInstruction,'
       'routes.legs.steps.transitDetails';
 
   final http.Client _httpClient;
@@ -335,30 +334,57 @@ GoogleRoutesTransitJourney _journeyFromResponse(
   var leadingWalkMinutes = 0;
   var trailingWalkMinutes = 0;
   var hasSeenRide = false;
+  var pendingWalkSeconds = 0.0;
+
+  // Google returns one WALK step per turn maneuver; each contiguous walking
+  // stretch collapses into a single leg with its total time, labeled by
+  // where it leads rather than by a turn instruction.
+  void flushWalk(String to) {
+    if (pendingWalkSeconds <= 0) return;
+    final minutes = routes_common.minutesFromSeconds(pendingWalkSeconds);
+    pendingWalkSeconds = 0;
+    legs.add(
+      GoogleRoutesTransitLeg.walk(
+        durationMinutes: minutes,
+        to: to.trim().isEmpty ? 'next stop' : to,
+      ),
+    );
+    if (hasSeenRide) {
+      trailingWalkMinutes += minutes;
+    } else {
+      leadingWalkMinutes += minutes;
+    }
+  }
 
   for (final routeLeg in json_util.strictMapList(route['legs'])) {
     for (final step in json_util.strictMapList(routeLeg['steps'])) {
-      final parsed = _legFromStep(step);
-      if (parsed == null) continue;
-      if (parsed.leg.type == 'ride') {
-        _addTransferWaitIfNeeded(legs, parsed, previousRideArrival);
-        legs.add(parsed.leg);
-        firstTransitDeparture ??= parsed.departureTime;
-        lastTransitArrival = parsed.arrivalTime ?? lastTransitArrival;
-        previousRideArrival = parsed.arrivalTime;
-        hasSeenRide = true;
-        trailingWalkMinutes = 0;
-      } else if (!hasSeenRide) {
-        legs.add(parsed.leg);
-        previousRideArrival = null;
-        leadingWalkMinutes += parsed.leg.durationMinutes;
-      } else {
-        legs.add(parsed.leg);
-        previousRideArrival = null;
-        trailingWalkMinutes += parsed.leg.durationMinutes;
+      final transitDetails = json_util.map(step['transitDetails']);
+      if (transitDetails.isEmpty) {
+        final travelMode = json_util.trimmedString(step['travelMode']);
+        if (travelMode.toUpperCase() != 'WALK') continue;
+        pendingWalkSeconds += _stepDurationSeconds(step);
+        continue;
       }
+
+      final parsed = _rideLegFromStep(step, transitDetails);
+      flushWalk(parsed.leg.from);
+      // trailingWalkMinutes holds the walking since the previous ride here,
+      // so the wait leg covers only the gap left after the transfer walk.
+      _addTransferWaitIfNeeded(
+        legs,
+        parsed,
+        previousRideArrival,
+        walkedMinutes: trailingWalkMinutes,
+      );
+      legs.add(parsed.leg);
+      firstTransitDeparture ??= parsed.departureTime;
+      lastTransitArrival = parsed.arrivalTime ?? lastTransitArrival;
+      previousRideArrival = parsed.arrivalTime;
+      hasSeenRide = true;
+      trailingWalkMinutes = 0;
     }
   }
+  flushWalk(destinationName);
 
   if (legs.isEmpty) {
     throw const GoogleRoutesTransitException(
@@ -391,16 +417,28 @@ GoogleRoutesTransitJourney _journeyFromResponse(
 void _addTransferWaitIfNeeded(
   List<GoogleRoutesTransitLeg> legs,
   _ParsedTransitLeg nextRide,
-  DateTime? previousRideArrival,
-) {
-  if (legs.isEmpty || legs.last.type != 'ride') return;
+  DateTime? previousRideArrival, {
+  required int walkedMinutes,
+}) {
+  GoogleRoutesTransitLeg? previousRide;
+  for (final leg in legs.reversed) {
+    if (leg.type == 'ride') {
+      previousRide = leg;
+      break;
+    }
+  }
+  if (previousRide == null) return;
 
-  final previousRide = legs.last;
-  final waitMinutes = _minutesBetween(
+  final gapMinutes = _minutesBetween(
     previousRideArrival,
     nextRide.departureTime,
   );
-  if (waitMinutes == null || waitMinutes <= 0) return;
+  if (gapMinutes == null) return;
+
+  // A transfer walk consumes part of the gap; only the remainder is spent
+  // waiting at the boarding stop.
+  final waitMinutes = gapMinutes - walkedMinutes;
+  if (waitMinutes <= 0) return;
 
   legs.add(
     GoogleRoutesTransitLeg.change(
@@ -431,22 +469,6 @@ int _routeDurationMinutes(
 int _changeCount(List<GoogleRoutesTransitLeg> legs) {
   final rides = legs.where((leg) => leg.type == 'ride').length;
   return rides <= 1 ? 0 : rides - 1;
-}
-
-_ParsedTransitLeg? _legFromStep(Map<String, Object?> step) {
-  final transitDetails = json_util.map(step['transitDetails']);
-  if (transitDetails.isNotEmpty) return _rideLegFromStep(step, transitDetails);
-
-  if (json_util.trimmedString(step['travelMode']).toUpperCase() == 'WALK') {
-    return _ParsedTransitLeg(
-      leg: GoogleRoutesTransitLeg.walk(
-        durationMinutes: _stepDurationMinutes(step),
-        to: _walkDestination(step),
-      ),
-    );
-  }
-
-  return null;
 }
 
 _ParsedTransitLeg _rideLegFromStep(
@@ -502,18 +524,19 @@ class _ParsedTransitLeg {
   final DateTime? arrivalTime;
 }
 
-String _walkDestination(Map<String, Object?> step) {
-  final instructions = json_util.trimmedString(
-    json_util.map(step['navigationInstruction'])['instructions'],
-  );
-  return instructions.isEmpty ? 'next stop' : instructions;
-}
-
 int _stepDurationMinutes(Map<String, Object?> step) {
   final staticDuration = routes_common.durationMinutes(step['staticDuration']);
   if (staticDuration > 0) return staticDuration;
   final duration = routes_common.durationMinutes(step['duration']);
   return duration <= 0 ? 1 : duration;
+}
+
+double _stepDurationSeconds(Map<String, Object?> step) {
+  final staticSeconds = routes_common.durationSeconds(step['staticDuration']);
+  if (staticSeconds > 0) return staticSeconds;
+  final seconds = routes_common.durationSeconds(step['duration']);
+  // Keep the old at-least-a-minute floor for steps with no duration at all.
+  return seconds <= 0 ? 60 : seconds;
 }
 
 int? _minutesBetween(DateTime? depart, DateTime? arrive) {
