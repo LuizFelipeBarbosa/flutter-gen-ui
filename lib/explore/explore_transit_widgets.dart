@@ -142,9 +142,8 @@ class TransitRoutePreview extends StatefulWidget {
   State<TransitRoutePreview> createState() => _TransitRoutePreviewState();
 }
 
-class _TransitRoutePreviewState extends State<TransitRoutePreview> {
-  late final GooglePlacesClient _placesClient =
-      widget.placesClient ?? GooglePlacesClient();
+class _TransitRoutePreviewState extends State<TransitRoutePreview>
+    with PlacesClientResolver<TransitRoutePreview> {
   late final TransitRouteClient _routeClient =
       widget.routeClient ?? GoogleRoutesTransitClient();
 
@@ -155,14 +154,13 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview> {
   bool _grounded = false;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_groundRoute());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.placesClient;
+
+  @override
+  void onPlacesClientReady() => unawaited(_groundRoute());
 
   @override
   void dispose() {
-    if (widget.placesClient == null) _placesClient.close();
     if (widget.routeClient == null) _routeClient.close();
     super.dispose();
   }
@@ -174,7 +172,7 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview> {
 
     if (destinationQuery != null && destinationQuery.isNotEmpty) {
       try {
-        final results = await _placesClient.searchText(
+        final results = await placesClient.searchText(
           query: destinationQuery,
           maxResultCount: 1,
         );
@@ -524,23 +522,15 @@ class _StopEnrichment {
   final Uri? photoUri;
 }
 
-class _GeneratedItineraryTimelineState
-    extends State<GeneratedItineraryTimeline> {
-  late final GooglePlacesClient _client =
-      widget.placesClient ?? GooglePlacesClient();
+class _GeneratedItineraryTimelineState extends State<GeneratedItineraryTimeline>
+    with PlacesClientResolver<GeneratedItineraryTimeline> {
   final Map<int, _StopEnrichment> _enrichments = {};
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_loadEnrichments());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.placesClient;
 
   @override
-  void dispose() {
-    if (widget.placesClient == null) _client.close();
-    super.dispose();
-  }
+  void onPlacesClientReady() => unawaited(_loadEnrichments());
 
   Future<void> _loadEnrichments() async {
     for (var index = 0; index < widget.stops.length; index++) {
@@ -549,7 +539,7 @@ class _GeneratedItineraryTimelineState
       if (query.isEmpty) continue;
 
       try {
-        final results = await _client.searchText(
+        final results = await placesClient.searchText(
           query: query,
           maxResultCount: 1,
         );
@@ -573,7 +563,7 @@ class _GeneratedItineraryTimelineState
     final photo = place.primaryPhoto;
     if (photo == null) return null;
 
-    return _client.photoMediaUri(photo, maxWidthPx: 160, maxHeightPx: 160);
+    return placesClient.photoMediaUri(photo, maxWidthPx: 160, maxHeightPx: 160);
   }
 
   JsonMap _enrichedActionContext(int index) {
@@ -810,6 +800,7 @@ class _StopContent extends StatelessWidget {
               width: 56,
               height: 56,
               fit: BoxFit.cover,
+              cacheWidth: (56 * MediaQuery.devicePixelRatioOf(context)).round(),
               errorBuilder: (_, _, _) => const SizedBox(width: 56, height: 56),
             ),
           ),

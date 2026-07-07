@@ -23,7 +23,10 @@ flutter config --enable-web
 flutter clean
 flutter pub get
 
-build_args=(web --release --pwa-strategy=none)
+# Service worker caches assets for instant repeat visits; the trade-off is a
+# returning visitor gets the previous version once while the new one downloads
+# in the background (hard refresh forces the update).
+build_args=(web --release)
 
 append_dart_define() {
   local name="$1"

@@ -71,15 +71,15 @@ class ExploreHeroCard extends StatefulWidget {
   State<ExploreHeroCard> createState() => _ExploreHeroCardState();
 }
 
-class _ExploreHeroCardState extends State<ExploreHeroCard> {
-  late final GooglePlacesClient _client = widget.client ?? GooglePlacesClient();
+class _ExploreHeroCardState extends State<ExploreHeroCard>
+    with PlacesClientResolver<ExploreHeroCard> {
   Uri? _photoUri;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_loadPhoto());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.client;
+
+  @override
+  void onPlacesClientReady() => unawaited(_loadPhoto());
 
   @override
   void didUpdateWidget(covariant ExploreHeroCard oldWidget) {
@@ -90,18 +90,12 @@ class _ExploreHeroCardState extends State<ExploreHeroCard> {
     }
   }
 
-  @override
-  void dispose() {
-    if (widget.client == null) _client.close();
-    super.dispose();
-  }
-
   Future<void> _loadPhoto() async {
     final placeQuery = widget.placeQuery?.trim();
     if (placeQuery == null || placeQuery.isEmpty) return;
 
     try {
-      final results = await _client.searchText(
+      final results = await placesClient.searchText(
         query: placeQuery,
         maxResultCount: 1,
       );
@@ -111,7 +105,7 @@ class _ExploreHeroCardState extends State<ExploreHeroCard> {
       final photo = results.first.primaryPhoto;
       if (photo == null) return;
       setState(() {
-        _photoUri = _client.photoMediaUri(
+        _photoUri = placesClient.photoMediaUri(
           photo,
           maxWidthPx: 1200,
           maxHeightPx: 720,
@@ -138,6 +132,7 @@ class _ExploreHeroCardState extends State<ExploreHeroCard> {
               imageUrl: _photoUri?.toString(),
               fallbackImageUrl: null,
               fallbackIcon: Icons.travel_explore_rounded,
+              logicalHeight: 240,
             ),
             DecoratedBox(
               decoration: BoxDecoration(
@@ -451,15 +446,15 @@ class GeneratedExperienceCard extends StatefulWidget {
       _GeneratedExperienceCardState();
 }
 
-class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
-  late final GooglePlacesClient _client = widget.client ?? GooglePlacesClient();
+class _GeneratedExperienceCardState extends State<GeneratedExperienceCard>
+    with PlacesClientResolver<GeneratedExperienceCard> {
   _ExperiencePlaceEnrichment? _enrichment;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_loadEnrichment());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.client;
+
+  @override
+  void onPlacesClientReady() => unawaited(_loadEnrichment());
 
   @override
   void didUpdateWidget(covariant GeneratedExperienceCard oldWidget) {
@@ -470,18 +465,12 @@ class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
     }
   }
 
-  @override
-  void dispose() {
-    if (widget.client == null) _client.close();
-    super.dispose();
-  }
-
   Future<void> _loadEnrichment() async {
     final placeQuery = widget.placeQuery?.trim();
     if (placeQuery == null || placeQuery.isEmpty) return;
 
     try {
-      final results = await _client.searchText(
+      final results = await placesClient.searchText(
         query: placeQuery,
         maxResultCount: 1,
       );
@@ -495,7 +484,7 @@ class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
           place: place,
           photoUri: photo == null
               ? null
-              : _client.photoMediaUri(photo, maxWidthPx: 320),
+              : placesClient.photoMediaUri(photo, maxWidthPx: 320),
         );
       });
     } on Object {
@@ -562,6 +551,8 @@ class _GeneratedExperienceCardState extends State<GeneratedExperienceCard> {
                           fallbackImageUrl: null,
                           semanticLabel: widget.title,
                           fallbackIcon: Icons.explore_rounded,
+                          logicalWidth: 96,
+                          logicalHeight: 96,
                         ),
                       ),
                     ),
@@ -779,15 +770,15 @@ class PlaceStoryCard extends StatefulWidget {
   State<PlaceStoryCard> createState() => _PlaceStoryCardState();
 }
 
-class _PlaceStoryCardState extends State<PlaceStoryCard> {
-  late final GooglePlacesClient _client = widget.client ?? GooglePlacesClient();
+class _PlaceStoryCardState extends State<PlaceStoryCard>
+    with PlacesClientResolver<PlaceStoryCard> {
   _StoryPlaceEnrichment? _enrichment;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_loadEnrichment());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.client;
+
+  @override
+  void onPlacesClientReady() => unawaited(_loadEnrichment());
 
   @override
   void didUpdateWidget(covariant PlaceStoryCard oldWidget) {
@@ -798,18 +789,12 @@ class _PlaceStoryCardState extends State<PlaceStoryCard> {
     }
   }
 
-  @override
-  void dispose() {
-    if (widget.client == null) _client.close();
-    super.dispose();
-  }
-
   Future<void> _loadEnrichment() async {
     final placeQuery = widget.placeQuery.trim();
     if (placeQuery.isEmpty) return;
 
     try {
-      final results = await _client.searchText(
+      final results = await placesClient.searchText(
         query: placeQuery,
         maxResultCount: 1,
       );
@@ -823,7 +808,7 @@ class _PlaceStoryCardState extends State<PlaceStoryCard> {
           place: place,
           photoUri: photo == null
               ? null
-              : _client.photoMediaUri(
+              : placesClient.photoMediaUri(
                   photo,
                   maxWidthPx: 800,
                   maxHeightPx: 480,
@@ -871,6 +856,7 @@ class _PlaceStoryCardState extends State<PlaceStoryCard> {
               fallbackImageUrl: null,
               semanticLabel: widget.title,
               fallbackIcon: Icons.photo_camera_back_rounded,
+              logicalHeight: 180,
             ),
           ),
           Padding(

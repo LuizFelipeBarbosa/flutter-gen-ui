@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/places/places.dart';
@@ -374,6 +375,102 @@ void main() {
       expect(jsonEncode(list), isNot(contains('latitude')));
       expect(jsonEncode(list), isNot(contains('longitude')));
       expect(jsonEncode(list), isNot(contains('marker')));
+    });
+
+    test('caches identical searches within the TTL', () async {
+      var now = DateTime.parse('2026-07-06T12:00:00Z');
+      var requests = 0;
+      final client = GooglePlacesClient(
+        apiKey: 'places-key',
+        now: () => now,
+        httpClient: MockClient((request) async {
+          requests += 1;
+          return http.Response(
+            jsonEncode({
+              'places': [
+                {
+                  'id': 'coffee-1',
+                  'displayName': {'text': 'Sightglass Coffee'},
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+
+      final first = await client.searchText(query: 'coffee');
+      final second = await client.searchText(query: 'coffee');
+      expect(second, same(first));
+      expect(requests, 1);
+
+      await client.searchText(query: 'tea');
+      expect(requests, 2, reason: 'different query is a different key');
+
+      now = now.add(const Duration(minutes: 11));
+      await client.searchText(query: 'coffee');
+      expect(requests, 3, reason: 'expired entry refetches');
+    });
+
+    test('concurrent identical searches share one request', () async {
+      var requests = 0;
+      final gate = Completer<void>();
+      final client = GooglePlacesClient(
+        apiKey: 'places-key',
+        httpClient: MockClient((request) async {
+          requests += 1;
+          await gate.future;
+          return http.Response(jsonEncode({'places': <Object?>[]}), 200);
+        }),
+      );
+
+      final first = client.searchText(query: 'coffee');
+      final second = client.searchText(query: 'coffee');
+      gate.complete();
+
+      await Future.wait([first, second]);
+      expect(requests, 1);
+    });
+
+    test('a failed search is not cached and retries', () async {
+      var requests = 0;
+      final client = GooglePlacesClient(
+        apiKey: 'places-key',
+        httpClient: MockClient((request) async {
+          requests += 1;
+          if (requests == 1) return http.Response('server error', 500);
+          return http.Response(jsonEncode({'places': <Object?>[]}), 200);
+        }),
+      );
+
+      await expectLater(
+        client.searchText(query: 'coffee'),
+        throwsA(isA<PlacesException>()),
+      );
+      await client.searchText(query: 'coffee');
+      expect(requests, 2);
+    });
+
+    test('cached results are unmodifiable', () async {
+      final client = GooglePlacesClient(
+        apiKey: 'places-key',
+        httpClient: MockClient((request) async {
+          return http.Response(
+            jsonEncode({
+              'places': [
+                {
+                  'id': 'coffee-1',
+                  'displayName': {'text': 'Sightglass Coffee'},
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+
+      final results = await client.searchText(query: 'coffee');
+      expect(results.clear, throwsUnsupportedError);
     });
   });
 }

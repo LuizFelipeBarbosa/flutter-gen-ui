@@ -1,5 +1,7 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:bayhop/shell/surface_motion.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as json_value;
 import 'package:flutter/material.dart';
@@ -116,21 +118,21 @@ class BayHopFrostedSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // While the shell chrome is in motion (sheet drag, map pan) the backdrop
+    // blur re-executes every frame, so it is swapped for a slightly more
+    // opaque plain fill until the gesture settles. Without a scope (widget
+    // tests, modal routes) the surface stays blurred unconditionally.
+    final motion = BayHopSurfaceMotionScope.maybeOf(context);
     final surface = ClipRRect(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: opacity),
-            borderRadius: borderRadius,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: borderOpacity),
+      child: motion == null
+          ? _surface(inMotion: false, child: child)
+          : ValueListenableBuilder<bool>(
+              valueListenable: motion,
+              child: child,
+              builder: (context, inMotion, child) =>
+                  _surface(inMotion: inMotion, child: child!),
             ),
-          ),
-          child: child,
-        ),
-      ),
     );
 
     final shadows = boxShadow;
@@ -138,6 +140,37 @@ class BayHopFrostedSurface extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: borderRadius, boxShadow: shadows),
       child: surface,
+    );
+  }
+
+  Widget _surface({required bool inMotion, required Widget child}) {
+    // The fill sits in a Stack sibling above the blur (rather than inside
+    // the BackdropFilter) so the AnimatedContainer keeps its element — and
+    // its color tween — when the blur layer mounts or unmounts.
+    final fillAlpha = inMotion ? math.min(opacity + 0.10, 0.97) : opacity;
+    return Stack(
+      children: [
+        if (!inMotion)
+          Positioned.fill(
+            key: const ValueKey('frosted-surface-blur'),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        AnimatedContainer(
+          key: const ValueKey('frosted-surface-fill'),
+          duration: const Duration(milliseconds: 120),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: fillAlpha),
+            borderRadius: borderRadius,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: borderOpacity),
+            ),
+          ),
+          child: child,
+        ),
+      ],
     );
   }
 }
@@ -200,39 +233,44 @@ class _BayHopLiveDotState extends State<BayHopLiveDot>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value;
-        final scale = 1 - 0.22 * t;
-        final opacity = 1 - 0.72 * t;
-        return SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Center(
-            child: Opacity(
-              opacity: opacity.clamp(0.0, 1.0),
-              child: Transform.scale(
-                scale: scale,
-                child: Container(
-                  width: widget.size,
-                  height: widget.size,
-                  decoration: BoxDecoration(
-                    color: widget.color,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: widget.color.withValues(alpha: 0.18),
-                        spreadRadius: 3,
-                      ),
-                    ],
+    // RepaintBoundary keeps the ~60fps pulse from dirtying the surrounding
+    // layer (which would force every frosted surface above the map to
+    // re-blur each tick).
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value;
+          final scale = 1 - 0.22 * t;
+          final opacity = 1 - 0.72 * t;
+          return SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: Center(
+              child: Opacity(
+                opacity: opacity.clamp(0.0, 1.0),
+                child: Transform.scale(
+                  scale: scale,
+                  child: Container(
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: BoxDecoration(
+                      color: widget.color,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: widget.color.withValues(alpha: 0.18),
+                          spreadRadius: 3,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -269,28 +307,32 @@ class _BayHopSkeletonBarState extends State<BayHopSkeletonBar>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final shift = (_controller.value * 2 - 1) * 2;
-        return Container(
-          width: widget.width,
-          height: widget.height,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.radius),
-            gradient: LinearGradient(
-              begin: Alignment(-1 - shift, 0),
-              end: Alignment(1 - shift, 0),
-              colors: const [
-                Color(0xFFE7EBEE),
-                Color(0xFFF5F8F9),
-                Color(0xFFE7EBEE),
-              ],
-              stops: const [0.25, 0.37, 0.63],
+    // RepaintBoundary isolates the shimmer's continuous repaints; see
+    // BayHopLiveDot above.
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final shift = (_controller.value * 2 - 1) * 2;
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.radius),
+              gradient: LinearGradient(
+                begin: Alignment(-1 - shift, 0),
+                end: Alignment(1 - shift, 0),
+                colors: const [
+                  Color(0xFFE7EBEE),
+                  Color(0xFFF5F8F9),
+                  Color(0xFFE7EBEE),
+                ],
+                stops: const [0.25, 0.37, 0.63],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

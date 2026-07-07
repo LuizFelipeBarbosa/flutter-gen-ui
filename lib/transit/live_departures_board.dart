@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
+import 'package:bayhop/transit/live_departures_scope.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:bayhop/util/json.dart' as json_value;
@@ -113,24 +114,70 @@ class LiveBartDeparturesBoard extends StatelessWidget {
   }
 }
 
-class _LiveTransitDeparturesBoardState
-    extends State<LiveTransitDeparturesBoard> {
-  late final LiveDeparturesClient _client =
-      widget.client ?? LiveDeparturesClient();
+class _LiveTransitDeparturesBoardState extends State<LiveTransitDeparturesBoard>
+    with WidgetsBindingObserver {
+  LiveDeparturesClient? _resolvedClient;
+  bool _ownsClient = false;
   Timer? _refreshTimer;
   LiveDepartureBoard? _board;
   Object? _error;
   DateTime? _updatedAt;
   bool _loading = true;
 
+  LiveDeparturesClient get _client => _resolvedClient!;
+
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Resolution precedence: widget-injected (tests) → app scope (shared
+    // caches survive board unmounts) → self-created (standalone pumps).
+    // Inherited lookups are not legal in initState, so the initial load and
+    // the poll timer start here, on the first run only.
+    if (_resolvedClient == null) {
+      final injected = widget.client ?? LiveDeparturesScope.maybeOf(context);
+      _resolvedClient = injected ?? LiveDeparturesClient();
+      _ownsClient = injected == null;
+      unawaited(_load());
+      _startPolling();
+    }
+  }
+
+  void _startPolling() {
+    if (_refreshTimer != null) return;
     _refreshTimer = Timer.periodic(
       const Duration(seconds: 30),
       (_) => unawaited(_load()),
     );
+  }
+
+  void _stopPolling() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Polling live departures while the app is backgrounded wastes API
+    // quota and battery.
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (_resolvedClient != null && _refreshTimer == null) {
+          unawaited(_load());
+          _startPolling();
+        }
+      case AppLifecycleState.inactive:
+        break;
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        _stopPolling();
+    }
   }
 
   @override
@@ -146,8 +193,9 @@ class _LiveTransitDeparturesBoardState
 
   @override
   void dispose() {
-    _refreshTimer?.cancel();
-    if (widget.client == null) _client.close();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopPolling();
+    if (_ownsClient) _resolvedClient?.close();
     super.dispose();
   }
 

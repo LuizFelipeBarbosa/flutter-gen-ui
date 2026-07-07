@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/transit/live_departures_client.dart';
@@ -637,6 +638,68 @@ void main() {
         expect(board.departures, isNotEmpty);
       },
     );
+
+    test("monitors a station's platforms in parallel", () async {
+      // Each platform's response is held until the other platform's request
+      // has arrived — this only completes if the two StopMonitoring calls
+      // are in flight concurrently (the serial version would deadlock and
+      // time out).
+      final bothArrived = Completer<void>();
+      var monitoringArrivals = 0;
+      final client = LiveDeparturesClient(
+        key511: 'test-511-key',
+        now: () => DateTime.parse('2026-06-26T12:00:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/transit/operators') {
+            return _jsonResponse({
+              'operators': [
+                {'Id': 'SF', 'Name': 'San Francisco Muni', 'Monitored': true},
+              ],
+            });
+          }
+          if (request.url.path == '/transit/lines') {
+            return _jsonResponse({'lines': <Object>[]});
+          }
+          if (request.url.path == '/transit/stops') {
+            return _jsonResponse({
+              'Contents': {
+                'dataObjects': {
+                  'id': 'SF',
+                  'ScheduledStopPoint': [
+                    {'id': '15419', 'Name': 'Metro Van Ness Station'},
+                    {'id': '16996', 'Name': 'Van Ness Station Outbound'},
+                  ],
+                },
+              },
+            });
+          }
+          if (request.url.path == '/transit/StopMonitoring') {
+            monitoringArrivals += 1;
+            if (monitoringArrivals == 2) bothArrived.complete();
+            await bothArrived.future;
+            return _jsonResponse(
+              _siri([
+                _visit(
+                  line: 'N',
+                  publishedLine: 'N',
+                  destination: 'Ocean Beach',
+                  stopName: 'Van Ness Station',
+                  expectedDeparture: '2026-06-26T12:04:00Z',
+                ),
+              ]),
+            );
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final board = await client.fetch511Departures(
+        agency: 'SF',
+        stopName: 'Van Ness',
+      );
+
+      expect(board.departures, hasLength(2));
+    });
 
     test('rejects a stop name matching too many station platforms', () {
       final client = LiveDeparturesClient(
@@ -1295,6 +1358,327 @@ void main() {
         expect(departuresRequests, 2);
       },
     );
+  });
+
+  group('Transitland soft deadline', () {
+    Map<String, Object?> departuresPayload(String stopName) => {
+      'stops': [
+        {
+          'stop_name': stopName,
+          'departures': [
+            {
+              'trip': {
+                'trip_headsign': 'Uptown',
+                'route': {
+                  'route_short_name': 'A',
+                  'agency': {'agency_name': 'City Transit'},
+                },
+              },
+              'departure': {'estimated_utc': '2026-07-05T18:30:00Z'},
+            },
+          ],
+        },
+      ],
+    };
+
+    test('renders the responsive platform instead of waiting for a '
+        'straggler in the same group', () async {
+      final gate = Completer<void>();
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        transitlandSoftDeadline: const Duration(milliseconds: 50),
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'onestop_id': 's-slow',
+                  'stop_name': 'Central Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.0001],
+                  },
+                },
+                {
+                  'onestop_id': 's-fast',
+                  'stop_name': 'Central Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.0002],
+                  },
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-slow/departures') {
+            await gate.future;
+            return _jsonResponse(departuresPayload('Central Station'));
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-fast/departures') {
+            return _jsonResponse(departuresPayload('Central Station'));
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final board = await client.fetch(
+        const LiveDeparturesRequest.global(lat: 37, lng: -122),
+      );
+
+      expect(board.station, 'Central Station');
+      expect(board.departures, hasLength(1));
+      gate.complete();
+    });
+
+    test('straggler completion replaces the cached partial board within '
+        'the TTL', () async {
+      final gate = Completer<void>();
+      var slowRequests = 0;
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        transitlandSoftDeadline: const Duration(milliseconds: 50),
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'onestop_id': 's-slow',
+                  'stop_name': 'Central Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.0001],
+                  },
+                },
+                {
+                  'onestop_id': 's-fast',
+                  'stop_name': 'Central Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.0002],
+                  },
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-slow/departures') {
+            slowRequests += 1;
+            await gate.future;
+            return _jsonResponse(departuresPayload('Central Station'));
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-fast/departures') {
+            return _jsonResponse(departuresPayload('Central Station'));
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      const request = LiveDeparturesRequest.global(lat: 37, lng: -122);
+      final partial = await client.fetch(request);
+      expect(partial.departures, hasLength(1), reason: 'soft partial board');
+
+      // The straggler settles; its rows must replace the cached partial
+      // board so the next poll (well within the 60s TTL) serves them
+      // without a new probe fan-out.
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      final refreshed = await client.fetch(request);
+      expect(refreshed.departures, hasLength(2));
+      expect(slowRequests, 1, reason: 'no re-probe; rebuilt from results');
+    });
+
+    test('a farther group never wins while the nearest group is still '
+        'resolving', () async {
+      final gate = Completer<void>();
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        transitlandSoftDeadline: const Duration(milliseconds: 50),
+        now: () => DateTime.parse('2026-07-05T18:20:00Z'),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'onestop_id': 's-near',
+                  'stop_name': 'Near Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.0001],
+                  },
+                },
+                {
+                  'onestop_id': 's-far',
+                  'stop_name': 'Far Station',
+                  'geometry': {
+                    'coordinates': [-122.0, 37.01],
+                  },
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-near/departures') {
+            await gate.future;
+            return _jsonResponse(departuresPayload('Near Station'));
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-far/departures') {
+            return _jsonResponse(departuresPayload('Far Station'));
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      // The nearest group's only probe resolves well after the soft
+      // deadline; the fetch must wait for it rather than let the farther
+      // group jump the queue.
+      unawaited(
+        Future<void>.delayed(
+          const Duration(milliseconds: 150),
+        ).then((_) => gate.complete()),
+      );
+      final board = await client.fetch(
+        const LiveDeparturesRequest.global(lat: 37, lng: -122),
+      );
+
+      expect(board.station, 'Near Station');
+    });
+  });
+
+  group('LiveDeparturesClient request de-duplication', () {
+    test('concurrent fetches for the same board share one request', () async {
+      var stopsRequests = 0;
+      final gate = Completer<void>();
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            return _jsonResponse({
+              'stops': [
+                {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+            stopsRequests += 1;
+            await gate.future;
+            return _jsonResponse({
+              'stops': [
+                {
+                  'stop_name': 'Central Station',
+                  'departures': [
+                    {
+                      'trip': {
+                        'route': {
+                          'route_long_name': 'Line 1',
+                          'agency': {'agency_name': 'Agency'},
+                        },
+                      },
+                      'departure': {
+                        'estimated_utc': '2126-07-05T18:30:00Z',
+                      },
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      const request = LiveDeparturesRequest.global(
+        stopName: 'Central Station',
+      );
+      final first = client.fetch(request);
+      final second = client.fetch(request);
+      gate.complete();
+
+      final boards = await Future.wait([first, second]);
+      expect(boards[0], same(boards[1]));
+      expect(stopsRequests, 1);
+    });
+
+    test('concurrent discovery lookups share one request', () async {
+      var stopsRequests = 0;
+      final gate = Completer<void>();
+      final client = LiveDeparturesClient(
+        key511: 'test-511-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/transit/stops') {
+            stopsRequests += 1;
+            await gate.future;
+            return _jsonResponse({
+              'Contents': {
+                'dataObjects': {
+                  'ScheduledStopPoint': [
+                    {
+                      'id': '15184',
+                      'Name': 'Market St & 7th St',
+                    },
+                  ],
+                },
+              },
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final first = client.stopsForAgency('SF');
+      final second = client.stopsForAgency('SF');
+      gate.complete();
+
+      final stops = await Future.wait([first, second]);
+      expect(stops[0], same(stops[1]));
+      expect(stopsRequests, 1);
+    });
+
+    test('a failed board fetch is not cached and retries', () async {
+      var requests = 0;
+      final client = LiveDeparturesClient(
+        transitlandApiKey: 'test-tl-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v2/rest/stops') {
+            requests += 1;
+            if (requests == 1) return http.Response('server error', 500);
+            return _jsonResponse({
+              'stops': [
+                {'onestop_id': 's-1', 'stop_name': 'Central Station'},
+              ],
+            });
+          }
+          if (request.url.path == '/api/v2/rest/stops/s-1/departures') {
+            return _jsonResponse({
+              'stops': [
+                {
+                  'stop_name': 'Central Station',
+                  'departures': [
+                    {
+                      'trip': {
+                        'route': {
+                          'route_long_name': 'Line 1',
+                          'agency': {'agency_name': 'Agency'},
+                        },
+                      },
+                      'departure': {
+                        'estimated_utc': '2126-07-05T18:30:00Z',
+                      },
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      const request = LiveDeparturesRequest.global(
+        stopName: 'Central Station',
+      );
+      await expectLater(
+        client.fetch(request),
+        throwsA(isA<LiveDeparturesException>()),
+      );
+      final board = await client.fetch(request);
+      expect(board.station, 'Central Station');
+    });
   });
 }
 

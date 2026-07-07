@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/model/model_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 enum InceptionReasoningEffort {
@@ -30,7 +31,12 @@ class InceptionModelClient extends ModelClient {
     http.Client? httpClient,
     Duration? connectTimeout,
     Duration? idleTimeout,
-  }) : _model = model ?? _defaultModel,
+    this.historyWindowMaxMessages = 12,
+  }) : assert(
+         historyWindowMaxMessages > 0,
+         'historyWindowMaxMessages must be positive',
+       ),
+       _model = model ?? _defaultModel,
        _reasoningEffort = reasoningEffort ?? _defaultReasoningEffort,
        _temperature = temperature ?? _defaultTemperature,
        _maxTokens = maxTokens ?? _defaultMaxTokens,
@@ -63,6 +69,11 @@ class InceptionModelClient extends ModelClient {
   final Duration _connectTimeout;
   final Duration _idleTimeout;
 
+  /// Caps how many trailing history messages are serialized per request
+  /// (≈ 6 turns). The in-memory [ModelClient.history] list itself is never
+  /// mutated — GenUiSession's rollback indices must stay valid.
+  final int historyWindowMaxMessages;
+
   @override
   Stream<String> generateResponse() async* {
     final apiKey = _apiKey.trim();
@@ -88,7 +99,10 @@ class InceptionModelClient extends ModelClient {
             'model': _model,
             'messages': [
               {'role': 'system', 'content': systemPrompt},
-              ...history.map(_toMessageJson),
+              ...windowedHistory(
+                history,
+                historyWindowMaxMessages,
+              ).map(_toMessageJson),
             ],
             'max_tokens': _maxTokens,
             'reasoning_effort': _reasoningEffort.value,
@@ -142,6 +156,28 @@ class InceptionModelClient extends ModelClient {
     if (finishReason.value == 'length') {
       throw const ModelResponseTruncatedException();
     }
+  }
+
+  /// Returns the trailing slice of [history] to serialize on a request.
+  ///
+  /// Returns [history] unchanged when it already fits within [maxMessages].
+  /// Otherwise takes the last [maxMessages] entries and drops any leading
+  /// model turns so the window never starts with an orphaned model message;
+  /// the final entry (the just-appended user message) is always kept. Never
+  /// mutates [history] itself.
+  @visibleForTesting
+  static List<ModelMessage> windowedHistory(
+    List<ModelMessage> history,
+    int maxMessages,
+  ) {
+    if (history.length <= maxMessages) return history;
+
+    var start = history.length - maxMessages;
+    while (start < history.length - 1 &&
+        history[start].role == MessageRole.model) {
+      start++;
+    }
+    return history.sublist(start);
   }
 
   Map<String, String> _toMessageJson(ModelMessage message) => {

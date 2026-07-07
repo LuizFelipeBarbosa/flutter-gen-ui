@@ -168,6 +168,174 @@ void main() {
 
     expect(await client.sendMessage('Hello').join(), 'Done');
   });
+
+  group('history windowing', () {
+    Map<String, dynamic> reply(String content) => {
+      'choices': [
+        {
+          'delta': {'content': content},
+          'finish_reason': 'stop',
+        },
+      ],
+    };
+
+    test('sends every history message when shorter than the window', () async {
+      late Map<String, dynamic> requestBody;
+      final httpClient = MockClient((request) async {
+        requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          ['data: ${jsonEncode(reply('ok'))}', '', 'data: [DONE]', ''].join(
+            '\n',
+          ),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+
+      final client = InceptionModelClient(
+        systemPrompt: 'System prompt',
+        apiKey: 'test-key',
+        httpClient: httpClient,
+      );
+      addTearDown(client.dispose);
+
+      await client.sendMessage('Turn 1').join();
+      await client.sendMessage('Turn 2').join();
+
+      expect(requestBody['messages'], [
+        {'role': 'system', 'content': 'System prompt'},
+        {'role': 'user', 'content': 'Turn 1'},
+        {'role': 'assistant', 'content': 'ok'},
+        {'role': 'user', 'content': 'Turn 2'},
+      ]);
+    });
+
+    test(
+      'caps and aligns the window when history exceeds the max',
+      () async {
+        late Map<String, dynamic> requestBody;
+        final httpClient = MockClient((request) async {
+          requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            ['data: ${jsonEncode(reply('ok'))}', '', 'data: [DONE]', ''].join(
+              '\n',
+            ),
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        });
+
+        final client = InceptionModelClient(
+          systemPrompt: 'System prompt',
+          apiKey: 'test-key',
+          httpClient: httpClient,
+          historyWindowMaxMessages: 4,
+        );
+        addTearDown(client.dispose);
+
+        for (var turn = 1; turn <= 5; turn++) {
+          await client.sendMessage('Turn $turn').join();
+        }
+
+        final messages = requestBody['messages'] as List<dynamic>;
+        expect(messages.first, {'role': 'system', 'content': 'System prompt'});
+        expect(messages.length, lessThanOrEqualTo(1 + 4));
+        expect(messages[1], containsPair('role', 'user'));
+        expect(messages.last, {'role': 'user', 'content': 'Turn 5'});
+      },
+    );
+
+    test('does not mutate the in-memory history list', () async {
+      final httpClient = MockClient((request) async {
+        return http.Response(
+          ['data: ${jsonEncode(reply('ok'))}', '', 'data: [DONE]', ''].join(
+            '\n',
+          ),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+
+      final client = InceptionModelClient(
+        systemPrompt: 'System prompt',
+        apiKey: 'test-key',
+        httpClient: httpClient,
+        historyWindowMaxMessages: 2,
+      );
+      addTearDown(client.dispose);
+
+      for (var turn = 1; turn <= 4; turn++) {
+        await client.sendMessage('Turn $turn').join();
+      }
+
+      expect(client.history.length, 8);
+    });
+
+    test('honors a custom historyWindowMaxMessages value', () async {
+      late Map<String, dynamic> requestBody;
+      final httpClient = MockClient((request) async {
+        requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          ['data: ${jsonEncode(reply('ok'))}', '', 'data: [DONE]', ''].join(
+            '\n',
+          ),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+
+      final client = InceptionModelClient(
+        systemPrompt: 'System prompt',
+        apiKey: 'test-key',
+        httpClient: httpClient,
+        historyWindowMaxMessages: 2,
+      );
+      addTearDown(client.dispose);
+
+      for (var turn = 1; turn <= 4; turn++) {
+        await client.sendMessage('Turn $turn').join();
+      }
+
+      final messages = requestBody['messages'] as List<dynamic>;
+      // System prompt + at most 2 windowed history messages.
+      expect(messages.length, lessThanOrEqualTo(1 + 2));
+      expect(messages.last, {'role': 'user', 'content': 'Turn 4'});
+    });
+
+    test('windowedHistory keeps history unchanged when within the max', () {
+      final history = [
+        const ModelMessage.user('a'),
+        const ModelMessage.model('b'),
+        const ModelMessage.user('c'),
+      ];
+
+      expect(
+        InceptionModelClient.windowedHistory(history, 5),
+        same(history),
+      );
+    });
+
+    test(
+      'windowedHistory drops leading model turns so the window starts '
+      'with a user message',
+      () {
+        final history = [
+          const ModelMessage.user('t1'),
+          const ModelMessage.model('r1'),
+          const ModelMessage.user('t2'),
+          const ModelMessage.model('r2'),
+          const ModelMessage.user('t3'),
+        ];
+
+        // Window of 4 raw-slices to [model(r1), user(t2), model(r2),
+        // user(t3)]; the leading model turn must be dropped.
+        final windowed = InceptionModelClient.windowedHistory(history, 4);
+
+        expect(windowed.first.role, MessageRole.user);
+        expect(windowed.last.text, 't3');
+      },
+    );
+  });
 }
 
 Map<String, dynamic> _finishChunk(String reason) => {

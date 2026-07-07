@@ -168,7 +168,9 @@ void main() {
       final imageFinder = find.byType(Image);
       expect(imageFinder, findsOneWidget);
       final image = tester.widget<Image>(imageFinder);
-      expect((image.image as NetworkImage).url, contains('/media'));
+      // Decode-sized images wrap their provider in a ResizeImage.
+      final provider = (image.image as ResizeImage).imageProvider;
+      expect((provider as NetworkImage).url, contains('/media'));
     });
 
     testWidgets('per-stop add dispatches an ItineraryStop.fromAction payload', (

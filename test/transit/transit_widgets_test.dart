@@ -942,6 +942,45 @@ void main() {
     },
   );
 
+  group('LiveTransitDeparturesBoard lifecycle-aware polling', () {
+    testWidgets('stops polling while backgrounded and resumes on foreground', (
+      tester,
+    ) async {
+      final client = _CountingDeparturesClient();
+
+      await tester.pumpWidget(
+        _TestApp(
+          child: LiveTransitDeparturesBoard(
+            request: const LiveDeparturesRequest.bart(stationAbbr: 'EMBR'),
+            client: client,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(client.fetchCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.paused,
+      );
+      await tester.pump(const Duration(seconds: 61));
+      expect(client.fetchCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pump();
+      expect(client.fetchCount, 2);
+
+      await tester.pump(const Duration(seconds: 31));
+      expect(client.fetchCount, 3);
+
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
   testWidgets(
     'LiveTransitDeparturesBoard shows a warning note on global fetch failure',
     (tester) async {
@@ -1004,6 +1043,24 @@ class _FailingGlobalDeparturesClient extends LiveDeparturesClient {
   @override
   Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
     throw const LiveDeparturesException('No transit stops found nearby');
+  }
+
+  @override
+  void close() {}
+}
+
+class _CountingDeparturesClient extends LiveDeparturesClient {
+  int fetchCount = 0;
+
+  @override
+  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
+    fetchCount += 1;
+    return const LiveDepartureBoard(
+      station: 'Embarcadero',
+      departures: [
+        LiveDeparture(line: 'bart-yellow', destination: 'SFO', minutes: 4),
+      ],
+    );
   }
 
   @override

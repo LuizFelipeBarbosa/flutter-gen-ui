@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transitland_departures.dart';
+import 'package:bayhop/util/async_cache.dart';
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
@@ -184,6 +185,10 @@ class LiveDeparturesClient {
     // Transitland computes departures for cold stops on demand, which can
     // take tens of seconds on the first hit before their cache warms.
     this.transitlandTimeout = const Duration(seconds: 25),
+    // After this long, a partially-resolved probe fan-out renders whatever
+    // the nearest responsive stop returned instead of waiting for the
+    // slowest cold stop; the 30s poll fills in the rest.
+    this.transitlandSoftDeadline = const Duration(seconds: 7),
     this.cacheDuration = const Duration(seconds: 60),
     DateTime Function()? now,
   }) : _httpClient = httpClient ?? http.Client(),
@@ -200,12 +205,21 @@ class LiveDeparturesClient {
   final String proxyBaseUrl;
   final Duration timeout;
   final Duration transitlandTimeout;
+  final Duration transitlandSoftDeadline;
   final Duration cacheDuration;
 
-  final Map<String, _CachedBoard> _departureCache = {};
-  List<TransitAgencyInfo>? _agencies;
-  final Map<String, Map<String, TransitRouteInfo>> _routesByAgency = {};
-  final Map<String, List<TransitStopInfo>> _stopsByAgency = {};
+  // Board results expire with [cacheDuration]; the 511 discovery lists
+  // (operators/lines/stops) rarely change, so they live for the client's
+  // lifetime. All four de-duplicate concurrent in-flight lookups, so N
+  // boards rendered from one model response share single fetches.
+  late final KeyedAsyncCache<LiveDepartureBoard> _departureCache =
+      KeyedAsyncCache(ttl: cacheDuration, now: _now);
+  late final KeyedAsyncCache<List<TransitAgencyInfo>> _agenciesCache =
+      KeyedAsyncCache(now: _now);
+  late final KeyedAsyncCache<Map<String, TransitRouteInfo>> _routesByAgency =
+      KeyedAsyncCache(now: _now);
+  late final KeyedAsyncCache<List<TransitStopInfo>> _stopsByAgency =
+      KeyedAsyncCache(now: _now);
 
   Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
     return _fetchWithCache(request);
@@ -235,97 +249,76 @@ class LiveDeparturesClient {
     );
   }
 
-  Future<LiveDepartureBoard> _fetchWithCache(
-    LiveDeparturesRequest request,
-  ) async {
-    final cacheKey = request.cacheKey;
-    final cached = _departureCache[cacheKey];
-    if (cached != null && _now().difference(cached.fetchedAt) < cacheDuration) {
-      return cached.board;
-    }
-
-    final board = switch (request.source) {
-      LiveDeparturesSource.bart => await _fetchBartDeparturesFromNetwork(
-        request.stationAbbr ?? request.stationName ?? '',
-      ),
-      LiveDeparturesSource.sf511 => await _fetch511DeparturesFromNetwork(
-        request,
-      ),
-      LiveDeparturesSource.global =>
-        await _fetchTransitlandDeparturesFromNetwork(request),
-    };
-    _departureCache[cacheKey] = _CachedBoard(
-      board: board,
-      fetchedAt: board.fetchedAt ?? _now(),
-    );
-    return board;
+  Future<LiveDepartureBoard> _fetchWithCache(LiveDeparturesRequest request) {
+    return _departureCache.fetch(request.cacheKey, () async {
+      return switch (request.source) {
+        LiveDeparturesSource.bart => _fetchBartDeparturesFromNetwork(
+          request.stationAbbr ?? request.stationName ?? '',
+        ),
+        LiveDeparturesSource.sf511 => _fetch511DeparturesFromNetwork(request),
+        LiveDeparturesSource.global => _fetchTransitlandDeparturesFromNetwork(
+          request,
+        ),
+      };
+    });
   }
 
-  Future<List<TransitAgencyInfo>> monitoredAgencies() async {
-    final cached = _agencies;
-    if (cached != null) return cached;
-
-    _require511Key();
-    final data = await _getJson(
-      _uri511('/transit/operators'),
-      service: '511 operators',
-      buildException: LiveDeparturesException.new,
-    );
-    final agencies = _parseAgencies(data);
-    if (agencies.isEmpty) {
-      throw const LiveDeparturesException(
-        '511 did not return any monitored transit agencies',
+  Future<List<TransitAgencyInfo>> monitoredAgencies() {
+    return _agenciesCache.fetch('operators', () async {
+      _require511Key();
+      final data = await _getJson(
+        _uri511('/transit/operators'),
+        service: '511 operators',
+        buildException: LiveDeparturesException.new,
       );
-    }
-
-    _agencies = agencies;
-    return agencies;
+      final agencies = _parseAgencies(data);
+      if (agencies.isEmpty) {
+        throw const LiveDeparturesException(
+          '511 did not return any monitored transit agencies',
+        );
+      }
+      return agencies;
+    });
   }
 
-  Future<Map<String, TransitRouteInfo>> routesForAgency(String agency) async {
+  Future<Map<String, TransitRouteInfo>> routesForAgency(String agency) {
     final normalizedAgency = _normalizeAgencyId(agency);
     if (normalizedAgency.isEmpty) {
       throw const LiveDeparturesException('511 agency is required');
     }
 
-    final cached = _routesByAgency[normalizedAgency];
-    if (cached != null) return cached;
-
-    _require511Key();
-    final data = await _getJson(
-      _uri511('/transit/lines', {'operator_id': normalizedAgency}),
-      service: '511 lines',
-      buildException: LiveDeparturesException.new,
-    );
-    final routes = _parseRoutes(data);
-    _routesByAgency[normalizedAgency] = routes;
-    return routes;
+    return _routesByAgency.fetch(normalizedAgency, () async {
+      _require511Key();
+      final data = await _getJson(
+        _uri511('/transit/lines', {'operator_id': normalizedAgency}),
+        service: '511 lines',
+        buildException: LiveDeparturesException.new,
+      );
+      return _parseRoutes(data);
+    });
   }
 
-  Future<List<TransitStopInfo>> stopsForAgency(String agency) async {
+  Future<List<TransitStopInfo>> stopsForAgency(String agency) {
     final normalizedAgency = _normalizeAgencyId(agency);
     if (normalizedAgency.isEmpty) {
       throw const LiveDeparturesException('511 agency is required');
     }
 
-    final cached = _stopsByAgency[normalizedAgency];
-    if (cached != null) return cached;
-
-    _require511Key();
-    final data = await _getJson(
-      _uri511('/transit/stops', {'operator_id': normalizedAgency}),
-      service: '511 stops',
-      buildException: LiveDeparturesException.new,
-    );
-    final stops = _parseStops(data);
-    if (stops.isEmpty) {
-      throw LiveDeparturesException(
-        '511 did not return stops for agency $normalizedAgency',
+    return _stopsByAgency.fetch(normalizedAgency, () async {
+      _require511Key();
+      final data = await _getJson(
+        _uri511('/transit/stops', {'operator_id': normalizedAgency}),
+        service: '511 stops',
+        buildException: LiveDeparturesException.new,
       );
-    }
-
-    _stopsByAgency[normalizedAgency] = stops;
-    return stops;
+      final stops = _parseStops(data);
+      if (stops.isEmpty) {
+        throw LiveDeparturesException(
+          '511 did not return stops for agency $normalizedAgency',
+        );
+      }
+      return stops;
+    });
   }
 
   Future<LiveDepartureBoard> _fetchBartDeparturesFromNetwork(
@@ -359,26 +352,44 @@ class LiveDeparturesClient {
     _require511Key();
 
     final agency = await _resolveAgency(request.agency, request.agencyName);
+    // Lines and stops both depend only on the agency id, so the two
+    // discovery calls overlap. _routesForAgencyOrEmpty never throws, so it
+    // is safe to leave in flight while stops resolve.
+    final routesFuture = _routesForAgencyOrEmpty(agency.id);
     final stops = await _resolveStops(
       agency.id,
       request.stopCode,
       request.stopName,
       request.lineFilter,
     );
-    final routes = await _routesForAgencyOrEmpty(agency.id);
+    final routes = await routesFuture;
+
+    // A station matched to several platforms monitors each in parallel; one
+    // dead platform becomes a stop error instead of sinking the board.
+    final fetchedAt = _now();
+    final results = await Future.wait([
+      for (final stop in stops)
+        _getJson(
+              _uri511('/transit/StopMonitoring', {
+                'agency': agency.id,
+                'stopcode': stop.code,
+              }),
+              service: '511 StopMonitoring',
+              buildException: LiveDeparturesException.new,
+            )
+            .then<(Object?, String?)>((data) => (data, null))
+            .onError<LiveDeparturesException>(
+              (error, _) => (null, error.message),
+            ),
+    ]);
 
     final visits = <Map<String, Object?>>[];
     final stopErrors = <String>[];
-    for (final stop in stops) {
-      final data = await _getJson(
-        _uri511('/transit/StopMonitoring', {
-          'agency': agency.id,
-          'stopcode': stop.code,
-        }),
-        service: '511 StopMonitoring',
-        buildException: LiveDeparturesException.new,
-      );
-
+    for (final (data, fetchError) in results) {
+      if (fetchError != null) {
+        stopErrors.add(fetchError);
+        continue;
+      }
       final error = _siriErrorMessage(data);
       if (error != null) {
         stopErrors.add(error);
@@ -391,7 +402,6 @@ class LiveDeparturesClient {
       throw LiveDeparturesException(stopErrors.first);
     }
 
-    final fetchedAt = _now();
     final departures = <LiveDeparture>[];
     for (final visit in visits) {
       final journey = json_util.map(visit['MonitoredVehicleJourney']);
@@ -484,11 +494,13 @@ class LiveDeparturesClient {
     }
 
     final fetchedAt = _now();
-    final stopErrors = <String>[];
-    final results = await Future.wait([
-      for (final (_, stop) in flat)
+    // Each probe writes its result (a board, or an error string) into its
+    // slot as it completes, so a partially-resolved fan-out can be scanned.
+    final results = List<Object?>.filled(flat.length, null);
+    final all = Future.wait([
+      for (var index = 0; index < flat.length; index++)
         _getJson(
-              _transitlandUri('/stops/${stop.key}/departures', {
+              _transitlandUri('/stops/${flat[index].$2.key}/departures', {
                 'next': '3600',
                 'limit': '10',
               }),
@@ -504,13 +516,111 @@ class LiveDeparturesClient {
               ),
             )
             .then<Object>((board) => board)
-            .onError<LiveDeparturesException>((error, _) => error.message),
+            .onError<LiveDeparturesException>((error, _) => error.message)
+            .then((result) => results[index] = result),
     ]);
 
+    // Soft pass: after the deadline, render the nearest group that already
+    // has departures rather than waiting up to [transitlandTimeout] for the
+    // slowest cold stop.
+    final deadline = Completer<void>();
+    final deadlineTimer = Timer(transitlandSoftDeadline, deadline.complete);
+    try {
+      await Future.any([all, deadline.future]);
+    } finally {
+      deadlineTimer.cancel();
+    }
+    final softBoard = _boardFromProbeResults(
+      groups: groups,
+      flat: flat,
+      results: results,
+      request: request,
+      fetchedAt: fetchedAt,
+      requireComplete: false,
+    );
+    if (softBoard != null) {
+      // A soft board built from a still-resolving fan-out is partial, but
+      // _fetchWithCache stores whatever this method returns for the full
+      // [cacheDuration] — long enough for the next poll to re-serve the
+      // partial rows. So once the detached stragglers settle, rebuild the
+      // complete board from the same probe results and swap it into the
+      // cache (or drop the entry if the strict scan cannot produce one).
+      if (results.contains(null)) {
+        unawaited(
+          all.then(
+            (_) {
+              // The stragglers parsed their minutes against the original
+              // [fetchedAt]; stamping a later time would claim fresher data
+              // than the rows reflect.
+              final complete = _boardFromProbeResults(
+                groups: groups,
+                flat: flat,
+                results: results,
+                request: request,
+                fetchedAt: fetchedAt,
+                requireComplete: true,
+              );
+              _departureCache.invalidate(request.cacheKey);
+              if (complete != null) {
+                unawaited(
+                  _departureCache.fetch(request.cacheKey, () async => complete),
+                );
+              }
+            },
+            onError: (Object _) {},
+          ),
+        );
+      }
+      return softBoard;
+    }
+
+    // Strict pass: everything resolved (or the soft scan could not decide);
+    // this is exactly the pre-deadline behavior, errors included.
+    await all;
+    final stopErrors = <String>[];
+    final board = _boardFromProbeResults(
+      groups: groups,
+      flat: flat,
+      results: results,
+      request: request,
+      fetchedAt: fetchedAt,
+      requireComplete: true,
+      stopErrors: stopErrors,
+    );
+    if (board != null) return board;
+
+    if (stopErrors.isNotEmpty) {
+      throw LiveDeparturesException(stopErrors.first);
+    }
+    final label = groups.first.first.name;
+    throw LiveDeparturesException(
+      'No upcoming departures found'
+      '${label.isEmpty ? '' : ' near $label'}',
+    );
+  }
+
+  /// Scans probe [results] group by group and builds a board from the
+  /// nearest group with departures. Both the soft (partial) and strict
+  /// (complete) passes share this scan so their ordering rules cannot
+  /// diverge: a group only wins while every nearer group is fully resolved
+  /// with no departures. With [requireComplete] false, an unresolved nearer
+  /// group aborts the scan (returns null) instead of letting a farther
+  /// group jump the queue. [stopErrors] collects nearest-group error
+  /// messages for the strict pass's failure report.
+  LiveDepartureBoard? _boardFromProbeResults({
+    required List<List<TransitlandStop>> groups,
+    required List<(int, TransitlandStop)> flat,
+    required List<Object?> results,
+    required LiveDeparturesRequest request,
+    required DateTime fetchedAt,
+    required bool requireComplete,
+    List<String>? stopErrors,
+  }) {
     for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
       final departures = <LiveDeparture>[];
       String? groupStation;
       String? agencyName;
+      var fullyResolved = true;
       for (var index = 0; index < flat.length; index++) {
         if (flat[index].$1 != groupIndex) continue;
         switch (results[index]) {
@@ -519,10 +629,18 @@ class LiveDeparturesClient {
             groupStation ??= board.stationName ?? flat[index].$2.name;
             agencyName ??= board.agencyName;
           case final String errorMessage:
-            if (groupIndex == 0) stopErrors.add(errorMessage);
+            if (groupIndex == 0) stopErrors?.add(errorMessage);
+          case null:
+            fullyResolved = false;
         }
       }
-      if (departures.isEmpty) continue;
+
+      if (departures.isEmpty) {
+        // A nearer group with pending probes may still produce departures;
+        // the soft pass must not let a farther group win ahead of it.
+        if (!fullyResolved && !requireComplete) return null;
+        continue;
+      }
 
       departures.sort((a, b) => a.minutes.compareTo(b.minutes));
       final live = departures.any((departure) => departure.live);
@@ -536,15 +654,7 @@ class LiveDeparturesClient {
         departures: departures.take(8).toList(),
       );
     }
-
-    if (stopErrors.isNotEmpty) {
-      throw LiveDeparturesException(stopErrors.first);
-    }
-    final label = groups.first.first.name;
-    throw LiveDeparturesException(
-      'No upcoming departures found'
-      '${label.isEmpty ? '' : ' near $label'}',
-    );
+    return null;
   }
 
   Future<List<List<TransitlandStop>>> _searchTransitlandStopGroups(
@@ -1010,13 +1120,6 @@ class LiveDeparturesException implements Exception {
 
 class BartDeparturesException extends LiveDeparturesException {
   const BartDeparturesException(super.message);
-}
-
-class _CachedBoard {
-  const _CachedBoard({required this.board, required this.fetchedAt});
-
-  final LiveDepartureBoard board;
-  final DateTime fetchedAt;
 }
 
 class _SiriServiceTime {

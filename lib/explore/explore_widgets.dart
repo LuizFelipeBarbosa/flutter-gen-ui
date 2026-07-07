@@ -194,15 +194,15 @@ class ExplorerOptionCard extends StatefulWidget {
   State<ExplorerOptionCard> createState() => _ExplorerOptionCardState();
 }
 
-class _ExplorerOptionCardState extends State<ExplorerOptionCard> {
-  late final GooglePlacesClient _client = widget.client ?? GooglePlacesClient();
+class _ExplorerOptionCardState extends State<ExplorerOptionCard>
+    with PlacesClientResolver<ExplorerOptionCard> {
   _OptionPlaceEnrichment? _enrichment;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_loadEnrichment());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.client;
+
+  @override
+  void onPlacesClientReady() => unawaited(_loadEnrichment());
 
   @override
   void didUpdateWidget(covariant ExplorerOptionCard oldWidget) {
@@ -213,18 +213,12 @@ class _ExplorerOptionCardState extends State<ExplorerOptionCard> {
     }
   }
 
-  @override
-  void dispose() {
-    if (widget.client == null) _client.close();
-    super.dispose();
-  }
-
   Future<void> _loadEnrichment() async {
     final placeQuery = widget.placeQuery?.trim();
     if (placeQuery == null || placeQuery.isEmpty) return;
 
     try {
-      final results = await _client.searchText(
+      final results = await placesClient.searchText(
         query: placeQuery,
         maxResultCount: 1,
       );
@@ -247,7 +241,7 @@ class _ExplorerOptionCardState extends State<ExplorerOptionCard> {
     final photo = place.primaryPhoto;
     if (photo == null) return null;
 
-    return _client.photoMediaUri(photo, maxWidthPx: 320);
+    return placesClient.photoMediaUri(photo, maxWidthPx: 320);
   }
 
   @override
@@ -413,6 +407,8 @@ class _ExplorerOptionVisual extends StatelessWidget {
           fallbackImageUrl: fallbackImageUrl,
           semanticLabel: imageAltText,
           fallbackIcon: Icons.explore_rounded,
+          logicalWidth: 74,
+          logicalHeight: 74,
         ),
       ),
     );
@@ -448,6 +444,8 @@ class ExploreNetworkImage extends StatelessWidget {
     required this.fallbackImageUrl,
     required this.fallbackIcon,
     this.semanticLabel,
+    this.logicalWidth,
+    this.logicalHeight,
     super.key,
   });
 
@@ -456,11 +454,21 @@ class ExploreNetworkImage extends StatelessWidget {
   final IconData fallbackIcon;
   final String? semanticLabel;
 
+  /// The logical width of the box this image renders into, used to compute
+  /// a DPR-aware `cacheWidth`/`cacheHeight` so decoding doesn't happen at
+  /// full source resolution. Leave null when the box size isn't known.
+  final double? logicalWidth;
+
+  /// The logical height of the box this image renders into. See
+  /// [logicalWidth].
+  final double? logicalHeight;
+
   @override
   Widget build(BuildContext context) {
     final primaryUrl = _usableImageUrl(imageUrl);
     if (primaryUrl != null) {
       return _networkImage(
+        context,
         primaryUrl,
         fallbackUrl: _usableImageUrl(fallbackImageUrl),
       );
@@ -468,24 +476,45 @@ class ExploreNetworkImage extends StatelessWidget {
 
     final fallbackUrl = _usableImageUrl(fallbackImageUrl);
     if (fallbackUrl != null) {
-      return _networkImage(fallbackUrl);
+      return _networkImage(context, fallbackUrl);
     }
 
     return _ExploreVisualFallback(icon: fallbackIcon);
   }
 
-  Widget _networkImage(String url, {String? fallbackUrl}) {
+  Widget _networkImage(
+    BuildContext context,
+    String url, {
+    String? fallbackUrl,
+  }) {
+    final (cacheWidth, cacheHeight) = _cacheDimensionsFor(context);
     return Image.network(
       url,
       fit: BoxFit.cover,
       semanticLabel: semanticLabel,
+      cacheWidth: cacheWidth,
+      cacheHeight: cacheHeight,
       errorBuilder: (_, _, _) {
         if (fallbackUrl != null && fallbackUrl != url) {
-          return _networkImage(fallbackUrl);
+          return _networkImage(context, fallbackUrl);
         }
         return _ExploreVisualFallback(icon: fallbackIcon);
       },
     );
+  }
+
+  /// Only the larger dimension is set (the other is left null) so
+  /// [BoxFit.cover] can still scale the decoded image proportionally.
+  (int?, int?) _cacheDimensionsFor(BuildContext context) {
+    final width = logicalWidth;
+    final height = logicalHeight;
+    if (width == null && height == null) return (null, null);
+
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    if (width != null && (height == null || width >= height)) {
+      return ((width * devicePixelRatio).round(), null);
+    }
+    return (null, (height! * devicePixelRatio).round());
   }
 }
 
@@ -546,18 +575,18 @@ class ExplorePlaceSearch extends StatefulWidget {
   State<ExplorePlaceSearch> createState() => _ExplorePlaceSearchState();
 }
 
-class _ExplorePlaceSearchState extends State<ExplorePlaceSearch> {
-  late final GooglePlacesClient _client = widget.client ?? GooglePlacesClient();
+class _ExplorePlaceSearchState extends State<ExplorePlaceSearch>
+    with PlacesClientResolver<ExplorePlaceSearch> {
   MapPlaceOverlayController? _placeOverlayController;
   List<PlaceResult> _results = const [];
   Object? _error;
   bool _loading = true;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
+  GooglePlacesClient? get widgetPlacesClient => widget.client;
+
+  @override
+  void onPlacesClientReady() => unawaited(_load());
 
   @override
   void didChangeDependencies() {
@@ -577,12 +606,6 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch> {
     if (_searchKey(oldWidget) != _searchKey(widget)) {
       unawaited(_load());
     }
-  }
-
-  @override
-  void dispose() {
-    if (widget.client == null) _client.close();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -622,7 +645,7 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch> {
     final radius = widget.radiusMeters ?? 1600;
 
     if (widget.query.trim().isNotEmpty) {
-      return _client.searchText(
+      return placesClient.searchText(
         query: widget.query,
         maxResultCount: widget.maxResultCount,
         includedType: widget.includedType,
@@ -637,7 +660,7 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch> {
     }
 
     if (hasPoint) {
-      return _client.searchNearby(
+      return placesClient.searchNearby(
         latitude: widget.latitude!,
         longitude: widget.longitude!,
         radiusMeters: radius,
@@ -737,7 +760,11 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch> {
     final photo = place.primaryPhoto;
     if (photo == null) return null;
 
-    return _client.photoMediaUri(photo);
+    return placesClient.photoMediaUri(
+      photo,
+      maxWidthPx: 160,
+      maxHeightPx: 160,
+    );
   }
 
   LocationCoordinate? get _origin {
@@ -1006,6 +1033,8 @@ class _PlaceResultMosaicCard extends StatelessWidget {
                     fallbackImageUrl: null,
                     semanticLabel: card.title,
                     fallbackIcon: Icons.place_rounded,
+                    logicalWidth: constraints.maxWidth,
+                    logicalHeight: constraints.maxHeight,
                   ),
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -1296,6 +1325,8 @@ class _PlacePhotoThumbnail extends StatelessWidget {
               Image.network(
                 photoUri.toString(),
                 fit: BoxFit.cover,
+                cacheWidth: (82 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
                 errorBuilder: (_, _, _) {
                   return const _ExploreVisualFallback(
                     icon: Icons.place_rounded,

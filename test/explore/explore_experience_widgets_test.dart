@@ -99,7 +99,8 @@ void main() {
       final imageFinder = find.byType(Image);
       expect(imageFinder, findsOneWidget);
       final image = tester.widget<Image>(imageFinder);
-      final provider = image.image;
+      // Decode-sized images wrap their provider in a ResizeImage.
+      final provider = (image.image as ResizeImage).imageProvider;
       expect(provider, isA<NetworkImage>());
       expect((provider as NetworkImage).url, contains('maxWidthPx=1200'));
     });

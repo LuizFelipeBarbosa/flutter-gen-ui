@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:bayhop/catalog.dart';
 import 'package:bayhop/prompt.dart';
 import 'package:bayhop/transit/transit_catalog.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genui/genui.dart';
 
 void main() {
   test('buildCatalog includes transit components', () {
@@ -144,5 +146,81 @@ void main() {
 
     expect(component['component'], 'TransitLiveDepartures');
     expect(component['source'], 'global');
+  });
+
+  group('catalog fromJson memoization', () {
+    CatalogItemContext contextFor(Object data, BuildContext buildContext) {
+      return CatalogItemContext(
+        data: data,
+        id: 'test_id',
+        type: 'test_type',
+        buildChild: (id, [context]) => const SizedBox(),
+        dispatchEvent: (event) {},
+        buildContext: buildContext,
+        dataContext: DataContext(InMemoryDataModel(), DataPath.root),
+        getComponent: (id) => null,
+        getCatalogItem: (type) => null,
+        surfaceId: 'test_surface',
+        reportError: (e, s) {},
+      );
+    }
+
+    testWidgets('TransitJourney widgetBuilder memoizes on identical data', (
+      tester,
+    ) async {
+      await tester.pumpWidget(Container());
+      final buildContext = tester.element(find.byType(Container));
+
+      final data = <String, Object?>{
+        'from': 'Downtown Berkeley',
+        'to': 'SFO',
+        'depart': '9:08',
+        'arrive': '10:06',
+        'duration': 58,
+        'changes': 0,
+        'legs': [
+          {'type': 'ride', 'line': 'bart-red', 'mins': 58},
+        ],
+      };
+
+      final first = transitJourneyItem.widgetBuilder(
+        contextFor(data, buildContext),
+      );
+      final second = transitJourneyItem.widgetBuilder(
+        contextFor(data, buildContext),
+      );
+      final third = transitJourneyItem.widgetBuilder(
+        contextFor(Map<String, Object?>.of(data), buildContext),
+      );
+
+      expect(identical(first, second), isTrue);
+      expect(identical(first, third), isFalse);
+    });
+
+    testWidgets(
+      'TransitLiveDepartures widgetBuilder memoizes on identical data',
+      (tester) async {
+        await tester.pumpWidget(Container());
+        final buildContext = tester.element(find.byType(Container));
+
+        final data = <String, Object?>{
+          'stationName': 'Embarcadero',
+          'stationAbbr': 'EMBR',
+        };
+
+        final first = transitLiveDeparturesItem.widgetBuilder(
+          contextFor(data, buildContext),
+        );
+        final second = transitLiveDeparturesItem.widgetBuilder(
+          contextFor(data, buildContext),
+        );
+        final third = transitLiveDeparturesItem.widgetBuilder(
+          contextFor(Map<String, Object?>.of(data), buildContext),
+        );
+
+        expect(identical(first, second), isTrue);
+        expect(identical(first, third), isFalse);
+      },
+    );
   });
 }

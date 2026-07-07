@@ -61,6 +61,9 @@ class ShellSheet extends StatelessWidget {
                   valueListenable: mode,
                   builder: (context, activeMode, _) {
                     final overlay = overlayContent;
+                    // ListView already wraps each child in a RepaintBoundary
+                    // (addRepaintBoundaries), so the content needs no extra
+                    // paint isolation here.
                     return ListView(
                       key: const ValueKey('transit-sheet-scrollable'),
                       controller: scrollController,

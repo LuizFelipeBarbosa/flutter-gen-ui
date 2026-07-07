@@ -21,13 +21,18 @@ import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/explore/itinerary_store.dart';
 import 'package:bayhop/explore/preferences_sheet.dart';
 import 'package:bayhop/location/location.dart';
+import 'package:bayhop/places/google_places_client.dart';
+import 'package:bayhop/places/places_scope.dart';
 import 'package:bayhop/shell/bayhop_mode.dart';
 import 'package:bayhop/shell/itinerary_badge.dart';
 import 'package:bayhop/shell/itinerary_sheet.dart';
 import 'package:bayhop/shell/map_recenter_button.dart';
 import 'package:bayhop/shell/shell_search_bar.dart';
 import 'package:bayhop/shell/shell_sheet.dart';
+import 'package:bayhop/shell/surface_motion.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
+import 'package:bayhop/transit/live_departures_scope.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
 import 'package:bayhop/transit/transit_sheet_content.dart';
@@ -55,6 +60,8 @@ class BayHopShellPage extends StatefulWidget {
     this.exploreContextStore,
     this.gameProgressStore,
     this.directionsClient,
+    this.liveDeparturesClient,
+    this.placesClient,
   });
 
   final ItineraryStore? itineraryStore;
@@ -83,6 +90,13 @@ class BayHopShellPage extends StatefulWidget {
   /// Walk/drive/transit routing for the tap-a-place directions card;
   /// injectable for tests.
   final DirectionsClient? directionsClient;
+
+  /// Shared live-departures source for every generated board; injectable
+  /// for tests. Shared so caches survive board unmounts.
+  final LiveDeparturesClient? liveDeparturesClient;
+
+  /// Shared Places source for every generated card; injectable for tests.
+  final GooglePlacesClient? placesClient;
 
   @override
   State<BayHopShellPage> createState() => _BayHopShellPageState();
@@ -128,6 +142,13 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   late final OpenMeteoGeocodingClient _geocodingClient =
       widget.geocodingClient ?? OpenMeteoGeocodingClient();
   late final bool _ownsGeocodingClient = widget.geocodingClient == null;
+  late final LiveDeparturesClient _liveDeparturesClient =
+      widget.liveDeparturesClient ?? LiveDeparturesClient();
+  late final bool _ownsLiveDeparturesClient =
+      widget.liveDeparturesClient == null;
+  late final GooglePlacesClient _placesClient =
+      widget.placesClient ?? GooglePlacesClient();
+  late final bool _ownsPlacesClient = widget.placesClient == null;
   late final ExploreContextController _exploreContext =
       ExploreContextController(
         cityController: _cityController,
@@ -162,6 +183,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
 
   final _textController = TextEditingController();
   final _sheetController = DraggableScrollableController();
+  final _surfaceMotion = SurfaceMotionController();
   bool _isLoadingItinerary = true;
   bool _isLoadingExploreState = true;
 
@@ -169,6 +191,9 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Sheet size changes (drags and programmatic snaps) drop the frosted
+    // surfaces' backdrop blur until the chrome settles.
+    _listen(_sheetController, _surfaceMotion.bumpSheetMotion);
     // An injected controller may carry a seeded snapshot (tests); only
     // kick off a real fix (and the live stream) for the controller this
     // shell owns.
@@ -248,6 +273,8 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     if (_ownsPlaceOverlayController) _placeOverlayController.dispose();
     if (_ownsLocationController) _locationController.dispose();
     if (_ownsGeocodingClient) _geocodingClient.close();
+    if (_ownsLiveDeparturesClient) _liveDeparturesClient.close();
+    if (_ownsPlacesClient) _placesClient.close();
     _mapFocusController.dispose();
     _followController.dispose();
     _directionsController.dispose();
@@ -255,6 +282,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     _mode.dispose();
     _textController.dispose();
     _sheetController.dispose();
+    _surfaceMotion.dispose();
     super.dispose();
   }
 
@@ -586,14 +614,22 @@ class _BayHopShellPageState extends State<BayHopShellPage>
           controller: _exploreContext,
           child: GameProgressScope(
             controller: _gameProgressController,
-            child: Scaffold(
-              resizeToAvoidBottomInset: false,
-              body: LayoutBuilder(
-                builder: (context, constraints) {
-                  final isWide =
-                      constraints.maxWidth >= BayHopResponsive.tabletMin;
-                  return isWide ? _buildWide(context) : _buildPhone(context);
-                },
+            child: LiveDeparturesScope(
+              client: _liveDeparturesClient,
+              child: PlacesScope(
+                client: _placesClient,
+                child: Scaffold(
+                  resizeToAvoidBottomInset: false,
+                  body: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide =
+                          constraints.maxWidth >= BayHopResponsive.tabletMin;
+                      return isWide
+                          ? _buildWide(context)
+                          : _buildPhone(context);
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -606,88 +642,96 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     final topInset = MediaQuery.of(context).padding.top;
     final sidePadding = BayHopResponsive.sidePaddingFor(context);
 
-    return Stack(
-      children: [
-        Positioned.fill(child: _buildMap()),
-        ValueListenableBuilder<DirectionsState?>(
-          valueListenable: _directionsController,
-          builder: (context, directionsState, _) {
-            return ShellSheet(
-              sheetController: _sheetController,
-              mode: _mode,
-              onModeChanged: (mode) => _mode.value = mode,
-              transitContent: _buildTransitContent(),
-              exploreContent: _buildExploreContent(),
-              overlayContent: _buildDirectionsOverlay(directionsState),
-            );
-          },
-        ),
-        Positioned(
-          top: topInset + 12 + 54 + 10,
-          right: sidePadding,
-          child: PointerInterceptor(
-            intercepting: kIsWeb,
-            child: _buildFloatingControls(),
+    return BayHopSurfaceMotionScope(
+      motion: _surfaceMotion,
+      child: Stack(
+        children: [
+          Positioned.fill(child: RepaintBoundary(child: _buildMap())),
+          ValueListenableBuilder<DirectionsState?>(
+            valueListenable: _directionsController,
+            builder: (context, directionsState, _) {
+              return ShellSheet(
+                sheetController: _sheetController,
+                mode: _mode,
+                onModeChanged: (mode) => _mode.value = mode,
+                transitContent: _buildTransitContent(),
+                exploreContent: _buildExploreContent(),
+                overlayContent: _buildDirectionsOverlay(directionsState),
+              );
+            },
           ),
-        ),
-        Positioned(
-          top: topInset + 12,
-          left: sidePadding,
-          right: sidePadding,
-          child: PointerInterceptor(
-            intercepting: kIsWeb,
-            child: _buildSearchBar(),
+          Positioned(
+            top: topInset + 12 + 54 + 10,
+            right: sidePadding,
+            child: PointerInterceptor(
+              intercepting: kIsWeb,
+              child: RepaintBoundary(child: _buildFloatingControls()),
+            ),
           ),
-        ),
-      ],
+          Positioned(
+            top: topInset + 12,
+            left: sidePadding,
+            right: sidePadding,
+            child: PointerInterceptor(
+              intercepting: kIsWeb,
+              child: RepaintBoundary(child: _buildSearchBar()),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildWide(BuildContext context) {
     final topInset = MediaQuery.of(context).padding.top;
 
-    return Stack(
-      children: [
-        Positioned.fill(child: _buildMap()),
-        Positioned(
-          left: 16,
-          top: topInset + 12,
-          bottom: 16,
-          width: 420,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PointerInterceptor(
-                intercepting: kIsWeb,
-                child: _buildSearchBar(),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ValueListenableBuilder<DirectionsState?>(
-                  valueListenable: _directionsController,
-                  builder: (context, directionsState, _) {
-                    return ShellPanel(
-                      mode: _mode,
-                      onModeChanged: (mode) => _mode.value = mode,
-                      transitContent: _buildTransitContent(),
-                      exploreContent: _buildExploreContent(),
-                      overlayContent: _buildDirectionsOverlay(directionsState),
-                    );
-                  },
+    return BayHopSurfaceMotionScope(
+      motion: _surfaceMotion,
+      child: Stack(
+        children: [
+          Positioned.fill(child: RepaintBoundary(child: _buildMap())),
+          Positioned(
+            left: 16,
+            top: topInset + 12,
+            bottom: 16,
+            width: 420,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PointerInterceptor(
+                  intercepting: kIsWeb,
+                  child: RepaintBoundary(child: _buildSearchBar()),
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                Expanded(
+                  child: ValueListenableBuilder<DirectionsState?>(
+                    valueListenable: _directionsController,
+                    builder: (context, directionsState, _) {
+                      return ShellPanel(
+                        mode: _mode,
+                        onModeChanged: (mode) => _mode.value = mode,
+                        transitContent: _buildTransitContent(),
+                        exploreContent: _buildExploreContent(),
+                        overlayContent: _buildDirectionsOverlay(
+                          directionsState,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        Positioned(
-          top: topInset + 12,
-          right: 16,
-          child: PointerInterceptor(
-            intercepting: kIsWeb,
-            child: _buildFloatingControls(),
+          Positioned(
+            top: topInset + 12,
+            right: 16,
+            child: PointerInterceptor(
+              intercepting: kIsWeb,
+              child: RepaintBoundary(child: _buildFloatingControls()),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -701,6 +745,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       followListenable: _followController,
       onFollowInterrupted: _followController.disable,
       onPlaceMarkerTap: _openDirectionsToPlaceMarker,
+      onCameraActivity: _surfaceMotion.setCameraMoving,
     );
   }
 

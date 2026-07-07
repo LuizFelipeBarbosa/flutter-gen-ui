@@ -32,9 +32,12 @@ void main() {
     final image = tester.widget<Image>(imageFinder);
     final provider = image.image;
 
-    expect(provider, isA<NetworkImage>());
-    expect((provider as NetworkImage).url, contains('/media'));
-    expect(provider.url, contains('maxWidthPx=320'));
+    expect(provider, isA<ResizeImage>());
+    final networkImage = (provider as ResizeImage).imageProvider;
+
+    expect(networkImage, isA<NetworkImage>());
+    expect((networkImage as NetworkImage).url, contains('/media'));
+    expect(networkImage.url, contains('maxWidthPx=320'));
   });
 
   testWidgets('option card with placeQuery does not use imageUrl fallback', (
@@ -201,8 +204,13 @@ void main() {
     final image = tester.widget<Image>(imageFinder);
     final provider = image.image;
 
-    expect(provider, isA<NetworkImage>());
-    expect((provider as NetworkImage).url, contains('/media'));
+    expect(provider, isA<ResizeImage>());
+    final networkImage = (provider as ResizeImage).imageProvider;
+
+    expect(networkImage, isA<NetworkImage>());
+    expect((networkImage as NetworkImage).url, contains('/media'));
+    expect(networkImage.url, contains('maxWidthPx=160'));
+    expect(networkImage.url, contains('maxHeightPx=160'));
     expect(find.text('Photo Place'), findsOneWidget);
     expect(find.text('No Photo Place'), findsOneWidget);
   });
@@ -245,6 +253,53 @@ void main() {
       expect(overlayController.searchResultMarkers, hasLength(2));
     });
   }
+
+  testWidgets(
+    'ExploreNetworkImage sets cacheWidth from logicalWidth and DPR',
+    (tester) async {
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ExploreNetworkImage(
+              imageUrl: 'https://assets.example.test/thumb.jpg',
+              fallbackImageUrl: null,
+              fallbackIcon: Icons.explore_rounded,
+              logicalWidth: 74,
+              logicalHeight: 74,
+            ),
+          ),
+        ),
+      );
+
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image;
+      expect(provider, isA<ResizeImage>());
+      expect((provider as ResizeImage).width, 222);
+      expect(provider.height, isNull);
+    },
+  );
+
+  testWidgets('ExploreNetworkImage leaves cacheWidth null without a size', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ExploreNetworkImage(
+            imageUrl: 'https://assets.example.test/thumb.jpg',
+            fallbackImageUrl: null,
+            fallbackIcon: Icons.explore_rounded,
+          ),
+        ),
+      ),
+    );
+
+    final image = tester.widget<Image>(find.byType(Image));
+    expect(image.image, isNot(isA<ResizeImage>()));
+  });
 }
 
 class _FakePlacesClient extends GooglePlacesClient {

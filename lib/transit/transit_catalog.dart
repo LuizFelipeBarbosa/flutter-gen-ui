@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bayhop/transit/catalog_memo.dart';
 import 'package:bayhop/transit/transit_itinerary_pager.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:genui/genui.dart';
@@ -16,6 +17,8 @@ final List<CatalogItem> transitCatalogItems = [
   transitAlertItem,
   transitNoteItem,
 ];
+
+final Expando<TransitSummaryCard> _transitSummaryMemo = Expando();
 
 final CatalogItem transitSummaryItem = CatalogItem(
   name: 'TransitSummary',
@@ -36,7 +39,11 @@ final CatalogItem transitSummaryItem = CatalogItem(
     required: ['summary'],
   ),
   widgetBuilder: (context) {
-    return TransitSummaryCard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitSummaryMemo,
+      context.data,
+      TransitSummaryCard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -89,6 +96,8 @@ const List<String> _journeyRequired = [
   'legs',
 ];
 
+final Expando<TransitJourneyCard> _transitJourneyMemo = Expando();
+
 final CatalogItem transitJourneyItem = CatalogItem(
   name: 'TransitJourney',
   dataSchema: S.object(
@@ -100,7 +109,11 @@ final CatalogItem transitJourneyItem = CatalogItem(
     required: _journeyRequired,
   ),
   widgetBuilder: (context) {
-    return TransitJourneyCard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitJourneyMemo,
+      context.data,
+      TransitJourneyCard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -185,6 +198,8 @@ final Schema _itinerarySegmentSchema = S.object(
   required: ['status', 'from', 'to'],
 );
 
+final Expando<TransitItineraryPager> _transitItineraryMemo = Expando();
+
 final CatalogItem transitItineraryItem = CatalogItem(
   name: 'TransitItinerary',
   dataSchema: S.object(
@@ -202,7 +217,11 @@ final CatalogItem transitItineraryItem = CatalogItem(
     required: ['segments'],
   ),
   widgetBuilder: (context) {
-    return TransitItineraryPager.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitItineraryMemo,
+      context.data,
+      TransitItineraryPager.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -283,6 +302,8 @@ final CatalogItem transitItineraryItem = CatalogItem(
   ],
 );
 
+final Expando<TransitDeparturesCard> _transitDeparturesMemo = Expando();
+
 final CatalogItem transitDeparturesItem = CatalogItem(
   name: 'TransitDepartures',
   dataSchema: S.object(
@@ -304,7 +325,11 @@ final CatalogItem transitDeparturesItem = CatalogItem(
     required: ['station', 'list'],
   ),
   widgetBuilder: (context) {
-    return TransitDeparturesCard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitDeparturesMemo,
+      context.data,
+      TransitDeparturesCard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -330,6 +355,9 @@ final CatalogItem transitDeparturesItem = CatalogItem(
     ]),
   ],
 );
+
+final Expando<LiveTransitDeparturesBoard> _transitLiveDeparturesMemo =
+    Expando();
 
 final CatalogItem transitLiveDeparturesItem = CatalogItem(
   name: 'TransitLiveDepartures',
@@ -381,7 +409,11 @@ final CatalogItem transitLiveDeparturesItem = CatalogItem(
     required: [],
   ),
   widgetBuilder: (context) {
-    return LiveTransitDeparturesBoard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitLiveDeparturesMemo,
+      context.data,
+      LiveTransitDeparturesBoard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -499,6 +531,8 @@ final CatalogItem transitPlaceSearchItem = CatalogItem(
   ],
 );
 
+final Expando<TransitAlertCard> _transitAlertMemo = Expando();
+
 final CatalogItem transitAlertItem = CatalogItem(
   name: 'TransitAlert',
   dataSchema: S.object(
@@ -517,7 +551,11 @@ final CatalogItem transitAlertItem = CatalogItem(
     required: ['line', 'status'],
   ),
   widgetBuilder: (context) {
-    return TransitAlertCard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitAlertMemo,
+      context.data,
+      TransitAlertCard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([
@@ -531,6 +569,8 @@ final CatalogItem transitAlertItem = CatalogItem(
     ]),
   ],
 );
+
+final Expando<TransitNoteCard> _transitNoteMemo = Expando();
 
 final CatalogItem transitNoteItem = CatalogItem(
   name: 'TransitNote',
@@ -546,7 +586,11 @@ final CatalogItem transitNoteItem = CatalogItem(
     required: ['text'],
   ),
   widgetBuilder: (context) {
-    return TransitNoteCard.fromJson(context.data as JsonMap);
+    return memoizedCard(
+      _transitNoteMemo,
+      context.data,
+      TransitNoteCard.fromJson,
+    );
   },
   exampleData: [
     () => jsonEncode([

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/places/place_result.dart';
+import 'package:bayhop/util/async_cache.dart';
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
@@ -48,8 +49,11 @@ class GooglePlacesClient {
     this.baseUrl = 'https://places.googleapis.com',
     this.fieldMask = defaultFieldMask,
     this.timeout = const Duration(seconds: 8),
+    this.cacheDuration = const Duration(minutes: 10),
+    DateTime Function()? now,
   }) : _httpClient = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _ownsClient = httpClient == null,
+       _now = now ?? DateTime.now;
 
   static const String defaultFieldMask =
       'places.id,'
@@ -71,11 +75,23 @@ class GooglePlacesClient {
 
   final http.Client _httpClient;
   final bool _ownsClient;
+  final DateTime Function() _now;
 
   final String apiKey;
   final String baseUrl;
   final String fieldMask;
   final Duration timeout;
+  final Duration cacheDuration;
+
+  /// Search results keyed by request payload. Generated cards fire many
+  /// identical lookups (several cards sharing one placeQuery, remounts on
+  /// mode switches); the cache plus in-flight de-dup collapses them to one
+  /// network request each.
+  late final KeyedAsyncCache<List<PlaceResult>> _searchCache = KeyedAsyncCache(
+    ttl: cacheDuration,
+    maxEntries: 64,
+    now: _now,
+  );
 
   Future<List<PlaceResult>> searchText({
     required String query,
@@ -176,6 +192,18 @@ class GooglePlacesClient {
   Future<List<PlaceResult>> _postSearch({
     required String path,
     required Map<String, Object?> body,
+  }) {
+    // Body maps are built in deterministic insertion order, so the JSON
+    // encoding is a stable cache key.
+    return _searchCache.fetch(
+      '$path|${jsonEncode(body)}',
+      () => _postSearchUncached(path: path, body: body),
+    );
+  }
+
+  Future<List<PlaceResult>> _postSearchUncached({
+    required String path,
+    required Map<String, Object?> body,
   }) async {
     final key = apiKey.trim();
     if (key.isEmpty) {
@@ -202,7 +230,10 @@ class GooglePlacesClient {
         onErrorResponse: (response) => PlacesException(_errorMessage(response)),
       );
       final places = json_util.strictMapList(json_util.map(decoded)['places']);
-      return [for (final place in places) PlaceResult.fromJson(place)];
+      // Unmodifiable: the same list instance is handed to every cache hit.
+      return List<PlaceResult>.unmodifiable([
+        for (final place in places) PlaceResult.fromJson(place),
+      ]);
     } on PlacesException {
       rethrow;
     } on TimeoutException {
