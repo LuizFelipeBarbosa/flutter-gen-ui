@@ -1,3 +1,6 @@
+@Tags(['web-critical'])
+library;
+
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +10,10 @@ void main() {
   group('parseLineHexColor', () {
     test('parses a plain 6-digit hex value', () {
       expect(parseLineHexColor('0019A8'), const Color(0xFF0019A8));
+    });
+
+    test('parses a color whose 32-bit value has the sign bit set', () {
+      expect(parseLineHexColor('ED1C24'), const Color(0xFFED1C24));
     });
 
     test('parses a #-prefixed hex value', () {

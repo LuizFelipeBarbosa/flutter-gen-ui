@@ -1,3 +1,6 @@
+@Tags(['web-critical'])
+library;
+
 import 'package:bayhop/directions/encoded_polyline.dart';
 import 'package:flutter_test/flutter_test.dart';
 
