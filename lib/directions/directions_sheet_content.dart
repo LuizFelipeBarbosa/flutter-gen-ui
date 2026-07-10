@@ -13,6 +13,7 @@ class DirectionsSheetContent extends StatelessWidget {
   const DirectionsSheetContent({
     required this.controller,
     required this.onClose,
+    this.onAskAbout,
     this.onRequestLocation,
     this.currentTime,
     super.key,
@@ -20,6 +21,7 @@ class DirectionsSheetContent extends StatelessWidget {
 
   final DirectionsController controller;
   final VoidCallback onClose;
+  final ValueChanged<String>? onAskAbout;
   final Future<void> Function()? onRequestLocation;
   final DateTime Function()? currentTime;
 
@@ -35,7 +37,11 @@ class DirectionsSheetContent extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Header(destination: state.destination, onClose: onClose),
+              _Header(
+                destination: state.destination,
+                onClose: onClose,
+                onAskAbout: onAskAbout,
+              ),
               const SizedBox(height: 12),
               if (state.origin == null)
                 _EnableLocationPrompt(onRequestLocation: onRequestLocation)
@@ -57,10 +63,15 @@ class DirectionsSheetContent extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.destination, required this.onClose});
+  const _Header({
+    required this.destination,
+    required this.onClose,
+    this.onAskAbout,
+  });
 
   final DirectionsPlace destination;
   final VoidCallback onClose;
+  final ValueChanged<String>? onAskAbout;
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +99,12 @@ class _Header extends StatelessWidget {
                   style: BayHopText.body(size: 12, color: BayHopColors.muted),
                 ),
               ],
+              if (onAskAbout != null) ...[
+                const SizedBox(height: 8),
+                _AskBayHopChip(
+                  onTap: () => onAskAbout?.call(destination.label),
+                ),
+              ],
             ],
           ),
         ),
@@ -98,6 +115,50 @@ class _Header extends StatelessWidget {
           icon: const Icon(Icons.close_rounded, size: 20),
         ),
       ],
+    );
+  }
+}
+
+class _AskBayHopChip extends StatelessWidget {
+  const _AskBayHopChip({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Material(
+        color: BayHopColors.chipBg,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          key: const ValueKey('directions-ask-bayhop'),
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 14,
+                  color: BayHopColors.ink2,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Ask BayHop',
+                  style: BayHopText.body(
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: BayHopColors.ink2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

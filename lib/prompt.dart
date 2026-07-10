@@ -24,8 +24,8 @@ be a Column with align "stretch" and children in this order:
    the destination, a transfer station, or the route corridor.
 3. For saved-itinerary or destination exploration, optional TransitPlaceSearch
    sections for POIs around saved stops, transfers, or the route corridor.
-Do not add a TransitSummary or any other header card above the results; the
-sheet is small, so lead directly with the primary result card.
+Do not add a summary header card above the results; the sheet is small, so
+lead directly with the primary result card.
 
 Use these exact line ids:
 - BART distance-based fare about \$2.40-\$16: bart-yellow (Antioch-SFO/Millbrae,

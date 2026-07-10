@@ -24,8 +24,10 @@ class InceptionModelClient extends ModelClient {
   InceptionModelClient({
     required super.systemPrompt,
     String? apiKey,
+    String? baseUrl,
     String? model,
     InceptionReasoningEffort? reasoningEffort,
+    bool omitReasoningEffort = false,
     double? temperature,
     int? maxTokens,
     http.Client? httpClient,
@@ -36,8 +38,11 @@ class InceptionModelClient extends ModelClient {
          historyWindowMaxMessages > 0,
          'historyWindowMaxMessages must be positive',
        ),
+       _baseUrl = baseUrl ?? _defaultBaseUrl,
        _model = model ?? _defaultModel,
-       _reasoningEffort = reasoningEffort ?? _defaultReasoningEffort,
+       _reasoningEffort = omitReasoningEffort
+           ? null
+           : reasoningEffort ?? _defaultReasoningEffort,
        _temperature = temperature ?? _defaultTemperature,
        _maxTokens = maxTokens ?? _defaultMaxTokens,
        _apiKey = apiKey ?? _defaultApiKey,
@@ -45,12 +50,34 @@ class InceptionModelClient extends ModelClient {
        _connectTimeout = connectTimeout ?? _defaultConnectTimeout,
        _idleTimeout = idleTimeout ?? _defaultIdleTimeout;
 
-  static const String _baseUrl = 'https://api.inceptionlabs.ai/v1';
-  static const String _defaultModel = 'mercury-2';
-  static const InceptionReasoningEffort _defaultReasoningEffort =
-      InceptionReasoningEffort.medium;
-  static const double _defaultTemperature = 0.75;
-  static const int _defaultMaxTokens = 8192;
+  static const String _defaultBaseUrl = String.fromEnvironment(
+    'BAYHOP_MODEL_BASE_URL',
+    defaultValue: 'https://api.inceptionlabs.ai/v1',
+  );
+  static const String _defaultModel = String.fromEnvironment(
+    'BAYHOP_MODEL_ID',
+    defaultValue: 'mercury-2',
+  );
+  static const String _reasoningEffortEnvironmentValue = String.fromEnvironment(
+    'BAYHOP_MODEL_REASONING_EFFORT',
+    defaultValue: 'medium',
+  );
+  static const String _temperatureEnvironmentValue = String.fromEnvironment(
+    'BAYHOP_MODEL_TEMPERATURE',
+    defaultValue: '0.75',
+  );
+  static const String _maxTokensEnvironmentValue = String.fromEnvironment(
+    'BAYHOP_MODEL_MAX_TOKENS',
+    defaultValue: '8192',
+  );
+  static final InceptionReasoningEffort? _defaultReasoningEffort =
+      parseReasoningEffort(_reasoningEffortEnvironmentValue);
+  static final double _defaultTemperature = parseTemperature(
+    _temperatureEnvironmentValue,
+  );
+  static final int _defaultMaxTokens = parseMaxTokens(
+    _maxTokensEnvironmentValue,
+  );
   static const Duration _defaultConnectTimeout = Duration(seconds: 12);
   static const Duration _defaultIdleTimeout = Duration(seconds: 20);
 
@@ -60,8 +87,9 @@ class InceptionModelClient extends ModelClient {
     'INCEPTION_API_KEY',
   );
 
+  final String _baseUrl;
   final String _model;
-  final InceptionReasoningEffort _reasoningEffort;
+  final InceptionReasoningEffort? _reasoningEffort;
   final double _temperature;
   final int _maxTokens;
   final String _apiKey;
@@ -70,8 +98,8 @@ class InceptionModelClient extends ModelClient {
   final Duration _idleTimeout;
 
   /// Caps how many trailing history messages are serialized per request
-  /// (≈ 6 turns). The in-memory [ModelClient.history] list itself is never
-  /// mutated — GenUiSession's rollback indices must stay valid.
+  /// (≈ 6 turns). GenUiSession may prune history from 49+ to 24 messages at a
+  /// turn boundary; that remains above this window, so requests are unchanged.
   final int historyWindowMaxMessages;
 
   @override
@@ -105,7 +133,8 @@ class InceptionModelClient extends ModelClient {
               ).map(_toMessageJson),
             ],
             'max_tokens': _maxTokens,
-            'reasoning_effort': _reasoningEffort.value,
+            if (_reasoningEffort != null)
+              'reasoning_effort': _reasoningEffort.value,
             'stream': true,
             'temperature': _temperature,
           });
@@ -178,6 +207,26 @@ class InceptionModelClient extends ModelClient {
       start++;
     }
     return history.sublist(start);
+  }
+
+  /// Parses a model temperature, falling back to the Mercury 2 default.
+  @visibleForTesting
+  static double parseTemperature(String value) =>
+      double.tryParse(value) ?? 0.75;
+
+  /// Parses a maximum token count, falling back to the Mercury 2 default.
+  @visibleForTesting
+  static int parseMaxTokens(String value) => int.tryParse(value) ?? 8192;
+
+  /// Parses a reasoning effort, with `none` indicating field omission.
+  @visibleForTesting
+  static InceptionReasoningEffort? parseReasoningEffort(String value) {
+    if (value == 'none') return null;
+
+    for (final effort in InceptionReasoningEffort.values) {
+      if (effort.value == value) return effort;
+    }
+    return InceptionReasoningEffort.medium;
   }
 
   Map<String, String> _toMessageJson(ModelMessage message) => {
@@ -273,9 +322,10 @@ class _FinishReasonHolder {
   String? value;
 }
 
-class InceptionConfigurationException implements Exception {
+class InceptionConfigurationException implements ModelConfigurationException {
   const InceptionConfigurationException(this.message);
 
+  @override
   final String message;
 
   @override

@@ -79,5 +79,69 @@ void main() {
       expect(markers.single.kind, MapPlaceMarkerKind.searchResult);
       expect(markers.single.googleMapsUri, isNotNull);
     });
+
+    test('clearModelAnnotations removes only model annotations', () {
+      final controller = MapPlaceOverlayController();
+      addTearDown(controller.dispose);
+
+      const modelMarker = MapPlaceMarker(
+        id: 'model-1',
+        label: 'Viewpoint',
+        coordinate: LocationCoordinate(latitude: 37.77, longitude: -122.43),
+        kind: MapPlaceMarkerKind.modelAnnotation,
+      );
+      const savedMarker = MapPlaceMarker(
+        id: 'saved-1',
+        label: 'Saved stop',
+        coordinate: LocationCoordinate(latitude: 37.78, longitude: -122.42),
+        kind: MapPlaceMarkerKind.savedItinerary,
+      );
+      const searchMarker = MapPlaceMarker(
+        id: 'search-1',
+        label: 'Search result',
+        coordinate: LocationCoordinate(latitude: 37.79, longitude: -122.41),
+        kind: MapPlaceMarkerKind.searchResult,
+      );
+
+      controller
+        ..showModelAnnotations([modelMarker])
+        ..showSavedItineraryMarkers([savedMarker])
+        ..showSearchResults([searchMarker])
+        ..clearModelAnnotations();
+
+      expect(controller.modelAnnotationMarkers, isEmpty);
+      expect(controller.value, [savedMarker, searchMarker]);
+    });
+
+    test('publishes model, saved, and search layers together', () {
+      final controller = MapPlaceOverlayController();
+      addTearDown(controller.dispose);
+
+      const modelMarker = MapPlaceMarker(
+        id: 'model-1',
+        label: 'Viewpoint',
+        coordinate: LocationCoordinate(latitude: 37.77, longitude: -122.43),
+        kind: MapPlaceMarkerKind.modelAnnotation,
+      );
+      const savedMarker = MapPlaceMarker(
+        id: 'saved-1',
+        label: 'Saved stop',
+        coordinate: LocationCoordinate(latitude: 37.78, longitude: -122.42),
+        kind: MapPlaceMarkerKind.savedItinerary,
+      );
+      const searchMarker = MapPlaceMarker(
+        id: 'search-1',
+        label: 'Search result',
+        coordinate: LocationCoordinate(latitude: 37.79, longitude: -122.41),
+        kind: MapPlaceMarkerKind.searchResult,
+      );
+
+      controller
+        ..showModelAnnotations([modelMarker])
+        ..showSavedItineraryMarkers([savedMarker])
+        ..showSearchResults([searchMarker]);
+
+      expect(controller.value, [modelMarker, savedMarker, searchMarker]);
+    });
   });
 }

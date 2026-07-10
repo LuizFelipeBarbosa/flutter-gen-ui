@@ -58,72 +58,6 @@ class TransitRouteSelectionScope extends InheritedWidget {
   }
 }
 
-/// The lead-in card: the assistant's one-line answer for a transit request,
-/// marked with the "generative" sparkle so it reads as a composed result.
-class TransitSummaryCard extends StatelessWidget {
-  const TransitSummaryCard({
-    required this.summary,
-    this.intent = 'trip',
-    this.sourceLabel,
-    super.key,
-  });
-
-  factory TransitSummaryCard.fromJson(Map<String, Object?> json) {
-    return TransitSummaryCard(
-      intent: json_value.string(json['intent'], 'trip'),
-      summary: json_value.string(json['summary']),
-      sourceLabel: json_value.nullableString(json['sourceLabel']),
-    );
-  }
-
-  final String intent;
-  final String summary;
-  final String? sourceLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = sourceLabel ?? intent;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: bayHopCardDecoration(),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const BayHopAiSpark(size: 30),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label.toUpperCase(),
-                  style: BayHopText.body(
-                    size: 10,
-                    weight: FontWeight.w700,
-                    color: BayHopColors.faint,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  summary,
-                  style: BayHopText.body(
-                    size: 15.5,
-                    weight: FontWeight.w700,
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class TransitExploreBranch extends StatelessWidget {
   const TransitExploreBranch({
     required this.title,
@@ -244,6 +178,84 @@ class TransitExploreBranch extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A model-authored transit follow-up offered by [SuggestedFollowUps].
+class SuggestedFollowUp {
+  const SuggestedFollowUp({required this.label, required this.query});
+
+  factory SuggestedFollowUp.fromJson(JsonMap json) {
+    return SuggestedFollowUp(
+      label: json_value.string(json['label']),
+      query: json_value.string(json['query']),
+    );
+  }
+
+  final String label;
+  final String query;
+}
+
+/// A horizontal strip of follow-up queries that start fresh user turns.
+class SuggestedFollowUps extends StatelessWidget {
+  const SuggestedFollowUps({
+    required this.suggestions,
+    required this.onAction,
+    super.key,
+  });
+
+  factory SuggestedFollowUps.fromContext(CatalogItemContext context) {
+    final json = json_value.map(context.data);
+    return SuggestedFollowUps(
+      suggestions: [
+        for (final item in json_value.mapList(json['suggestions']))
+          SuggestedFollowUp.fromJson(item),
+      ].take(4).toList(growable: false),
+      onAction: (name, actionContext) {
+        context.dispatchEvent(
+          UserActionEvent(
+            name: name,
+            sourceComponentId: context.id,
+            context: actionContext,
+          ),
+        );
+      },
+    );
+  }
+
+  final List<SuggestedFollowUp> suggestions;
+  final void Function(String actionName, JsonMap context) onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    if (suggestions.isEmpty) return const SizedBox.shrink();
+
+    return explore_widgets.BayHopEdgeFadeChipStrip(
+      child: SizedBox(
+        height: 40,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: suggestions.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final suggestion = suggestions[index];
+            return ActionChip(
+              avatar: const Icon(Icons.forum_outlined, size: 15),
+              label: Text(suggestion.label),
+              labelStyle: BayHopText.body(
+                size: 12.5,
+                weight: FontWeight.w600,
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => onAction('follow_up', {
+                'query': suggestion.query,
+                'label': suggestion.label,
+              }),
+            );
+          },
         ),
       ),
     );

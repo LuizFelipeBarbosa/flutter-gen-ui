@@ -14,6 +14,9 @@ typedef GenUiContextProvider = String? Function();
 
 /// Why a generation turn produced no usable surface.
 enum GenUiTurnErrorKind {
+  /// Required model configuration, such as an API key, is missing or invalid.
+  config,
+
   /// The model call timed out (connect or mid-stream stall).
   timeout,
 
@@ -34,13 +37,14 @@ class GenUiTurnError {
   final String message;
 }
 
-/// Snapshot of a session: active surfaces, waiting flag, the latest prose the
-/// model produced instead of UI, and the last turn's terminal error (if any).
+/// Snapshot of a session: active surfaces, waiting and degradation flags, the
+/// latest prose answer, and the last turn's terminal error (if any).
 @immutable
 class GenUiSessionState {
   const GenUiSessionState({
     this.surfaces = const [],
     this.isWaiting = false,
+    this.isDegraded = false,
     this.latestText = '',
     this.error,
   });
@@ -50,6 +54,9 @@ class GenUiSessionState {
 
   /// Whether a generation turn (including its retry) is in flight.
   final bool isWaiting;
+
+  /// Whether the rendered surface was accepted with incomplete details.
+  final bool isDegraded;
 
   /// Prose text from the most recent turn, kept when the model answered in
   /// plain text instead of A2UI so the UI can still show the answer.
@@ -61,6 +68,7 @@ class GenUiSessionState {
   GenUiSessionState copyWith({
     List<String>? surfaces,
     bool? isWaiting,
+    bool? isDegraded,
     String? latestText,
     GenUiTurnError? error,
     bool clearError = false,
@@ -68,6 +76,7 @@ class GenUiSessionState {
     return GenUiSessionState(
       surfaces: surfaces ?? this.surfaces,
       isWaiting: isWaiting ?? this.isWaiting,
+      isDegraded: isDegraded ?? this.isDegraded,
       latestText: latestText ?? this.latestText,
       error: clearError ? null : (error ?? this.error),
     );
@@ -91,8 +100,8 @@ class GenUiSessionState {
 ///   component that validates against the catalog;
 /// - a failed attempt is rolled back (model history and any half-created
 ///   surfaces) and silently retried once with a corrective instruction;
-/// - a failed retry surfaces a [GenUiTurnError] the UI can render with a
-///   "Try again" affordance, instead of silently reverting to idle.
+/// - a failed retry becomes either a plain-answer success or a
+///   [GenUiTurnError], instead of silently reverting to idle.
 class GenUiSession {
   GenUiSession({
     required ModelClient Function({required String systemPrompt})
@@ -118,6 +127,16 @@ class GenUiSession {
     _submitSub = _controller.onSubmit.listen(_onControllerSubmit);
   }
 
+  /// Once ModelClient.history grows past this many entries, prune it back
+  /// down to [_historyKeepMessages] at the start of the next turn.
+  static const _historyPruneThreshold = 48;
+
+  /// How many trailing history entries survive a prune. Comfortably above
+  /// InceptionModelClient's serialization window (12 messages / ≈6 turns
+  /// default) so a prune never changes what's actually sent to the model —
+  /// outgoing requests are byte-identical before and after.
+  static const _historyKeepMessages = 24;
+
   /// How many model attempts a single turn may use before reporting an error.
   final int maxAttemptsPerTurn;
 
@@ -136,6 +155,11 @@ class GenUiSession {
 
   /// The current state of the session: surfaces, waiting flag, prose, error.
   ValueListenable<GenUiSessionState> get conversationState => _state;
+
+  /// The raw text of the in-flight (or most recently completed) model turn,
+  /// live-updating as the response streams in. Cosmetic only — never parse
+  /// A2UI/JSON out of this; use it purely for string-based progress signals.
+  ValueListenable<String> get liveResponse => _modelClient.latestResponse;
 
   /// Sends a user message to the model and starts a generation turn.
   ///
@@ -185,6 +209,94 @@ class GenUiSession {
     return reset;
   }
 
+  /// Restores model history and rebuilds the latest model-generated surface.
+  Future<bool> restoreConversation(List<ModelMessage> history) {
+    final completer = Completer<bool>();
+    final restore = _sendQueue.then((_) async {
+      if (_isDisposed) {
+        completer.complete(false);
+        return;
+      }
+      completer.complete(_restoreConversationNow(history));
+    });
+
+    _sendQueue = restore.catchError((Object error, StackTrace stackTrace) {
+      debugPrint('GenUI restore failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (!completer.isCompleted) completer.complete(false);
+    });
+
+    return completer.future;
+  }
+
+  bool _restoreConversationNow(List<ModelMessage> history) {
+    try {
+      for (final surfaceId in List.of(_controller.activeSurfaceIds)) {
+        _controller.handleMessage(DeleteSurface(surfaceId: surfaceId));
+      }
+      _modelClient.history
+        ..clear()
+        ..addAll(history);
+
+      ModelMessage? latestModelMessage;
+      for (final message in history.reversed) {
+        if (message.role == MessageRole.model) {
+          latestModelMessage = message;
+          break;
+        }
+      }
+      if (latestModelMessage == null) {
+        _resetForFailedRestore();
+        return false;
+      }
+
+      final parsed = parseA2uiResponse(latestModelMessage.text);
+      final touchedIds = <String>{};
+      for (final message in parsed.messages) {
+        touchedIds.add(_surfaceIdOf(message));
+        _controller.handleMessage(message);
+      }
+
+      var hasRoot = false;
+      String? validationMessage;
+      for (final surfaceId in touchedIds) {
+        final definition = _controller.registry.getSurface(surfaceId);
+        if (definition == null) continue;
+        if (definition.components.containsKey('root')) hasRoot = true;
+        try {
+          definition.validate(_catalog.definition);
+        } on A2uiValidationException catch (error) {
+          validationMessage ??= error.message;
+        }
+      }
+
+      if (!hasRoot || validationMessage != null) {
+        _resetForFailedRestore();
+        return false;
+      }
+
+      _lastMessage = null;
+      _setState(
+        (_) => GenUiSessionState(
+          surfaces: List.of(_controller.activeSurfaceIds),
+        ),
+      );
+      return true;
+    } on Object {
+      _resetForFailedRestore();
+      return false;
+    }
+  }
+
+  void _resetForFailedRestore() {
+    for (final surfaceId in List.of(_controller.activeSurfaceIds)) {
+      _controller.handleMessage(DeleteSurface(surfaceId: surfaceId));
+    }
+    _modelClient.history.clear();
+    _lastMessage = null;
+    _setState((_) => const GenUiSessionState());
+  }
+
   /// Looks up the render context for a surface by its id.
   ///
   /// Pass the result to a [Surface] widget to render that surface. Surface
@@ -221,9 +333,36 @@ class GenUiSession {
   }
 
   Future<void> _runTurn(ChatMessage message) async {
+    // Prune stale history at a turn boundary, and ONLY here — never inside
+    // _runAttempt or the model client. The send queue guarantees no turn is
+    // in flight when a new one starts, so this is the one point where no
+    // rollback mark (`historyMark`, captured just below) yet exists for the
+    // turn about to run; pruning after that point could shift indices out
+    // from under an in-progress rollback.
+    final history = _modelClient.history;
+    if (history.length > _historyPruneThreshold) {
+      var cut = history.length - _historyKeepMessages;
+      // Never let the kept slice start with an orphaned model turn — mirrors
+      // InceptionModelClient.windowedHistory's rule, but unlike that method
+      // (called after the new user turn is already appended, so its window
+      // always ends on a fresh user message) this runs before the new turn's
+      // messages exist, so the existing history can legitimately end on a
+      // model message; advance all the way to history.length if needed
+      // rather than stopping one short.
+      while (cut < history.length && history[cut].role == MessageRole.model) {
+        cut++;
+      }
+      history.removeRange(0, cut);
+    }
+
     _lastMessage = message;
     _setState(
-      (s) => s.copyWith(isWaiting: true, latestText: '', clearError: true),
+      (s) => s.copyWith(
+        isWaiting: true,
+        isDegraded: false,
+        latestText: '',
+        clearError: true,
+      ),
     );
 
     final prompt = _promptFor(
@@ -271,6 +410,7 @@ class GenUiSession {
           (s) => s.copyWith(
             surfaces: List.of(_controller.activeSurfaceIds),
             isWaiting: false,
+            isDegraded: true,
             clearError: true,
           ),
         );
@@ -287,14 +427,33 @@ class GenUiSession {
         historyMark,
         _modelClient.history.length,
       );
+      if (attempt.streamError is ModelConfigurationException) break;
+    }
+
+    final finalAttempt = attempt!;
+    final isPlainAnswer =
+        finalAttempt.streamError == null &&
+        finalAttempt.parseError == null &&
+        !finalAttempt.hasRoot &&
+        finalAttempt.text.isNotEmpty;
+    if (isPlainAnswer) {
+      _setState(
+        (s) => s.copyWith(
+          surfaces: List.of(_controller.activeSurfaceIds),
+          isWaiting: false,
+          latestText: finalAttempt.text,
+          clearError: true,
+        ),
+      );
+      return;
     }
 
     _setState(
       (s) => s.copyWith(
         surfaces: List.of(_controller.activeSurfaceIds),
         isWaiting: false,
-        latestText: attempt!.text,
-        error: _errorFor(attempt),
+        latestText: finalAttempt.text,
+        error: _errorFor(finalAttempt),
       ),
     );
   }
@@ -384,6 +543,12 @@ class GenUiSession {
 
   GenUiTurnError _errorFor(_TurnAttempt attempt) {
     final streamError = attempt.streamError;
+    if (streamError is ModelConfigurationException) {
+      return GenUiTurnError(
+        kind: GenUiTurnErrorKind.config,
+        message: streamError.message,
+      );
+    }
     if (streamError is TimeoutException) {
       return const GenUiTurnError(
         kind: GenUiTurnErrorKind.timeout,

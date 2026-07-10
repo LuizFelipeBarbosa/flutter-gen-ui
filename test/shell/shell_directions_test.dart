@@ -81,6 +81,57 @@ void main() {
       expect(map.routeOverlayListenable?.value, isNull);
     },
   );
+
+  testWidgets('directions can hand the destination off to Explore', (
+    tester,
+  ) async {
+    final harness = ShellHarness(
+      location: _availableSnapshot(),
+      stops: const [
+        ItineraryStop(
+          localId: 'stop-1',
+          title: 'Ferry Building',
+          address: 'San Francisco, CA',
+          latitude: 37.7955,
+          longitude: -122.3937,
+        ),
+      ],
+    );
+    addTearDown(harness.dispose);
+    await harness.pump(tester);
+
+    await tester.tap(find.byType(ItineraryBadge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.byTooltip('Directions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(DirectionsSheetContent), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('directions-ask-bayhop')),
+    );
+    await pumpUntilShell(
+      tester,
+      () => harness.exploreModel.promptLog.any(
+        (prompt) => prompt.contains(
+          'Tell me about Ferry Building in San Francisco',
+        ),
+      ),
+    );
+
+    expect(find.byType(DirectionsSheetContent), findsNothing);
+    expect(
+      harness.exploreModel.promptLog.any(
+        (prompt) => prompt.contains(
+          'Tell me about Ferry Building in San Francisco',
+        ),
+      ),
+      isTrue,
+    );
+  });
 }
 
 MapRecenterButton _recenterButton(WidgetTester tester) {

@@ -161,6 +161,75 @@ void main() {
       expect(find.text('Tap Start game first'), findsOneWidget);
     });
 
+    testWidgets('applies a move, remove, and replace batch on approval', (
+      tester,
+    ) async {
+      final harness = await _DelegateHarness.pump(tester);
+      harness.itinerary.replaceAll(const [
+        ItineraryStop(localId: 'museum', title: 'Museum'),
+        ItineraryStop(localId: 'cafe', title: 'Cafe'),
+        ItineraryStop(localId: 'park', title: 'Park'),
+      ]);
+
+      final handled = harness.dispatch('apply_itinerary_edits', {
+        'operations': [
+          {'op': 'move', 'targetTitle': '  PARK  ', 'newIndex': 0},
+          {'op': 'remove', 'targetTitle': 'Cafe'},
+          {
+            'op': 'replace',
+            'targetTitle': 'Museum',
+            'replacement': {
+              'title': 'Gallery',
+              'placeQuery': 'Gallery Oakland',
+              'category': 'Art',
+              'durationMinutes': 45,
+            },
+          },
+        ],
+      });
+      await tester.pump();
+
+      expect(handled, isTrue);
+      expect(
+        harness.itinerary.value.map((stop) => stop.title),
+        ['Park', 'Gallery'],
+      );
+      expect(harness.itinerary.value.last.category, 'Art');
+      expect(harness.itinerary.value.last.durationMinutes, 45);
+      expect(find.text('Applied 3 of 3 changes'), findsOneWidget);
+    });
+
+    testWidgets('skips unmatched edits and reports the applied count', (
+      tester,
+    ) async {
+      final harness = await _DelegateHarness.pump(tester);
+      harness.itinerary.replaceAll(const [
+        ItineraryStop(localId: 'museum', title: 'Museum'),
+        ItineraryStop(localId: 'cafe', title: 'Cafe'),
+        ItineraryStop(localId: 'park', title: 'Park'),
+      ]);
+
+      final handled = harness.dispatch('apply_itinerary_edits', {
+        'operations': [
+          {'op': 'move', 'targetTitle': 'Park', 'newIndex': 0},
+          {'op': 'remove', 'targetTitle': 'Missing stop'},
+          {
+            'op': 'replace',
+            'targetTitle': 'Museum',
+            'replacement': {'title': 'Gallery'},
+          },
+        ],
+      });
+      await tester.pump();
+
+      expect(handled, isTrue);
+      expect(
+        harness.itinerary.value.map((stop) => stop.title),
+        ['Park', 'Gallery', 'Cafe'],
+      );
+      expect(find.text('Applied 2 of 3 changes'), findsOneWidget);
+    });
+
     testWidgets('branch actions fall through to the model turn', (
       tester,
     ) async {

@@ -12,6 +12,7 @@ import 'package:bayhop/explore/explore_context_scope.dart';
 import 'package:bayhop/explore/explore_context_store.dart';
 import 'package:bayhop/explore/explore_mode_controller.dart';
 import 'package:bayhop/explore/explore_preferences.dart';
+import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/explore_sheet_content.dart';
 import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/explore/game_progress_scope.dart';
@@ -59,6 +60,7 @@ class BayHopShellPage extends StatefulWidget {
     this.reverseGeocodingClient,
     this.exploreContextStore,
     this.gameProgressStore,
+    this.exploreSessionStore,
     this.directionsClient,
     this.liveDeparturesClient,
     this.placesClient,
@@ -86,6 +88,10 @@ class BayHopShellPage extends StatefulWidget {
 
   /// Persistence for game checkpoints and earned badges.
   final GameProgressStore? gameProgressStore;
+
+  /// Persistence for the Explore GenUI session (conversation + history);
+  /// injectable for tests.
+  final ExploreSessionStore? exploreSessionStore;
 
   /// Walk/drive/transit routing for the tap-a-place directions card;
   /// injectable for tests.
@@ -179,6 +185,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     exploreContext: _exploreContext,
     currentTime: widget.currentTime,
     modelClientBuilder: widget.exploreModelClientBuilder,
+    sessionStore: widget.exploreSessionStore,
   );
 
   final _textController = TextEditingController();
@@ -480,6 +487,16 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     _expandSheet(ShellSheet.fullSize);
   }
 
+  void _askAboutDirectionsTarget(String label) {
+    _directionsController.close();
+    final city = _cityController.value?.name.trim();
+    _openExplore(
+      city == null || city.isEmpty
+          ? 'Tell me about $label'
+          : 'Tell me about $label in $city',
+    );
+  }
+
   void _routeItineraryInTransit() {
     if (_itineraryController.value.isEmpty) return;
     _mode.value = BayHopMode.transit;
@@ -606,28 +623,31 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       );
     }
 
-    return MapPlaceOverlayScope(
-      controller: _placeOverlayController,
-      child: ItineraryScope(
-        controller: _itineraryController,
-        child: ExploreContextScope(
-          controller: _exploreContext,
-          child: GameProgressScope(
-            controller: _gameProgressController,
-            child: LiveDeparturesScope(
-              client: _liveDeparturesClient,
-              child: PlacesScope(
-                client: _placesClient,
-                child: Scaffold(
-                  resizeToAvoidBottomInset: false,
-                  body: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isWide =
-                          constraints.maxWidth >= BayHopResponsive.tabletMin;
-                      return isWide
-                          ? _buildWide(context)
-                          : _buildPhone(context);
-                    },
+    return MapFocusScope(
+      controller: _mapFocusController,
+      child: MapPlaceOverlayScope(
+        controller: _placeOverlayController,
+        child: ItineraryScope(
+          controller: _itineraryController,
+          child: ExploreContextScope(
+            controller: _exploreContext,
+            child: GameProgressScope(
+              controller: _gameProgressController,
+              child: LiveDeparturesScope(
+                client: _liveDeparturesClient,
+                child: PlacesScope(
+                  client: _placesClient,
+                  child: Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isWide =
+                            constraints.maxWidth >= BayHopResponsive.tabletMin;
+                        return isWide
+                            ? _buildWide(context)
+                            : _buildPhone(context);
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -756,6 +776,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     return DirectionsSheetContent(
       controller: _directionsController,
       onClose: _directionsController.close,
+      onAskAbout: _askAboutDirectionsTarget,
       onRequestLocation: _locationController.refresh,
       currentTime: widget.currentTime,
     );

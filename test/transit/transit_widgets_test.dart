@@ -1,9 +1,11 @@
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
+import 'package:bayhop/transit/transit_sheet_content.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genui/genui.dart';
 
 void main() {
   testWidgets('TransitJourneyCard renders route details', (tester) async {
@@ -682,6 +684,85 @@ void main() {
     expect(actionContext?['destination'], 'SFO');
   });
 
+  testWidgets('SuggestedFollowUps renders and dispatches a fresh query', (
+    tester,
+  ) async {
+    String? actionName;
+    Map<String, Object?>? actionContext;
+
+    await tester.pumpWidget(
+      _TestApp(
+        child: SuggestedFollowUps(
+          suggestions: const [
+            SuggestedFollowUp(
+              label: 'Leave after 6 pm',
+              query:
+                  'Show BART trips from Embarcadero to Berkeley leaving '
+                  'after 6 pm today',
+            ),
+            SuggestedFollowUp(
+              label: 'Compare with ferry',
+              query:
+                  'Compare transit trips from Embarcadero to Berkeley with '
+                  'ferry options today',
+            ),
+          ],
+          onAction: (name, context) {
+            actionName = name;
+            actionContext = context;
+          },
+        ),
+      ),
+    );
+
+    expect(find.text('Leave after 6 pm'), findsOneWidget);
+    expect(find.text('Compare with ferry'), findsOneWidget);
+
+    await tester.tap(find.text('Leave after 6 pm'));
+    await tester.pump();
+
+    expect(actionName, 'follow_up');
+    expect(
+      actionContext?['query'],
+      'Show BART trips from Embarcadero to Berkeley leaving after 6 pm today',
+    );
+    expect(actionContext?['label'], 'Leave after 6 pm');
+  });
+
+  testWidgets('TransitActionDelegate handles follow ups without fallthrough', (
+    tester,
+  ) async {
+    final suggestions = <String>[];
+    await tester.pumpWidget(
+      const _TestApp(child: SizedBox.shrink()),
+    );
+    final buildContext = tester.element(find.byType(Scaffold));
+    final delegate = TransitActionDelegate(
+      onOpenExplore: null,
+      onSuggestion: suggestions.add,
+      itineraryController: null,
+    );
+
+    final handled = delegate.handleEvent(
+      buildContext,
+      UserActionEvent(
+        name: 'follow_up',
+        sourceComponentId: 'root',
+        context: const {
+          'query': 'Show BART trips from Embarcadero to Berkeley after 6 pm',
+          'label': 'Leave after 6 pm',
+        },
+      ),
+      _FakeSurfaceContext(),
+      (_, _, _, _) => const SizedBox.shrink(),
+    );
+
+    expect(handled, isTrue);
+    expect(suggestions, [
+      'Show BART trips from Embarcadero to Berkeley after 6 pm',
+    ]);
+  });
+
   test('TransitLeg.fromJson parses lineColor, lineLabel, and operatorName', () {
     final leg = TransitLeg.fromJson(const {
       'type': 'ride',
@@ -1027,6 +1108,12 @@ class _TestApp extends StatelessWidget {
       home: Scaffold(body: Center(child: child)),
     );
   }
+}
+
+class _FakeSurfaceContext implements SurfaceContext {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('SurfaceContext should not be used');
 }
 
 class _FailingBartDeparturesClient extends BartDeparturesClient {

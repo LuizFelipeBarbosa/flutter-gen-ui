@@ -6,6 +6,7 @@ import 'package:bayhop/explore/explore_catalog.dart';
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_context.dart';
 import 'package:bayhop/explore/explore_prompt.dart';
+import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/inception_model_client.dart';
@@ -28,13 +29,20 @@ class ExploreModeController extends ChangeNotifier {
     this.exploreContext,
     DateTime Function()? currentTime,
     ModelClient Function({required String systemPrompt})? modelClientBuilder,
+    ExploreSessionStore? sessionStore,
   }) {
+    _sessionStore = sessionStore ?? ExploreSessionStore();
     session = GenUiSession(
       catalogBuilder: () => _catalog,
       systemPrompt: exploreSystemPrompt,
       contextProvider: _contextForModel,
       currentTime: currentTime,
-      modelClientBuilder: modelClientBuilder ?? InceptionModelClient.new,
+      modelClientBuilder: ({required systemPrompt}) {
+        final builder = modelClientBuilder ?? InceptionModelClient.new;
+        final client = builder(systemPrompt: systemPrompt);
+        _modelClient = client;
+        return client;
+      },
     );
 
     // The session updates its surface registry synchronously before flipping
@@ -46,6 +54,13 @@ class ExploreModeController extends ChangeNotifier {
     if (cityController != null) {
       _lastCityKey = _cityKeyFor(cityController.value);
       cityController.addListener(_handleCityChanged);
+    }
+
+    final initialCityKey = _sessionCityKey();
+    if (initialCityKey != null) {
+      _restoreFuture = _restoreSession(initialCityKey);
+    } else {
+      _restoreComplete = true;
     }
   }
 
@@ -64,8 +79,22 @@ class ExploreModeController extends ChangeNotifier {
     routeOriginProvider: () => _locationListenable.value.fix?.coordinate,
   );
 
+  /// Defensive ceiling on how long a stored-session load may block restore.
+  /// `BayHopShellPage.exploreSessionStore` lets the shell and test harness
+  /// inject an instant store, so tests do not rely on this timer for liveness.
+  /// A genuinely slow or stuck load still falls through to a fresh overview
+  /// instead of permanently blocking Explore, matching the pre-restore
+  /// behavior.
+  /// Uses an explicit, cancellable [Timer] (not [Future.timeout]) so a
+  /// controller disposed before the load settles never leaves a pending
+  /// timer behind.
+  static const _restoreLoadTimeout = Duration(seconds: 2);
+
   /// The explore GenUI session; lives as long as the controller.
   late final GenUiSession session;
+  late final ModelClient _modelClient;
+  late final ExploreSessionStore _sessionStore;
+  Timer? _restoreLoadTimer;
 
   final _history = <ExploreSurfaceSnapshot>[];
   int _historyIndex = -1;
@@ -74,6 +103,8 @@ class ExploreModeController extends ChangeNotifier {
   bool _isActive = false;
   String? _lastCityKey;
   String? _autoOverviewKey;
+  Future<bool>? _restoreFuture;
+  bool _restoreComplete = false;
 
   /// The session state the sheet renders from.
   ValueListenable<GenUiSessionState> get state => session.conversationState;
@@ -96,6 +127,7 @@ class ExploreModeController extends ChangeNotifier {
     _truncateForwardHistory();
     _latestRequest = request;
     placeOverlayController?.clearSearchResults();
+    placeOverlayController?.clearModelAnnotations();
     unawaited(session.sendMessage(request));
     notifyListeners();
   }
@@ -123,6 +155,22 @@ class ExploreModeController extends ChangeNotifier {
   /// shows its error card instead of retrying in a loop; the user can still
   /// retry or type a request.
   void ensureOverview() {
+    if (!_restoreComplete) {
+      final restoreFuture = _restoreFuture;
+      if (restoreFuture != null) {
+        unawaited(
+          restoreFuture.then((_) {
+            if (_isDisposed) return;
+            _ensureOverviewNow();
+          }),
+        );
+        return;
+      }
+    }
+    _ensureOverviewNow();
+  }
+
+  void _ensureOverviewNow() {
     final key = _overviewKey();
     if (_autoOverviewKey == key) return;
     if (_history.isNotEmpty) {
@@ -137,6 +185,7 @@ class ExploreModeController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _restoreLoadTimer?.cancel();
     session.conversationState.removeListener(_syncHistoryWithConversation);
     exploreContext?.cityController.removeListener(_handleCityChanged);
     for (final snapshot in _history) {
@@ -168,7 +217,16 @@ class ExploreModeController extends ChangeNotifier {
     _latestRequest = '';
     _autoOverviewKey = null;
     placeOverlayController?.clearSearchResults();
+    placeOverlayController?.clearModelAnnotations();
     _clearAllHistory();
+    unawaited(
+      _sessionStore.clear().catchError(
+        (Object error, StackTrace stackTrace) {
+          debugPrint('Failed to clear explore session: $error');
+          debugPrintStack(stackTrace: stackTrace);
+        },
+      ),
+    );
     notifyListeners();
 
     // An old-city turn may still be in flight; when it completes it appends
@@ -213,6 +271,72 @@ class ExploreModeController extends ChangeNotifier {
     if (city == null) return null;
     return '${city.name}|${city.latitude.toStringAsFixed(3)}|'
         '${city.longitude.toStringAsFixed(3)}';
+  }
+
+  String? _sessionCityKey() {
+    final cityKey = _cityKeyFor(exploreContext?.cityController.value);
+    if (cityKey != null) return cityKey;
+    if (exploreContext != null) return null;
+    final coordinate = _locationListenable.value.fix?.coordinate;
+    if (coordinate == null) return null;
+    return '${coordinate.latitude.toStringAsFixed(3)},'
+        '${coordinate.longitude.toStringAsFixed(3)}';
+  }
+
+  /// Loads the stored session, giving up after [_restoreLoadTimeout] and
+  /// resolving to null instead of waiting forever. Cancels its internal
+  /// timer as soon as the load settles (or the controller is disposed),
+  /// so no timer is ever left pending.
+  Future<StoredExploreSession?> _loadStoredSessionWithTimeout() {
+    final completer = Completer<StoredExploreSession?>();
+    _restoreLoadTimer = Timer(_restoreLoadTimeout, () {
+      _restoreLoadTimer = null;
+      if (!completer.isCompleted) completer.complete(null);
+    });
+    unawaited(
+      _sessionStore.load().then(
+        (value) {
+          _restoreLoadTimer?.cancel();
+          _restoreLoadTimer = null;
+          if (!completer.isCompleted) completer.complete(value);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          _restoreLoadTimer?.cancel();
+          _restoreLoadTimer = null;
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  Future<bool> _restoreSession(String cityKey) async {
+    try {
+      final stored = await _loadStoredSessionWithTimeout();
+      if (_isDisposed) return false;
+      if (stored == null || stored.cityKey != cityKey) return false;
+      if (_sessionCityKey() != cityKey) return false;
+
+      _latestRequest = stored.latestRequest;
+      final restored = await session.restoreConversation(stored.history);
+      if (_isDisposed) return false;
+      if (_sessionCityKey() != cityKey) return false;
+
+      if (restored) {
+        _autoOverviewKey = _overviewKey();
+        return true;
+      }
+      _latestRequest = '';
+      return false;
+    } on Object catch (error, stackTrace) {
+      debugPrint('Failed to restore explore session: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    } finally {
+      _restoreComplete = true;
+    }
   }
 
   String _locationContextForModel() {
@@ -260,6 +384,26 @@ class ExploreModeController extends ChangeNotifier {
     _history.add(snapshot);
     _historyIndex = _history.length - 1;
     notifyListeners();
+    _persistSession();
+  }
+
+  void _persistSession() {
+    final cityKey = _sessionCityKey();
+    if (cityKey == null) return;
+    unawaited(
+      _sessionStore
+          .save(
+            StoredExploreSession(
+              cityKey: cityKey,
+              latestRequest: _latestRequest,
+              history: List.of(_modelClient.history),
+            ),
+          )
+          .catchError((Object error, StackTrace stackTrace) {
+            debugPrint('Failed to save explore session: $error');
+            debugPrintStack(stackTrace: stackTrace);
+          }),
+    );
   }
 
   void _truncateForwardHistory() {

@@ -4,6 +4,7 @@ import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_context.dart';
 import 'package:bayhop/explore/explore_mode_controller.dart';
 import 'package:bayhop/explore/explore_preferences.dart';
+import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/model_client.dart';
@@ -11,9 +12,14 @@ import 'package:bayhop/weather/weather.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('ExploreModeController', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
     test(
       'records a history snapshot per generated result and goes back',
       () async {
@@ -46,11 +52,16 @@ void main() {
     );
 
     test('a failed turn leaves history untouched', () async {
+      const invalidEnvelope = '''
+```json
+[{"version":"v0.9"}]
+```
+''';
       final harness = _Harness(
         responses: [
           _summarySurface('s1', 'First branch'),
-          'prose only',
-          'prose only again',
+          invalidEnvelope,
+          invalidEnvelope,
         ],
       );
       addTearDown(harness.dispose);
@@ -64,22 +75,24 @@ void main() {
       expect(harness.controller.selectedSnapshot!.request, 'Nearby ideas');
     });
 
-    test('uses the explore context in the model prompt when provided',
-        () async {
-      final harness = _Harness(
-        responses: [_summarySurface('s1', 'First branch')],
-        withContext: true,
-      );
-      addTearDown(harness.dispose);
+    test(
+      'uses the explore context in the model prompt when provided',
+      () async {
+        final harness = _Harness(
+          responses: [_summarySurface('s1', 'First branch')],
+          withContext: true,
+        );
+        addTearDown(harness.dispose);
 
-      harness.controller.sendMessage('Nearby ideas');
-      await harness.pumpQueue();
+        harness.controller.sendMessage('Nearby ideas');
+        await harness.pumpQueue();
 
-      final prompt = harness.client.promptLog.single;
-      expect(prompt, contains('City: Oakland, US'));
-      expect(prompt, contains('User mode:'));
-      expect(prompt, contains('Grounding:'));
-    });
+        final prompt = harness.client.promptLog.single;
+        expect(prompt, contains('City: Oakland, US'));
+        expect(prompt, contains('User mode:'));
+        expect(prompt, contains('Grounding:'));
+      },
+    );
 
     test('activating auto-generates one overview per city', () async {
       final harness = _Harness(
@@ -134,37 +147,39 @@ void main() {
       expect(harness.controller.selectedSnapshot!.request, contains('Tokyo'));
     });
 
-    test("a city change mid-turn discards the old city's trailing snapshot",
-        () async {
-      final harness = _Harness.blocking();
-      addTearDown(harness.dispose);
+    test(
+      "a city change mid-turn discards the old city's trailing snapshot",
+      () async {
+        final harness = _Harness.blocking();
+        addTearDown(harness.dispose);
 
-      // Start the Oakland overview but keep its model stream blocked.
-      harness.controller.isActive = true;
-      await harness.blockingClient.waitForStartedCount(1);
+        // Start the Oakland overview but keep its model stream blocked.
+        harness.controller.isActive = true;
+        await harness.blockingClient.waitForStartedCount(1);
 
-      // Switch cities while that turn is still in flight.
-      harness.cityController!.value = _tokyo;
-      await harness.pumpQueue();
+        // Switch cities while that turn is still in flight.
+        harness.cityController!.value = _tokyo;
+        await harness.pumpQueue();
 
-      // Now let the stale Oakland turn finish; its snapshot must not
-      // survive the reset, and the Tokyo overview follows.
-      harness.blockingClient.completeCurrent(
-        _summarySurface('s1', 'Oakland overview'),
-      );
-      await harness.blockingClient.waitForStartedCount(2);
-      harness.blockingClient.completeCurrent(
-        _summarySurface('s1', 'Tokyo overview'),
-      );
-      await harness.pumpQueue();
+        // Now let the stale Oakland turn finish; its snapshot must not
+        // survive the reset, and the Tokyo overview follows.
+        harness.blockingClient.completeCurrent(
+          _summarySurface('s1', 'Oakland overview'),
+        );
+        await harness.blockingClient.waitForStartedCount(2);
+        harness.blockingClient.completeCurrent(
+          _summarySurface('s1', 'Tokyo overview'),
+        );
+        await harness.pumpQueue();
 
-      expect(harness.controller.canGoBack, isFalse);
-      expect(harness.controller.selectedSnapshot, isNotNull);
-      expect(harness.controller.selectedSnapshot!.request, contains('Tokyo'));
-      // Model history holds only the Tokyo turn.
-      expect(harness.blockingClient.history, hasLength(2));
-      expect(harness.blockingClient.history.first.text, contains('Tokyo'));
-    });
+        expect(harness.controller.canGoBack, isFalse);
+        expect(harness.controller.selectedSnapshot, isNotNull);
+        expect(harness.controller.selectedSnapshot!.request, contains('Tokyo'));
+        // Model history holds only the Tokyo turn.
+        expect(harness.blockingClient.history, hasLength(2));
+        expect(harness.blockingClient.history.first.text, contains('Tokyo'));
+      },
+    );
 
     test('sendMessage clears stale search pins', () async {
       final harness = _Harness(
@@ -186,6 +201,89 @@ void main() {
 
       expect(harness.placeOverlay.searchResultMarkers, isEmpty);
     });
+
+    test('restore hit prevents a duplicate automatic overview', () async {
+      final preferences = await SharedPreferences.getInstance();
+      await ExploreSessionStore(
+        preferencesLoader: () async => preferences,
+      ).save(
+        StoredExploreSession(
+          cityKey: _cityKeyForTest(_oakland),
+          latestRequest: 'Stored Oakland overview',
+          history: [
+            const ModelMessage.user('stored overview request'),
+            ModelMessage.model(_summarySurface('saved', 'Saved guide')),
+          ],
+        ),
+      );
+      final preferencesGate = Completer<SharedPreferences>();
+      final harness = _Harness(
+        responses: [_summarySurface('duplicate', 'Duplicate guide')],
+        withContext: true,
+        sessionStore: ExploreSessionStore(
+          preferencesLoader: () => preferencesGate.future,
+        ),
+      );
+      addTearDown(harness.dispose);
+
+      harness.controller.isActive = true;
+      expect(harness.client.promptLog, isEmpty);
+
+      preferencesGate.complete(preferences);
+      await harness.pumpQueue();
+
+      expect(harness.client.promptLog, isEmpty);
+      expect(harness.controller.selectedSnapshot, isNotNull);
+      expect(
+        harness.controller.selectedSnapshot!.signature,
+        contains('Saved guide'),
+      );
+      expect(harness.controller.state.value.surfaces, ['saved']);
+    });
+
+    test('restore miss falls through to the automatic overview', () async {
+      final harness = _Harness(
+        responses: [_summarySurface('overview', 'Fresh overview')],
+        withContext: true,
+      );
+      addTearDown(harness.dispose);
+
+      harness.controller.isActive = true;
+      await harness.pumpQueue();
+
+      expect(harness.client.promptLog, hasLength(1));
+      expect(
+        harness.client.promptLog.single,
+        contains('personalized Explore overview for Oakland, US'),
+      );
+      expect(harness.controller.state.value.surfaces, ['overview']);
+    });
+
+    test('city change deletes the stored session', () async {
+      final store = ExploreSessionStore();
+      await store.save(
+        StoredExploreSession(
+          cityKey: _cityKeyForTest(_oakland),
+          latestRequest: 'Stored Oakland overview',
+          history: [
+            const ModelMessage.user('stored overview request'),
+            ModelMessage.model(_summarySurface('saved', 'Saved guide')),
+          ],
+        ),
+      );
+      final harness = _Harness(
+        responses: const [],
+        withContext: true,
+        sessionStore: store,
+      );
+      addTearDown(harness.dispose);
+      await harness.pumpQueue();
+
+      harness.cityController!.value = _tokyo;
+      await harness.pumpQueue();
+
+      expect(await ExploreSessionStore().load(), isNull);
+    });
   });
 }
 
@@ -205,17 +303,36 @@ const _tokyo = SelectedCity(
   timezone: 'Asia/Tokyo',
 );
 
+String _cityKeyForTest(SelectedCity city) {
+  return '${city.name}|${city.latitude.toStringAsFixed(3)}|'
+      '${city.longitude.toStringAsFixed(3)}';
+}
+
 class _Harness {
-  _Harness({required List<String> responses, bool withContext = false})
-    : this._(responses: responses, withContext: withContext, blocking: false);
+  _Harness({
+    required List<String> responses,
+    bool withContext = false,
+    ExploreSessionStore? sessionStore,
+  }) : this._(
+         responses: responses,
+         withContext: withContext,
+         blocking: false,
+         sessionStore: sessionStore,
+       );
 
   _Harness.blocking()
-    : this._(responses: const [], withContext: true, blocking: true);
+    : this._(
+        responses: const [],
+        withContext: true,
+        blocking: true,
+        sessionStore: null,
+      );
 
   _Harness._({
     required List<String> responses,
     required bool withContext,
     required bool blocking,
+    required ExploreSessionStore? sessionStore,
   }) {
     if (withContext) {
       cityController = SelectedCityController(_oakland);
@@ -233,6 +350,7 @@ class _Harness {
       itineraryController: itinerary,
       placeOverlayController: placeOverlay,
       exploreContext: exploreContext,
+      sessionStore: sessionStore,
       modelClientBuilder: ({required systemPrompt}) {
         if (blocking) {
           return blockingClient = _BlockingModelClient(

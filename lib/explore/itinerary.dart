@@ -295,6 +295,11 @@ class ItineraryController extends ValueNotifier<List<ItineraryStop>> {
     return true;
   }
 
+  /// Finds a stop by title using the same normalization as itinerary
+  /// deduplication.
+  String? localIdForTitle(String title) =>
+      itineraryLocalIdForTitle(value, title);
+
   /// Whether the place described by a card's action payload is already saved.
   bool containsActionContext(Map<String, Object?> context) {
     final key = ItineraryStop.fromAction(context, localId: 'probe').dedupeKey;
@@ -343,6 +348,218 @@ class ItineraryAddResult {
   final int skipped;
 
   int get total => added + skipped;
+}
+
+/// One model-proposed edit to the saved itinerary.
+class ItineraryEditOperation {
+  const ItineraryEditOperation({
+    required this.op,
+    required this.targetTitle,
+    this.newIndex,
+    this.replacement,
+  });
+
+  factory ItineraryEditOperation.fromJson(Map<String, Object?> json) {
+    final replacementJson = json['replacement'];
+    return ItineraryEditOperation(
+      op: json_util.trimmedString(json['op']).toLowerCase(),
+      targetTitle: json_util.trimmedString(json['targetTitle']),
+      newIndex: json_util.strictNullableInteger(json['newIndex']),
+      replacement: replacementJson is Map
+          ? ItineraryEditReplacement.fromJson(json_util.map(replacementJson))
+          : null,
+    );
+  }
+
+  /// `move`, `remove`, or `replace` for valid catalog output.
+  final String op;
+
+  /// Title of the stop to resolve against the current working order.
+  final String targetTitle;
+
+  /// Zero-based target position for a move operation.
+  final int? newIndex;
+
+  /// New stop fields for a replace operation.
+  final ItineraryEditReplacement? replacement;
+}
+
+/// Replacement stop fields supplied by an itinerary edit operation.
+class ItineraryEditReplacement {
+  const ItineraryEditReplacement({
+    this.title,
+    this.placeQuery,
+    this.category,
+    this.durationMinutes,
+  });
+
+  factory ItineraryEditReplacement.fromJson(Map<String, Object?> json) {
+    return ItineraryEditReplacement(
+      title: json_util.nullableTrimmedString(json['title']),
+      placeQuery: json_util.nullableTrimmedString(json['placeQuery']),
+      category: json_util.nullableTrimmedString(json['category']),
+      durationMinutes: json_util.strictNullableInteger(
+        json['durationMinutes'],
+      ),
+    );
+  }
+
+  final String? title;
+  final String? placeQuery;
+  final String? category;
+  final int? durationMinutes;
+
+  Map<String, Object?> toActionContext() {
+    return <String, Object?>{
+      'title': title,
+      'placeQuery': placeQuery,
+      'category': category,
+      'durationMinutes': durationMinutes,
+    }..removeWhere((_, value) => value == null);
+  }
+}
+
+/// The pure result of evaluating proposed edits against an itinerary snapshot.
+class ItineraryEditApplyResult {
+  const ItineraryEditApplyResult({
+    required this.stops,
+    required this.appliedCount,
+    required this.totalCount,
+    required this.removedOrReplacedLocalIds,
+    required this.replacementLocalIds,
+  });
+
+  /// Final stop order after every applicable operation is evaluated.
+  final List<ItineraryStop> stops;
+
+  /// Number of operations that matched and had their required fields.
+  final int appliedCount;
+
+  /// Number of parsed operations considered, including skipped operations.
+  final int totalCount;
+
+  /// Original stops removed or replaced while producing [stops].
+  final Set<String> removedOrReplacedLocalIds;
+
+  /// Replacement stops still present in [stops].
+  final Set<String> replacementLocalIds;
+}
+
+/// Parses the operation-object entries in a generated JSON list.
+List<ItineraryEditOperation> itineraryEditOperationsFromJson(Object? value) {
+  if (value is! List) return const [];
+
+  return [
+    for (final item in value)
+      if (item is Map) ItineraryEditOperation.fromJson(json_util.map(item)),
+  ];
+}
+
+/// Finds a stop title using the normalization shared with [ItineraryStop].
+String? itineraryLocalIdForTitle(
+  Iterable<ItineraryStop> stops,
+  String title,
+) {
+  final normalizedTitle = _normalize(title);
+  if (normalizedTitle.isEmpty) return null;
+
+  for (final stop in stops) {
+    if (_normalize(stop.title) == normalizedTitle) return stop.localId;
+  }
+  return null;
+}
+
+/// Evaluates [operations] in order without mutating [snapshot].
+ItineraryEditApplyResult applyItineraryEditOperations(
+  List<ItineraryStop> snapshot,
+  Iterable<ItineraryEditOperation> operations,
+) {
+  final parsedOperations = operations.toList(growable: false);
+  final working = [
+    for (final stop in snapshot)
+      _WorkingItineraryStop(stop: stop, originalLocalId: stop.localId),
+  ];
+  final removedOrReplacedLocalIds = <String>{};
+  var appliedCount = 0;
+
+  for (final operation in parsedOperations) {
+    final localId = itineraryLocalIdForTitle(
+      working.map((entry) => entry.stop),
+      operation.targetTitle,
+    );
+    if (localId == null) continue;
+
+    final currentIndex = working.indexWhere(
+      (entry) => entry.stop.localId == localId,
+    );
+    if (currentIndex < 0) continue;
+
+    switch (operation.op) {
+      case 'move':
+        final newIndex = operation.newIndex;
+        if (newIndex == null) continue;
+
+        final targetIndex = newIndex.clamp(0, working.length - 1);
+        final entry = working.removeAt(currentIndex);
+        working.insert(targetIndex, entry);
+        appliedCount++;
+
+      case 'remove':
+        final entry = working.removeAt(currentIndex);
+        final originalLocalId = entry.originalLocalId;
+        if (originalLocalId != null) {
+          removedOrReplacedLocalIds.add(originalLocalId);
+        }
+        appliedCount++;
+
+      case 'replace':
+        final replacement = operation.replacement;
+        if (replacement?.title == null) continue;
+
+        final entry = working[currentIndex];
+        final originalLocalId = entry.originalLocalId;
+        if (originalLocalId != null) {
+          removedOrReplacedLocalIds.add(originalLocalId);
+        }
+        working[currentIndex] = _WorkingItineraryStop(
+          stop: ItineraryStop.fromAction(
+            replacement!.toActionContext(),
+            localId: entry.stop.localId,
+          ),
+        );
+        appliedCount++;
+    }
+  }
+
+  // Keep the result consistent with ItineraryController.replaceAll, which is
+  // used to commit the approved preview.
+  final dedupeKeys = <String>{};
+  final result = [
+    for (final entry in working)
+      if (dedupeKeys.add(entry.stop.dedupeKey)) entry,
+  ];
+  return ItineraryEditApplyResult(
+    stops: List.unmodifiable(result.map((entry) => entry.stop)),
+    appliedCount: appliedCount,
+    totalCount: parsedOperations.length,
+    removedOrReplacedLocalIds: Set.unmodifiable(
+      removedOrReplacedLocalIds,
+    ),
+    replacementLocalIds: Set.unmodifiable({
+      for (final entry in result)
+        if (entry.originalLocalId == null) entry.stop.localId,
+    }),
+  );
+}
+
+class _WorkingItineraryStop {
+  const _WorkingItineraryStop({
+    required this.stop,
+    this.originalLocalId,
+  });
+
+  final ItineraryStop stop;
+  final String? originalLocalId;
 }
 
 List<ItineraryStop> itineraryStopsFromJson(Object? value) {

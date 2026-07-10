@@ -11,15 +11,39 @@ void main() {
   test('buildCatalog includes transit components', () {
     final itemNames = buildCatalog().items.map((item) => item.name);
 
-    expect(itemNames, contains('TransitSummary'));
+    expect(itemNames, isNot(contains('TransitSummary')));
     expect(itemNames, contains('TransitJourney'));
     expect(itemNames, contains('TransitItinerary'));
     expect(itemNames, contains('TransitDepartures'));
     expect(itemNames, contains('TransitLiveDepartures'));
     expect(itemNames, contains('TransitExploreBranch'));
     expect(itemNames, contains('TransitPlaceSearch'));
+    expect(itemNames, contains('MapSpotlight'));
     expect(itemNames, contains('TransitAlert'));
     expect(itemNames, contains('TransitNote'));
+    expect(itemNames, contains('SuggestedFollowUps'));
+  });
+
+  test('transit instructions constrain suggested follow-ups', () {
+    expect(transitCatalogRules, contains('at most one SuggestedFollowUps'));
+    expect(transitCatalogRules, contains('last component when present'));
+  });
+
+  test('transit instructions constrain MapSpotlight usage', () {
+    expect(transitCatalogRules, contains('MapSpotlight'));
+    expect(transitCatalogRules, contains('at most one MapSpotlight'));
+    expect(transitCatalogRules, contains('both the place name and its city'));
+  });
+
+  test('MapSpotlight schema accepts queries but no coordinates', () {
+    final schemaJson = transitMapSpotlightItem.dataSchema.toJson();
+
+    expect(schemaJson, contains('placeQuery'));
+    expect(schemaJson, contains('focusZoom'));
+    expect(schemaJson, isNot(contains('"lat"')));
+    expect(schemaJson, isNot(contains('"lng"')));
+    expect(schemaJson, isNot(contains('"latitude"')));
+    expect(schemaJson, isNot(contains('"longitude"')));
   });
 
   test('transit instructions keep bus rides separate from walk legs', () {

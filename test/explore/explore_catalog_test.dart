@@ -14,18 +14,23 @@ void main() {
         .where((name) => !basicNames.contains(name))
         .toSet();
 
-    expect(exploreOnlyNames, unorderedEquals(const [
-      'ExploreHeroCard',
-      'ContextChipRow',
-      'GeneratedExperienceCard',
-      'PlaceStoryCard',
-      'TransitRoutePreview',
-      'GeneratedItineraryTimeline',
-      'InteractiveGameCard',
-      'ContextInfoPanel',
-      'RegenerationActions',
-      'ExplorePlaceSearch',
-    ]));
+    expect(
+      exploreOnlyNames,
+      unorderedEquals(const [
+        'ExploreHeroCard',
+        'ContextChipRow',
+        'GeneratedExperienceCard',
+        'PlaceStoryCard',
+        'TransitRoutePreview',
+        'GeneratedItineraryTimeline',
+        'ItineraryEditProposal',
+        'InteractiveGameCard',
+        'ContextInfoPanel',
+        'RegenerationActions',
+        'ExplorePlaceSearch',
+        'MapSpotlight',
+      ]),
+    );
   });
 
   test('transit catalog remains separate from explore catalog', () {
@@ -34,7 +39,7 @@ void main() {
 
     expect(itemNames, isNot(contains('ExploreHeroCard')));
     expect(itemNames, isNot(contains('GeneratedExperienceCard')));
-    expect(itemNames, contains('TransitSummary'));
+    expect(itemNames, isNot(contains('TransitSummary')));
     expect(itemNames, contains('TransitExploreBranch'));
     expect(itemNames, contains('TransitPlaceSearch'));
   });
@@ -99,6 +104,44 @@ void main() {
 
     expect(systemPrompt, contains('Never auto-save'));
     expect(catalogPrompt, contains('Never auto-save'));
+  });
+
+  test('explore prompts constrain itinerary edit proposals', () {
+    final catalogPrompt = _normalizedPrompt(
+      buildExploreCatalog().systemPromptFragments.join('\n'),
+    );
+
+    expect(
+      catalogPrompt,
+      contains('stop titles that appear literally'),
+    );
+    expect(catalogPrompt, contains('never invent target stops'));
+    expect(
+      catalogPrompt,
+      contains('at most one ItineraryEditProposal per response'),
+    );
+    expect(catalogPrompt, contains('nothing is applied until the user'));
+  });
+
+  test('explore catalog prompt constrains MapSpotlight usage', () {
+    final catalogPrompt = _normalizedPrompt(
+      buildExploreCatalog().systemPromptFragments.join('\n'),
+    );
+
+    expect(catalogPrompt, contains('MapSpotlight'));
+    expect(catalogPrompt, contains('at most one MapSpotlight'));
+    expect(catalogPrompt, contains('both the place name and its city'));
+  });
+
+  test('MapSpotlight schema accepts queries but no coordinates', () {
+    final schemaJson = exploreMapSpotlightItem.dataSchema.toJson();
+
+    expect(schemaJson, contains('placeQuery'));
+    expect(schemaJson, contains('focusZoom'));
+    expect(schemaJson, isNot(contains('"lat"')));
+    expect(schemaJson, isNot(contains('"lng"')));
+    expect(schemaJson, isNot(contains('"latitude"')));
+    expect(schemaJson, isNot(contains('"longitude"')));
   });
 
   test('explore prompts require placeQuery to include the city name', () {

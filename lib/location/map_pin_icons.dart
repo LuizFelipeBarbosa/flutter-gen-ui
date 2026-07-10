@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-/// The map's complete pin vocabulary — six shapes, four colors, no letter
+/// The map's complete pin vocabulary — seven shapes, no letter
 /// glyphs and no legend needed.
 enum MapPinKind {
   /// Blue dot with a white ring: where the user is.
@@ -25,6 +25,9 @@ enum MapPinKind {
 
   /// Purple numbered disc, matching the itinerary sheet's numbering.
   itineraryStop,
+
+  /// Purple diamond: a place selected by a generated MapSpotlight card.
+  modelAnnotation,
 
   /// Small red teardrop: a Google Places search result.
   searchResult,
@@ -154,6 +157,7 @@ class MapPinIconCache extends ChangeNotifier {
     MapPinKind.destination => const Size(30, 40),
     MapPinKind.transfer => const Size(17, 17),
     MapPinKind.itineraryStop => const Size(30, 30),
+    MapPinKind.modelAnnotation => const Size(28, 28),
     MapPinKind.searchResult => const Size(24, 32),
   };
 
@@ -203,6 +207,35 @@ class MapPinIconCache extends ChangeNotifier {
           ..drawCircle(center, 13, ui.Paint()..color = const Color(0xFFFFFFFF))
           ..drawCircle(center, 11.5, ui.Paint()..color = BayHopColors.aiPurple);
         _number(canvas, center, spec.sequence ?? 0);
+
+      case MapPinKind.modelAnnotation:
+        final center = size.center(Offset.zero);
+        final diamond = ui.Path()
+          ..moveTo(center.dx, 1.5)
+          ..lineTo(size.width - 1.5, center.dy)
+          ..lineTo(center.dx, size.height - 1.5)
+          ..lineTo(1.5, center.dy)
+          ..close();
+        canvas
+          ..drawPath(
+            diamond.shift(const Offset(0, 1.5)),
+            ui.Paint()
+              ..color = const Color(0x30121C26)
+              ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 3),
+          )
+          ..drawPath(diamond, ui.Paint()..color = BayHopColors.aiPurple)
+          ..drawPath(
+            diamond,
+            ui.Paint()
+              ..color = const Color(0xFFFFFFFF)
+              ..style = ui.PaintingStyle.stroke
+              ..strokeWidth = 2,
+          )
+          ..drawCircle(
+            center,
+            3.5,
+            ui.Paint()..color = const Color(0xFFFFFFFF),
+          );
 
       case MapPinKind.destination:
         _teardrop(

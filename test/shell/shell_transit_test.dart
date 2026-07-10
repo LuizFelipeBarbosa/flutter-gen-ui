@@ -1,3 +1,4 @@
+import 'package:bayhop/shell/genui_error_card.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -23,6 +24,76 @@ void main() {
         harness.transitModel.promptLog.first,
         contains('Request: Downtown Berkeley to SFO, leave now'),
       );
+    });
+
+    testWidgets('degraded surface shows a regenerate banner', (tester) async {
+      final invalidResponse = invalidSurfaceResponse('degraded');
+      final harness = ShellHarness(
+        transitResponses: [invalidResponse, invalidResponse],
+      );
+      addTearDown(harness.dispose);
+      await harness.pump(tester);
+
+      await tapIdleAction(tester, 'starter_route');
+      await pumpUntilShell(
+        tester,
+        () => harness.transitModel.promptLog.length >= 2,
+      );
+      await pumpUntilShell(
+        tester,
+        () => find
+            .byKey(const ValueKey('genui-degraded-banner'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(
+        find.byKey(const ValueKey('genui-degraded-banner')),
+        findsOneWidget,
+      );
+
+      final regenerate = find.byKey(
+        const ValueKey('genui-degraded-regenerate'),
+      );
+      await tester.ensureVisible(regenerate);
+      await tester.pump();
+      await tester.tap(regenerate);
+      await pumpUntilShell(
+        tester,
+        () => harness.transitModel.promptLog.length >= 3,
+      );
+
+      expect(harness.transitModel.promptLog, hasLength(3));
+    });
+
+    testWidgets('prose-only response renders a plain answer card', (
+      tester,
+    ) async {
+      final harness = ShellHarness(
+        transitResponses: const ['plain text one', 'plain text two'],
+      );
+      addTearDown(harness.dispose);
+      await harness.pump(tester);
+
+      await tapIdleAction(tester, 'starter_route');
+      await pumpUntilShell(
+        tester,
+        () => harness.transitModel.promptLog.length >= 2,
+      );
+      await pumpUntilShell(
+        tester,
+        () => find
+            .byKey(const ValueKey('genui-plain-answer-card'))
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(
+        find.byKey(const ValueKey('genui-plain-answer-card')),
+        findsOneWidget,
+      );
+      expect(find.byType(GenUiErrorCard), findsNothing);
+      expect(find.textContaining('plain text two'), findsOneWidget);
     });
 
     testWidgets(

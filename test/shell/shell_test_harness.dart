@@ -5,6 +5,7 @@ import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_context_store.dart';
 import 'package:bayhop/explore/explore_preferences.dart';
+import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/explore/game_progress_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
@@ -42,6 +43,7 @@ class ShellHarness {
     SelectedCity? city,
     ExplorePreferences preferences = const ExplorePreferences(),
     GameProgressState? gameProgress,
+    StoredExploreSession? exploreSession,
     UserLocationGateway? locationGateway,
   }) : locationController = UserLocationController(
          gateway: locationGateway ?? const GeolocatorUserLocationGateway(),
@@ -53,6 +55,7 @@ class ShellHarness {
       preferences: preferences,
     );
     gameStore = InstantGameProgressStore(state: gameProgress);
+    sessionStore = InstantExploreSessionStore(initial: exploreSession);
     page = BayHopShellPage(
       itineraryStore: store,
       locationController: locationController,
@@ -66,6 +69,7 @@ class ShellHarness {
       reverseGeocodingClient: FakeReverseGeocodingClient(),
       exploreContextStore: contextStore,
       gameProgressStore: gameStore,
+      exploreSessionStore: sessionStore,
       transitModelClientBuilder: ({required systemPrompt}) {
         return transitModel = ScriptedModelClient(
           systemPrompt: systemPrompt,
@@ -85,6 +89,7 @@ class ShellHarness {
   late final InstantItineraryStore store;
   late final InstantExploreContextStore contextStore;
   late final InstantGameProgressStore gameStore;
+  late final InstantExploreSessionStore sessionStore;
   late final BayHopShellPage page;
   late final FakeDirectionsClient directionsClient;
   late ScriptedModelClient transitModel;
@@ -144,6 +149,31 @@ class InstantExploreContextStore extends ExploreContextStore {
   Future<void> save(StoredExploreContext value) async {
     saveCalls += 1;
     lastSaved = value;
+  }
+}
+
+/// An explore-session store that loads instantly with a seeded session.
+class InstantExploreSessionStore extends ExploreSessionStore {
+  InstantExploreSessionStore({StoredExploreSession? initial})
+    : _current = initial;
+
+  StoredExploreSession? _current;
+  int saveCalls = 0;
+  int clearCalls = 0;
+
+  @override
+  Future<StoredExploreSession?> load() async => _current;
+
+  @override
+  Future<void> save(StoredExploreSession value) async {
+    saveCalls += 1;
+    _current = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    clearCalls += 1;
+    _current = null;
   }
 }
 
@@ -236,6 +266,18 @@ String validSurfaceResponse(String surfaceId) {
 [
   {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"$basicCatalogId","sendDataModel":true}},
   {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[{"id":"root","component":"Text","text":"ok"}]}}
+]
+```
+''';
+}
+
+/// A rooted surface that fails catalog validation.
+String invalidSurfaceResponse(String surfaceId) {
+  return '''
+```json
+[
+  {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"$basicCatalogId","sendDataModel":true}},
+  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[{"id":"root","component":"NotARealWidget"}]}}
 ]
 ```
 ''';

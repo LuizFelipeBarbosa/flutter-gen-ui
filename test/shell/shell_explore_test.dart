@@ -1,3 +1,5 @@
+import 'package:bayhop/explore/explore_session_store.dart';
+import 'package:bayhop/model/model_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
@@ -20,6 +22,31 @@ void main() {
   }
 
   group('shell explore mode', () {
+    testWidgets('boot restores a stored Explore session', (tester) async {
+      await setPhoneSize(tester);
+      final harness = ShellHarness(
+        exploreSession: StoredExploreSession(
+          cityKey:
+              '${shellTestCity.name}|'
+              '${shellTestCity.latitude.toStringAsFixed(3)}|'
+              '${shellTestCity.longitude.toStringAsFixed(3)}',
+          latestRequest: 'Stored San Francisco overview',
+          history: [
+            const ModelMessage.user('stored overview request'),
+            ModelMessage.model(_summarySurface('saved', 'Saved guide')),
+          ],
+        ),
+      );
+      addTearDown(harness.dispose);
+      await harness.pump(tester);
+
+      await switchToExplore(tester);
+      await tester.pump();
+
+      expect(harness.exploreModel.promptLog, isEmpty);
+      expect(find.text('Saved guide'), findsOneWidget);
+    });
+
     testWidgets('switching to explore auto-generates the overview', (
       tester,
     ) async {

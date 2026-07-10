@@ -9,9 +9,9 @@ import 'package:http/testing.dart';
 
 void main() {
   test('streams Mercury content deltas from Inception SSE events', () async {
-    late Map<String, dynamic> requestBody;
+    late String requestBody;
     final httpClient = MockClient((request) async {
-      requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+      requestBody = request.body;
 
       expect(request.method, 'POST');
       expect(
@@ -38,7 +38,6 @@ void main() {
     final client = InceptionModelClient(
       systemPrompt: 'System prompt',
       apiKey: 'test-key',
-      maxTokens: 128,
       httpClient: httpClient,
     );
     addTearDown(client.dispose);
@@ -46,15 +45,82 @@ void main() {
     final response = await client.sendMessage('Say hello.').join();
 
     expect(response, 'Hello Mercury');
-    expect(requestBody['model'], 'mercury-2');
-    expect(requestBody['max_tokens'], 128);
-    expect(requestBody['reasoning_effort'], 'medium');
-    expect(requestBody['stream'], isTrue);
-    expect(requestBody['temperature'], 0.75);
-    expect(requestBody['messages'], [
-      {'role': 'system', 'content': 'System prompt'},
-      {'role': 'user', 'content': 'Say hello.'},
-    ]);
+    expect(
+      requestBody,
+      jsonEncode({
+        'model': 'mercury-2',
+        'messages': [
+          {'role': 'system', 'content': 'System prompt'},
+          {'role': 'user', 'content': 'Say hello.'},
+        ],
+        'max_tokens': 8192,
+        'reasoning_effort': 'medium',
+        'stream': true,
+        'temperature': 0.75,
+      }),
+    );
+  });
+
+  test('honors an injected base URL', () async {
+    final httpClient = MockClient((request) async {
+      expect(
+        request.url.toString(),
+        'https://example.test/v9/chat/completions',
+      );
+      return http.Response('data: [DONE]\n\n', 200);
+    });
+    final client = InceptionModelClient(
+      systemPrompt: 'System prompt',
+      apiKey: 'test-key',
+      baseUrl: 'https://example.test/v9',
+      httpClient: httpClient,
+    );
+    addTearDown(client.dispose);
+
+    await client.sendMessage('Hello').join();
+  });
+
+  test('omits reasoning_effort when requested', () async {
+    final httpClient = MockClient((request) async {
+      final requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(requestBody, isNot(contains('reasoning_effort')));
+      return http.Response('data: [DONE]\n\n', 200);
+    });
+    final client = InceptionModelClient(
+      systemPrompt: 'System prompt',
+      apiKey: 'test-key',
+      omitReasoningEffort: true,
+      httpClient: httpClient,
+    );
+    addTearDown(client.dispose);
+
+    await client.sendMessage('Hello').join();
+  });
+
+  group('dart-define parsing', () {
+    test('parses valid numeric values', () {
+      expect(InceptionModelClient.parseTemperature('0.25'), 0.25);
+      expect(InceptionModelClient.parseMaxTokens('4096'), 4096);
+    });
+
+    test('falls back from malformed numeric values', () {
+      expect(InceptionModelClient.parseTemperature('not-a-number'), 0.75);
+      expect(InceptionModelClient.parseTemperature(''), 0.75);
+      expect(InceptionModelClient.parseMaxTokens('not-a-number'), 8192);
+      expect(InceptionModelClient.parseMaxTokens(''), 8192);
+    });
+
+    test('parses reasoning effort values and the omission sentinel', () {
+      expect(
+        InceptionModelClient.parseReasoningEffort('high'),
+        InceptionReasoningEffort.high,
+      );
+      expect(InceptionModelClient.parseReasoningEffort('none'), isNull);
+      expect(
+        InceptionModelClient.parseReasoningEffort('unknown'),
+        InceptionReasoningEffort.medium,
+      );
+    });
   });
 
   test('reports missing API key before making a request', () async {

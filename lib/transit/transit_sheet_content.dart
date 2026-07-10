@@ -4,7 +4,9 @@ import 'package:bayhop/conversation.dart';
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
+import 'package:bayhop/shell/generation_progress.dart';
 import 'package:bayhop/shell/genui_error_card.dart';
+import 'package:bayhop/shell/genui_plain_answer_card.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
@@ -50,6 +52,7 @@ class TransitSheetContent extends StatelessWidget {
     final sidePadding = BayHopResponsive.sidePaddingFor(context);
     final actionDelegate = TransitActionDelegate(
       onOpenExplore: onOpenExplore,
+      onSuggestion: onSuggestion,
       itineraryController: controller.itineraryController,
       onViewItinerary: onViewItinerary,
     );
@@ -104,16 +107,18 @@ class TransitSheetContent extends StatelessWidget {
   }
 }
 
-/// Handles transit-card actions (open explore, add stop) before they fall
-/// through to a new model turn.
+/// Handles transit-card actions (open Explore, submit follow-up, add stop)
+/// before they fall through to a raw model interaction turn.
 class TransitActionDelegate implements ActionDelegate {
   const TransitActionDelegate({
     required this.onOpenExplore,
+    required this.onSuggestion,
     required this.itineraryController,
     this.onViewItinerary,
   });
 
   final ValueChanged<String>? onOpenExplore;
+  final ValueChanged<String> onSuggestion;
   final ItineraryController? itineraryController;
 
   /// Opens the itinerary sheet from the add-confirmation snackbar.
@@ -134,6 +139,12 @@ class TransitActionDelegate implements ActionDelegate {
         final query = _actionString(event.context['query']);
         if (query == null) return false;
         onOpenExplore?.call(query);
+        return true;
+
+      case 'follow_up':
+        final query = _actionString(event.context['query']);
+        if (query == null) return false;
+        onSuggestion(query);
         return true;
 
       case 'explore_place':
@@ -238,7 +249,11 @@ class _TransitResultArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (state.isWaiting) return const TransitGeneratingResult();
+    if (state.isWaiting) {
+      return TransitGeneratingResult(
+        liveResponse: controller.session.liveResponse,
+      );
+    }
 
     final id = surfaceId;
     final surface = id == null
@@ -269,7 +284,26 @@ class _TransitResultArea extends StatelessWidget {
       );
     }
 
-    if (surface != null) return surface;
+    if (surface != null) {
+      if (!state.isDegraded) return surface;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GenUiDegradedBanner(
+            onRegenerate: controller.session.retryLast,
+          ),
+          const SizedBox(height: 14),
+          surface,
+        ],
+      );
+    }
+
+    if (state.latestText.trim().isNotEmpty) {
+      return GenUiPlainAnswerCard(
+        text: state.latestText,
+        onShowAsCards: controller.session.retryLast,
+      );
+    }
 
     return TransitIdleContentBuilder(
       locationController: locationController,
@@ -801,24 +835,29 @@ class TransitIdleResult extends StatelessWidget {
 /// The brief "composing" beat shown while the model streams its surface:
 /// a plain skeleton card, matching the header-less explore loading state.
 class TransitGeneratingResult extends StatelessWidget {
-  const TransitGeneratingResult({super.key});
+  const TransitGeneratingResult({required this.liveResponse, super.key});
+
+  final ValueListenable<String> liveResponse;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: bayHopCardDecoration(),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SkeletonRow(widthFactor: 0.34, height: 13),
-          SizedBox(height: 14),
-          _SkeletonRow(widthFactor: 0.6, height: 42, radius: 11),
-          SizedBox(height: 20),
-          _SkeletonRow(widthFactor: 1, height: 9, radius: 5),
-          SizedBox(height: 9),
-          _SkeletonRow(widthFactor: 0.78, height: 9, radius: 5),
-        ],
+    return GenerationProgress(
+      liveResponse: liveResponse,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: bayHopCardDecoration(),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _SkeletonRow(widthFactor: 0.34, height: 13),
+            SizedBox(height: 14),
+            _SkeletonRow(widthFactor: 0.6, height: 42, radius: 11),
+            SizedBox(height: 20),
+            _SkeletonRow(widthFactor: 1, height: 9, radius: 5),
+            SizedBox(height: 9),
+            _SkeletonRow(widthFactor: 0.78, height: 9, radius: 5),
+          ],
+        ),
       ),
     );
   }

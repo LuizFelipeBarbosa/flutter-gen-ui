@@ -86,6 +86,7 @@ class TransitModeController {
     routeOverlay.value = null;
     routePreviewUnavailable.value = false;
     placeOverlayController?.clearSearchResults();
+    placeOverlayController?.clearModelAnnotations();
     unawaited(session.sendMessage(request));
   }
 

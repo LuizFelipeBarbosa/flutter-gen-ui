@@ -2,7 +2,7 @@ import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:flutter/widgets.dart';
 
-enum MapPlaceMarkerKind { searchResult, savedItinerary }
+enum MapPlaceMarkerKind { searchResult, savedItinerary, modelAnnotation }
 
 class MapPlaceMarker {
   const MapPlaceMarker({
@@ -63,10 +63,13 @@ class MapPlaceOverlayController extends ValueNotifier<List<MapPlaceMarker>> {
 
   List<MapPlaceMarker> _searchResultMarkers = const [];
   List<MapPlaceMarker> _savedItineraryMarkers = const [];
+  List<MapPlaceMarker> _modelAnnotationMarkers = const [];
 
   List<MapPlaceMarker> get searchResultMarkers => _searchResultMarkers;
 
   List<MapPlaceMarker> get savedItineraryMarkers => _savedItineraryMarkers;
+
+  List<MapPlaceMarker> get modelAnnotationMarkers => _modelAnnotationMarkers;
 
   void showSearchResults(Iterable<MapPlaceMarker> markers) {
     _searchResultMarkers = List.unmodifiable(markers);
@@ -90,8 +93,20 @@ class MapPlaceOverlayController extends ValueNotifier<List<MapPlaceMarker>> {
     _publish();
   }
 
+  void showModelAnnotations(Iterable<MapPlaceMarker> markers) {
+    _modelAnnotationMarkers = List.unmodifiable(markers);
+    _publish();
+  }
+
+  void clearModelAnnotations() {
+    if (_modelAnnotationMarkers.isEmpty) return;
+    _modelAnnotationMarkers = const [];
+    _publish();
+  }
+
   void _publish() {
     value = List.unmodifiable([
+      ..._modelAnnotationMarkers,
       ..._savedItineraryMarkers,
       ..._searchResultMarkers,
     ]);

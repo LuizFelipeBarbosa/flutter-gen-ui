@@ -1,5 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+/// Thrown when a [ModelClient] cannot run because required configuration is
+/// missing or invalid. This is not transient, so retrying cannot fix it.
+abstract interface class ModelConfigurationException implements Exception {
+  String get message;
+}
+
 /// The author of a single conversation turn.
 enum MessageRole { user, model }
 

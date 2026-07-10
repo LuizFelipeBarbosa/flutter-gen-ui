@@ -259,7 +259,7 @@ MapPinSpec _routePinSpecFor(MapRouteMarker marker) {
   };
 }
 
-/// Search-result and saved-itinerary pins.
+/// Search-result, saved-itinerary, and model-annotation pins.
 List<MapPin> mapPlacePinsFor(
   List<MapPlaceMarker> markers, {
   void Function(MapPlaceMarker marker)? onPlaceMarkerTap,
@@ -273,13 +273,23 @@ List<MapPin> mapPlacePinsFor(
             ? marker.label
             : '${marker.sequence}. ${marker.label}',
         subtitle: marker.subtitle,
-        spec: marker.kind == MapPlaceMarkerKind.savedItinerary
-            ? MapPinSpec(
-                MapPinKind.itineraryStop,
-                sequence: marker.sequence ?? 0,
-              )
-            : const MapPinSpec(MapPinKind.searchResult),
-        zIndexInt: marker.kind == MapPlaceMarkerKind.savedItinerary ? 3 : 6,
+        spec: switch (marker.kind) {
+          MapPlaceMarkerKind.savedItinerary => MapPinSpec(
+            MapPinKind.itineraryStop,
+            sequence: marker.sequence ?? 0,
+          ),
+          MapPlaceMarkerKind.modelAnnotation => const MapPinSpec(
+            MapPinKind.modelAnnotation,
+          ),
+          MapPlaceMarkerKind.searchResult => const MapPinSpec(
+            MapPinKind.searchResult,
+          ),
+        },
+        zIndexInt: switch (marker.kind) {
+          MapPlaceMarkerKind.modelAnnotation => 2,
+          MapPlaceMarkerKind.savedItinerary => 3,
+          MapPlaceMarkerKind.searchResult => 6,
+        },
         onTap: onPlaceMarkerTap == null ? null : () => onPlaceMarkerTap(marker),
       ),
   ];

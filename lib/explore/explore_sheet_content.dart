@@ -6,7 +6,9 @@ import 'package:bayhop/explore/explore_mode_controller.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/explore/itinerary.dart';
+import 'package:bayhop/shell/generation_progress.dart';
 import 'package:bayhop/shell/genui_error_card.dart';
+import 'package:bayhop/shell/genui_plain_answer_card.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/foundation.dart';
@@ -189,7 +191,11 @@ class _GeneratedExploreContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (state.isWaiting) return const _ExploreLoadingState();
+    if (state.isWaiting) {
+      return _ExploreLoadingState(
+        liveResponse: controller.session.liveResponse,
+      );
+    }
 
     final result = _buildResult();
 
@@ -211,7 +217,26 @@ class _GeneratedExploreContent extends StatelessWidget {
       );
     }
 
-    if (result != null) return result;
+    if (result != null) {
+      if (!state.isDegraded) return result;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GenUiDegradedBanner(
+            onRegenerate: controller.session.retryLast,
+          ),
+          const SizedBox(height: 12),
+          result,
+        ],
+      );
+    }
+
+    if (state.latestText.trim().isNotEmpty) {
+      return GenUiPlainAnswerCard(
+        text: state.latestText,
+        onShowAsCards: controller.session.retryLast,
+      );
+    }
 
     return _ExploreIntro(onSend: onSend);
   }
@@ -571,22 +596,27 @@ class _ExploreIntro extends StatelessWidget {
 }
 
 class _ExploreLoadingState extends StatelessWidget {
-  const _ExploreLoadingState();
+  const _ExploreLoadingState({required this.liveResponse});
+
+  final ValueListenable<String> liveResponse;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: bayHopCardDecoration(),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          BayHopSkeletonBar(width: 180, height: 16),
-          SizedBox(height: 16),
-          BayHopSkeletonBar(width: double.infinity, height: 68, radius: 15),
-          SizedBox(height: 10),
-          BayHopSkeletonBar(width: double.infinity, height: 68, radius: 15),
-        ],
+    return GenerationProgress(
+      liveResponse: liveResponse,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: bayHopCardDecoration(),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            BayHopSkeletonBar(width: 180, height: 16),
+            SizedBox(height: 16),
+            BayHopSkeletonBar(width: double.infinity, height: 68, radius: 15),
+            SizedBox(height: 10),
+            BayHopSkeletonBar(width: double.infinity, height: 68, radius: 15),
+          ],
+        ),
       ),
     );
   }
@@ -595,7 +625,7 @@ class _ExploreLoadingState extends StatelessWidget {
 /// Handles explore-card actions client-side before they fall through to a
 /// new model turn.
 ///
-/// Save/share/navigation/game actions never reach the model; branch taps
+/// Save/edit/share/navigation/game actions never reach the model; branch taps
 /// (open_experience, open_place) and regenerate instructions intentionally
 /// fall through so the session runs a new generation turn.
 class ExploreActionDelegate implements ActionDelegate {
@@ -646,6 +676,21 @@ class ExploreActionDelegate implements ActionDelegate {
           context,
           _bulkAddMessage(result),
           withView: result.added > 0,
+        );
+        return true;
+
+      case 'apply_itinerary_edits':
+        final editResult = applyItineraryEditOperations(
+          itinerary.value,
+          itineraryEditOperationsFromJson(event.context['operations']),
+        );
+        if (editResult.appliedCount > 0) {
+          itinerary.replaceAll(editResult.stops);
+        }
+        _showSnackBar(
+          context,
+          'Applied ${editResult.appliedCount} of '
+          '${editResult.totalCount} changes',
         );
         return true;
 

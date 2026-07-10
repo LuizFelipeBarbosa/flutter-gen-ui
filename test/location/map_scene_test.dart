@@ -1,6 +1,7 @@
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/location/location_snapshot.dart';
 import 'package:bayhop/location/map_focus_controller.dart';
+import 'package:bayhop/location/map_pin_icons.dart';
 import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/location/map_route_overlay.dart';
 import 'package:bayhop/location/map_scene.dart';
@@ -260,6 +261,26 @@ void main() {
       );
       tappable.single.onTap!();
       expect(tapped, same(marker));
+    });
+
+    test('model annotations use a distinct pin kind from search results', () {
+      const modelMarker = MapPlaceMarker(
+        id: 'same-place',
+        label: 'Ferry Building',
+        coordinate: LocationCoordinate(latitude: 37.795, longitude: -122.393),
+        kind: MapPlaceMarkerKind.modelAnnotation,
+      );
+
+      final pins = mapPlacePinsFor(const [searchMarker, modelMarker]);
+      final searchPin = pins.singleWhere(
+        (pin) => pin.spec.kind == MapPinKind.searchResult,
+      );
+      final modelPin = pins.singleWhere(
+        (pin) => pin.spec.kind == MapPinKind.modelAnnotation,
+      );
+
+      expect(modelPin.spec.kind, MapPinKind.modelAnnotation);
+      expect(modelPin.spec, isNot(searchPin.spec));
     });
   });
 

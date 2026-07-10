@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bayhop/location/map_spotlight_widget.dart';
 import 'package:bayhop/transit/catalog_memo.dart';
 import 'package:bayhop/transit/transit_itinerary_pager.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
@@ -7,55 +8,17 @@ import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
 final List<CatalogItem> transitCatalogItems = [
-  transitSummaryItem,
   transitJourneyItem,
   transitItineraryItem,
   transitDeparturesItem,
   transitLiveDeparturesItem,
   transitExploreBranchItem,
   transitPlaceSearchItem,
+  transitMapSpotlightItem,
   transitAlertItem,
   transitNoteItem,
+  suggestedFollowUpsItem,
 ];
-
-final Expando<TransitSummaryCard> _transitSummaryMemo = Expando();
-
-final CatalogItem transitSummaryItem = CatalogItem(
-  name: 'TransitSummary',
-  dataSchema: S.object(
-    description:
-        'A compact summary header. Only use when the user explicitly asks '
-        'for a recap; normal answers lead with the primary result card.',
-    properties: {
-      'intent': S.string(
-        description: 'The request type.',
-        enumValues: ['trip', 'departures', 'status', 'info'],
-      ),
-      'summary': S.string(description: 'One short plain-language answer.'),
-      'sourceLabel': S.string(
-        description: 'Optional small label such as live feed or planner.',
-      ),
-    },
-    required: ['summary'],
-  ),
-  widgetBuilder: (context) {
-    return memoizedCard(
-      _transitSummaryMemo,
-      context.data,
-      TransitSummaryCard.fromJson,
-    );
-  },
-  exampleData: [
-    () => jsonEncode([
-      {
-        'id': 'root',
-        'component': 'TransitSummary',
-        'intent': 'trip',
-        'summary': 'The Red Line runs straight to SFO with no transfers.',
-      },
-    ]),
-  ],
-);
 
 Map<String, Schema> _journeyProperties() => {
   'recommended': S.boolean(
@@ -531,6 +494,70 @@ final CatalogItem transitPlaceSearchItem = CatalogItem(
   ],
 );
 
+final Schema _transitMapSpotlightConfidenceSchema = S.string(
+  description: 'Whether this specific place is confidently grounded.',
+  enumValues: ['grounded', 'estimated'],
+);
+
+final CatalogItem transitMapSpotlightItem = CatalogItem(
+  name: 'MapSpotlight',
+  dataSchema: S.object(
+    description:
+        'A curated map legend for specific recommended places. The app '
+        'resolves every placeQuery through Google Places before mapping it.',
+    properties: {
+      'title': S.string(description: 'Card heading.'),
+      'pins': S.list(
+        description: 'One to eight specific places to show.',
+        items: S.object(
+          properties: {
+            'label': S.string(description: 'Short display name for the pin.'),
+            'placeQuery': S.string(
+              description:
+                  'Unique Google Places query containing the place name and '
+                  'city.',
+            ),
+            'subtitle': S.string(description: 'Optional supporting detail.'),
+            'confidence': _transitMapSpotlightConfidenceSchema,
+          },
+          required: ['label', 'placeQuery'],
+        ),
+        minItems: 1,
+        maxItems: 8,
+      ),
+      'focusZoom': S.number(description: 'Optional map camera zoom level.'),
+    },
+    required: ['title', 'pins'],
+  ),
+  widgetBuilder: MapSpotlight.fromContext,
+  exampleData: [
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'MapSpotlight',
+        'title': 'Waterfront stops worth a look',
+        'pins': [
+          {
+            'label': 'Ferry Building',
+            'placeQuery': 'Ferry Building, San Francisco',
+            'subtitle': 'Food hall and ferry views by Embarcadero BART.',
+            'confidence': 'grounded',
+          },
+          {
+            'label': 'Exploratorium',
+            'placeQuery': 'Exploratorium, San Francisco',
+          },
+          {
+            'label': 'Musée Mécanique',
+            'placeQuery': 'Musée Mécanique, San Francisco',
+            'confidence': 'estimated',
+          },
+        ],
+      },
+    ]),
+  ],
+);
+
 final Expando<TransitAlertCard> _transitAlertMemo = Expando();
 
 final CatalogItem transitAlertItem = CatalogItem(
@@ -605,6 +632,57 @@ final CatalogItem transitNoteItem = CatalogItem(
   ],
 );
 
+final Schema _suggestedFollowUpSchema = S.object(
+  properties: {
+    'label': S.string(description: 'Short follow-up chip text.'),
+    'query': S.string(
+      description:
+          'Fully self-contained follow-up request that restates all transit '
+          'context and does not rely on earlier conversation turns.',
+    ),
+  },
+  required: ['label', 'query'],
+);
+
+final CatalogItem suggestedFollowUpsItem = CatalogItem(
+  name: 'SuggestedFollowUps',
+  dataSchema: S.object(
+    description: 'Model-authored follow-up queries for the transit result.',
+    properties: {
+      'suggestions': S.list(
+        description: 'Two to four self-contained follow-up queries.',
+        items: _suggestedFollowUpSchema,
+        minItems: 2,
+        maxItems: 4,
+      ),
+    },
+    required: ['suggestions'],
+  ),
+  widgetBuilder: SuggestedFollowUps.fromContext,
+  exampleData: [
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'SuggestedFollowUps',
+        'suggestions': [
+          {
+            'label': 'Leave after 6 pm',
+            'query':
+                'Show BART trips from Embarcadero to Berkeley leaving '
+                'after 6 pm today',
+          },
+          {
+            'label': 'Compare with ferry',
+            'query':
+                'Compare transit trips from Embarcadero to Berkeley with '
+                'ferry options today',
+          },
+        ],
+      },
+    ]),
+  ],
+);
+
 final Schema _legSchema = S.object(
   properties: {
     'type': S.string(enumValues: ['ride', 'change', 'walk']),
@@ -668,7 +746,7 @@ final Schema _departureSchema = S.object(
 
 const String transitCatalogRules = '''
 Prefer the custom Bay Area transit components over generic cards or text:
-- Do not use TransitSummary; lead directly with the primary result card.
+- Lead directly with the primary result card.
 - Use TransitJourney for trip options.
 - Use TransitExploreBranch after trip routes when there is useful destination,
   transfer-station, or route-corridor exploration context.
@@ -677,6 +755,14 @@ Prefer the custom Bay Area transit components over generic cards or text:
   non-empty query; latitude and longitude are optional search bias only.
   Results render as cards/lists, and Google Places results with valid
   coordinates are eligible for Google Maps POI markers.
+- Use MapSpotlight when recommending two or more specific places worth seeing
+  spatially, such as multiple stops, venues, or landmarks in one response.
+- Use at most one MapSpotlight per response. Pin only places recommended or
+  discussed in that response; never add unrelated places to reach a minimum.
+- Every MapSpotlight placeQuery must uniquely identify its place by including
+  both the place name and its city.
+- Set a MapSpotlight pin's confidence to "estimated" when unsure the place
+  exists; use "grounded" or omit confidence when confident.
 - Use TransitJourney ride legs with line "regional-bus" for bus connections.
   Walk legs are only true foot paths, not bus placeholders.
 - Use TransitLiveDepartures for live BART departure requests when you know the BART abbreviation.
@@ -704,6 +790,12 @@ Prefer the custom Bay Area transit components over generic cards or text:
 - If every saved-itinerary segment is unavailable (no journey and no walk or
   drive options), render warning TransitNote cards only and no
   TransitItinerary. Do not estimate fallback timing.
+- Add at most one SuggestedFollowUps component per response, and only as the
+  last component when present.
+- Make every SuggestedFollowUps query a fully self-contained rewrite of the
+  request. Do not use pronouns or references that depend on earlier turns.
+- Near the 8-component cap, drop SuggestedFollowUps before dropping journey
+  cards; journey cards are the primary result and take priority.
 
 Line ids must be one of: bart-yellow, bart-orange, bart-green, bart-blue,
 bart-red, bart-beige, muni-j, muni-k, muni-l, muni-m, muni-n, muni-t,

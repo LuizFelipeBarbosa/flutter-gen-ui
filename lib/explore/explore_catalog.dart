@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'package:bayhop/explore/explore_context_widgets.dart';
 import 'package:bayhop/explore/explore_experience_widgets.dart';
 import 'package:bayhop/explore/explore_game_widgets.dart';
+import 'package:bayhop/explore/explore_itinerary_edit_widgets.dart';
 import 'package:bayhop/explore/explore_transit_widgets.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/genui_system_prompt.dart';
 import 'package:bayhop/location/location_point.dart';
+import 'package:bayhop/location/map_spotlight_widget.dart';
 import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
@@ -20,10 +22,12 @@ Catalog buildExploreCatalog({
     placeStoryCardItem,
     transitRoutePreviewItem(originProvider: routeOriginProvider),
     generatedItineraryTimelineItem,
+    itineraryEditProposalItem,
     interactiveGameCardItem,
     contextInfoPanelItem,
     regenerationActionsItem,
     explorePlaceSearchItem,
+    exploreMapSpotlightItem,
   ],
   systemPromptFragments: const [
     bayhopCatalogRules,
@@ -46,6 +50,11 @@ Explore catalog rules:
 - GeneratedItineraryTimeline previews ordered stops before saving; per-stop
   transitLegLabel stays "unknown" unless supplied. kind food/rest marks
   snack and break stops. Never auto-save; the user taps add actions.
+- ItineraryEditProposal may reference only stop titles that appear literally in
+  the supplied itinerary prompt context; never invent target stops. Emit at
+  most one ItineraryEditProposal per response. Its summary must state why the
+  change helps. It only proposes changes: nothing is applied until the user
+  taps Apply.
 - InteractiveGameCard checkpoints should be reachable by the city's transit
   and carry placeQuery when they are real places.
 - ContextInfoPanel is the honesty panel: unknown facts stay "unknown", and
@@ -55,6 +64,14 @@ Explore catalog rules:
   night, more adventurous, replace a stop).
 - ExplorePlaceSearch is for grounded venue browsing; coordinate-bearing
   results can also appear as map markers.
+- Use MapSpotlight when recommending two or more specific places worth seeing
+  spatially, such as multiple stops, venues, or landmarks in one response.
+- Use at most one MapSpotlight per response. Pin only places recommended or
+  discussed in that response; never add unrelated places to reach a minimum.
+- Every MapSpotlight placeQuery must uniquely identify its place by including
+  both the place name and its city.
+- Set a MapSpotlight pin's confidence to "estimated" when unsure the place
+  exists; use "grounded" or omit confidence when confident.
 - placeQuery always includes the city name. There is no imageUrl field;
   photos come only from Google Places via placeQuery.
 ''';
@@ -99,6 +116,70 @@ final CatalogItem explorePlaceSearchItem = CatalogItem(
         'includedType': 'cafe',
         'layout': 'carousel',
         'maxResultCount': 4,
+      },
+    ]),
+  ],
+);
+
+final Schema _exploreMapSpotlightConfidenceSchema = S.string(
+  description: 'Whether this specific place is confidently grounded.',
+  enumValues: ['grounded', 'estimated'],
+);
+
+final CatalogItem exploreMapSpotlightItem = CatalogItem(
+  name: 'MapSpotlight',
+  dataSchema: S.object(
+    description:
+        'A curated map legend for specific recommended places. The app '
+        'resolves every placeQuery through Google Places before mapping it.',
+    properties: {
+      'title': S.string(description: 'Card heading.'),
+      'pins': S.list(
+        description: 'One to eight specific places to show.',
+        items: S.object(
+          properties: {
+            'label': S.string(description: 'Short display name for the pin.'),
+            'placeQuery': S.string(
+              description:
+                  'Unique Google Places query containing the place name and '
+                  'city.',
+            ),
+            'subtitle': S.string(description: 'Optional supporting detail.'),
+            'confidence': _exploreMapSpotlightConfidenceSchema,
+          },
+          required: ['label', 'placeQuery'],
+        ),
+        minItems: 1,
+        maxItems: 8,
+      ),
+      'focusZoom': S.number(description: 'Optional map camera zoom level.'),
+    },
+    required: ['title', 'pins'],
+  ),
+  widgetBuilder: MapSpotlight.fromContext,
+  exampleData: [
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'MapSpotlight',
+        'title': 'Lisbon viewpoints to compare',
+        'pins': [
+          {
+            'label': 'Senhora do Monte',
+            'placeQuery': 'Miradouro da Senhora do Monte, Lisbon',
+            'subtitle': 'A broad hilltop panorama above Graça.',
+            'confidence': 'grounded',
+          },
+          {
+            'label': 'Santa Catarina',
+            'placeQuery': 'Miradouro de Santa Catarina, Lisbon',
+          },
+          {
+            'label': 'Miradouro da Graça',
+            'placeQuery': 'Miradouro da Graça, Lisbon',
+            'confidence': 'estimated',
+          },
+        ],
       },
     ]),
   ],
@@ -389,6 +470,86 @@ final CatalogItem generatedItineraryTimelineItem = CatalogItem(
             'durationMinutes': 30,
             'transitLegLabel': 'unknown',
             'kind': 'food',
+          },
+        ],
+      },
+    ]),
+  ],
+);
+
+final CatalogItem itineraryEditProposalItem = CatalogItem(
+  name: 'ItineraryEditProposal',
+  dataSchema: S.object(
+    description: 'A user-confirmed proposal to edit the saved itinerary.',
+    properties: {
+      'summary': S.string(
+        description:
+            'Why these changes help, such as cutting backtracking or avoiding '
+            'a transfer.',
+      ),
+      'operations': S.list(
+        description: 'One to six proposed edits, evaluated in order.',
+        items: S.object(
+          properties: {
+            'op': S.string(
+              description: 'Edit operation.',
+              enumValues: ['move', 'remove', 'replace'],
+            ),
+            'targetTitle': S.string(
+              description:
+                  'Must exactly match a stop title from the supplied itinerary '
+                  'context.',
+            ),
+            'newIndex': S.integer(
+              description:
+                  '0-based target position in the current stop order; only '
+                  'used for op=move.',
+            ),
+            'replacement': S.object(
+              description: 'New stop fields; only used for op=replace.',
+              properties: {
+                'title': S.string(description: 'Replacement stop title.'),
+                'placeQuery': S.string(
+                  description: 'Google Places query for the replacement.',
+                ),
+                'category': S.string(
+                  description: 'Replacement stop category.',
+                ),
+                'durationMinutes': S.integer(
+                  description: 'Estimated minutes at the replacement stop.',
+                ),
+              },
+              required: ['title'],
+            ),
+          },
+          required: ['op', 'targetTitle'],
+        ),
+        minItems: 1,
+        maxItems: 6,
+      ),
+    },
+    required: ['summary', 'operations'],
+  ),
+  widgetBuilder: ItineraryEditProposal.fromContext,
+  exampleData: [
+    () => jsonEncode([
+      {
+        'id': 'root',
+        'component': 'ItineraryEditProposal',
+        'summary':
+            'This order cuts backtracking between Alfama and Baixa stops.',
+        'operations': [
+          {'op': 'move', 'targetTitle': 'LX Factory', 'newIndex': 0},
+          {'op': 'remove', 'targetTitle': 'Time Out Market'},
+          {
+            'op': 'replace',
+            'targetTitle': 'Elevador de Santa Justa',
+            'replacement': {
+              'title': 'Museu do Carmo',
+              'placeQuery': 'Museu do Carmo Lisbon',
+              'category': 'Museum',
+              'durationMinutes': 60,
+            },
           },
         ],
       },

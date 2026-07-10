@@ -1,5 +1,5 @@
 import 'package:bayhop/location/location_point.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 /// A one-shot request to point the map camera somewhere specific.
 ///
@@ -37,5 +37,24 @@ class MapFocusController extends ValueNotifier<MapFocusRequest?> {
   /// Clears any pending focus request.
   void clearFocus() {
     value = null;
+  }
+}
+
+class MapFocusScope extends InheritedWidget {
+  const MapFocusScope({
+    required this.controller,
+    required super.child,
+    super.key,
+  });
+
+  final MapFocusController controller;
+
+  static MapFocusController? maybeOf(BuildContext context) {
+    return context.getInheritedWidgetOfExactType<MapFocusScope>()?.controller;
+  }
+
+  @override
+  bool updateShouldNotify(MapFocusScope oldWidget) {
+    return oldWidget.controller != controller;
   }
 }

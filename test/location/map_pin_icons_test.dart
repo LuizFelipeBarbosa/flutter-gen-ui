@@ -45,6 +45,10 @@ void main() {
       const MapPinSpec(MapPinKind.itineraryStop, sequence: 2).anchor,
       const Offset(0.5, 0.5),
     );
+    expect(
+      const MapPinSpec(MapPinKind.modelAnnotation).anchor,
+      const Offset(0.5, 0.5),
+    );
   });
 
   test('cache keys distinguish sequence, ring color, and pixel ratio', () {

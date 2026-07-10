@@ -35,6 +35,33 @@ void main() {
     expect(find.byType(BayHopSkeletonBar), findsWidgets);
   });
 
+  testWidgets('asks BayHop about the destination only when enabled', (
+    tester,
+  ) async {
+    final harness = _Harness();
+    addTearDown(harness.dispose);
+    harness.controller.value = _state();
+
+    await harness.pump(tester);
+
+    const askBayHopKey = ValueKey('directions-ask-bayhop');
+    expect(find.byKey(askBayHopKey), findsNothing);
+
+    String? captured;
+    await harness.pump(
+      tester,
+      onAskAbout: (label) => captured = label,
+    );
+
+    expect(find.byKey(askBayHopKey), findsOneWidget);
+    expect(find.text('Ask BayHop'), findsOneWidget);
+
+    await tester.tap(find.byKey(askBayHopKey));
+    await tester.pump();
+
+    expect(captured, 'Ferry Building');
+  });
+
   testWidgets('renders duration, ETA line, and per-mode chips when loaded', (
     tester,
   ) async {
@@ -242,7 +269,10 @@ class _Harness {
   late final DirectionsController controller;
   int locationRequests = 0;
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    ValueChanged<String>? onAskAbout,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -250,6 +280,7 @@ class _Harness {
             child: DirectionsSheetContent(
               controller: controller,
               onClose: controller.close,
+              onAskAbout: onAskAbout,
               onRequestLocation: () async => locationRequests++,
               currentTime: _noon,
             ),
