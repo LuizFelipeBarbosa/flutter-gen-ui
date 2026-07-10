@@ -15,6 +15,7 @@ import 'package:bayhop/model/model_client.dart';
 import 'package:bayhop/shell/itinerary_badge.dart';
 import 'package:bayhop/shell_page.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
 import 'package:bayhop/weather/weather.dart';
 import 'package:flutter/material.dart';
@@ -45,6 +46,7 @@ class ShellHarness {
     GameProgressState? gameProgress,
     StoredExploreSession? exploreSession,
     UserLocationGateway? locationGateway,
+    LiveDeparturesClient? liveDeparturesClient,
   }) : locationController = UserLocationController(
          gateway: locationGateway ?? const GeolocatorUserLocationGateway(),
        ) {
@@ -63,6 +65,7 @@ class ShellHarness {
         client: FakeTransitRouteClient(),
       ),
       directionsClient: directionsClient = FakeDirectionsClient(),
+      liveDeparturesClient: liveDeparturesClient,
       currentTime: shellTestNow,
       forecastClient: FakeForecastClient(),
       geocodingClient: FakeGeocodingClient(),

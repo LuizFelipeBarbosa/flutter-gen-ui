@@ -11,6 +11,8 @@ import 'package:bayhop/model/inception_model_client.dart';
 import 'package:bayhop/model/model_client.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
+import 'package:bayhop/transit/journey_watch_controller.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_route_geometry.dart';
@@ -35,6 +37,7 @@ class TransitModeController {
     TransitModelClientBuilder? modelClientBuilder,
     SavedItineraryTransitPlanner? transitPlanner,
     DirectionsClient? directionsClient,
+    LiveDeparturesClient? liveDeparturesClient,
     DateTime Function()? currentTime,
   }) : _transitPlanner =
            transitPlanner ??
@@ -42,11 +45,18 @@ class TransitModeController {
        _ownsTransitPlanner = transitPlanner == null,
        _directionsClient = directionsClient ?? GoogleDirectionsClient(),
        _ownsDirectionsClient = directionsClient == null,
+       _liveDeparturesClient = liveDeparturesClient ?? LiveDeparturesClient(),
+       _ownsLiveDeparturesClient = liveDeparturesClient == null,
        _currentTime = currentTime ?? DateTime.now {
     session = GenUiSession(
       modelClientBuilder: modelClientBuilder ?? InceptionModelClient.new,
       contextProvider: _contextForModel,
       currentTime: currentTime,
+    );
+    journeyWatch = JourneyWatchController(
+      client: _liveDeparturesClient,
+      onReplan: sendMessage,
+      now: _currentTime,
     );
   }
 
@@ -57,6 +67,8 @@ class TransitModeController {
   final bool _ownsTransitPlanner;
   final DirectionsClient _directionsClient;
   final bool _ownsDirectionsClient;
+  final LiveDeparturesClient _liveDeparturesClient;
+  final bool _ownsLiveDeparturesClient;
   final DateTime Function() _currentTime;
 
   /// Decoded journey geometry, keyed by overlay id (small LRU).
@@ -66,6 +78,9 @@ class TransitModeController {
 
   /// The transit GenUI session; lives as long as the controller.
   late final GenUiSession session;
+
+  /// Polls the first ride leg of a user-selected generated journey.
+  late final JourneyWatchController journeyWatch;
 
   /// The selected journey's polylines and markers, drawn on the map.
   final routeOverlay = ValueNotifier<MapRouteOverlay?>(null);
@@ -312,11 +327,13 @@ class TransitModeController {
   }
 
   void dispose() {
+    journeyWatch.dispose();
     session.dispose();
     routeOverlay.dispose();
     routePreviewUnavailable.dispose();
     if (_ownsTransitPlanner) _transitPlanner.close();
     if (_ownsDirectionsClient) _directionsClient.close();
+    if (_ownsLiveDeparturesClient) _liveDeparturesClient.close();
   }
 
   String _contextForModel() {

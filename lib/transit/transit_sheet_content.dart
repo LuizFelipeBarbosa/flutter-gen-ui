@@ -9,6 +9,7 @@ import 'package:bayhop/shell/genui_error_card.dart';
 import 'package:bayhop/shell/genui_plain_answer_card.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/transit_mode_controller.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
@@ -57,52 +58,149 @@ class TransitSheetContent extends StatelessWidget {
       onViewItinerary: onViewItinerary,
     );
 
-    return ValueListenableBuilder<GenUiSessionState>(
-      valueListenable: controller.state,
-      builder: (context, state, _) {
-        final surfaceId = state.surfaces.isEmpty ? null : state.surfaces.last;
+    return JourneyWatchScope(
+      controller: controller.journeyWatch,
+      child: ValueListenableBuilder<GenUiSessionState>(
+        valueListenable: controller.state,
+        builder: (context, state, _) {
+          final surfaceId = state.surfaces.isEmpty ? null : state.surfaces.last;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 4),
-              child: TransitNearbyRow(
-                locationController: locationController,
-                onSuggestion: onSuggestion,
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 4),
+                child: TransitNearbyRow(
+                  locationController: locationController,
+                  onSuggestion: onSuggestion,
+                ),
               ),
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: controller.routePreviewUnavailable,
-              builder: (context, unavailable, _) {
-                if (!unavailable) return const SizedBox.shrink();
-                return Padding(
-                  padding: EdgeInsets.fromLTRB(sidePadding, 8, sidePadding, 0),
-                  child: const _RoutePreviewUnavailableNote(),
-                );
-              },
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                sidePadding,
-                14,
-                sidePadding,
-                BayHopResponsive.resultAreaBottomPaddingFor(context),
+              ListenableBuilder(
+                listenable: controller.journeyWatch,
+                builder: (context, _) {
+                  final watchState = controller.journeyWatch.state;
+                  if (watchState.status != JourneyWatchStatus.delayed &&
+                      watchState.status != JourneyWatchStatus.missing) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      sidePadding,
+                      8,
+                      sidePadding,
+                      0,
+                    ),
+                    child: _JourneyWatchBanner(
+                      controller: controller.journeyWatch,
+                    ),
+                  );
+                },
               ),
-              child: _TransitResultArea(
-                state: state,
-                surfaceId: surfaceId,
-                controller: controller,
-                locationController: locationController,
-                actionDelegate: actionDelegate,
-                onSuggestion: onSuggestion,
-                onRouteSavedItinerary: onRouteSavedItinerary,
-                cityListenable: cityListenable,
+              ValueListenableBuilder<bool>(
+                valueListenable: controller.routePreviewUnavailable,
+                builder: (context, unavailable, _) {
+                  if (!unavailable) return const SizedBox.shrink();
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      sidePadding,
+                      8,
+                      sidePadding,
+                      0,
+                    ),
+                    child: const _RoutePreviewUnavailableNote(),
+                  );
+                },
               ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  sidePadding,
+                  14,
+                  sidePadding,
+                  BayHopResponsive.resultAreaBottomPaddingFor(context),
+                ),
+                child: _TransitResultArea(
+                  state: state,
+                  surfaceId: surfaceId,
+                  controller: controller,
+                  locationController: locationController,
+                  actionDelegate: actionDelegate,
+                  onSuggestion: onSuggestion,
+                  onRouteSavedItinerary: onRouteSavedItinerary,
+                  cityListenable: cityListenable,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _JourneyWatchBanner extends StatelessWidget {
+  const _JourneyWatchBanner({required this.controller});
+
+  final JourneyWatchController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = controller.state;
+    final target = state.target!;
+    final message = state.status == JourneyWatchStatus.delayed
+        ? 'Your ${target.originalDepart} ${target.lineLabel} from '
+              '${target.stationName} now leaves in '
+              '~${state.currentEstimateMinutes} min '
+              '(+${state.driftMinutes!.abs()} min)'
+        : 'Your ${target.originalDepart} ${target.lineLabel} from '
+              '${target.stationName} no longer appears on the live board';
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+      decoration: BoxDecoration(
+        color: BayHopColors.chipBg,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.notifications_active_outlined,
+                  size: 17,
+                  color: BayHopColors.aiBlue,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  message,
+                  style: BayHopText.body(size: 12.5, height: 1.3),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: 2,
+              children: [
+                TextButton(
+                  onPressed: controller.dismiss,
+                  child: const Text('Dismiss'),
+                ),
+                TextButton(
+                  onPressed: controller.replan,
+                  child: const Text('Replan'),
+                ),
+              ],
             ),
-          ],
-        );
-      },
+          ),
+        ],
+      ),
     );
   }
 }

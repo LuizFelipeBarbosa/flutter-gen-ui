@@ -1,5 +1,8 @@
 import 'package:bayhop/shell/genui_error_card.dart';
+import 'package:bayhop/transit/journey_watch_controller.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
+import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +12,65 @@ import 'shell_test_harness.dart';
 
 void main() {
   group('shell transit mode', () {
+    testWidgets('journey watch banner dismisses or replans with live facts', (
+      tester,
+    ) async {
+      final departures = _JourneyWatchDeparturesClient([15, 14, 15, 14]);
+      final harness = ShellHarness(
+        transitResponses: [_journeySurfaceResponse('watched-journey')],
+        liveDeparturesClient: departures,
+      );
+      addTearDown(harness.dispose);
+      await harness.pump(tester);
+
+      await tapIdleAction(tester, 'starter_route');
+      await pumpUntilShell(
+        tester,
+        () => find.byType(TransitJourneyCard).evaluate().isNotEmpty,
+      );
+      final watchController = tester
+          .widget<JourneyWatchScope>(find.byType(JourneyWatchScope))
+          .controller;
+      final initialPromptCount = harness.transitModel.promptLog.length;
+
+      await tester.ensureVisible(find.text('Watch'));
+      await tester.tap(find.text('Watch'));
+      await pumpUntilShell(tester, () => departures.fetchCount == 1);
+      await watchController.pollNow();
+      await tester.pump();
+
+      expect(find.textContaining('now leaves in ~14 min'), findsOneWidget);
+      expect(find.text('Replan'), findsOneWidget);
+      expect(find.text('Dismiss'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Dismiss'));
+      await tester.tap(find.text('Dismiss'));
+      await tester.pump();
+      expect(watchController.state.status, JourneyWatchStatus.idle);
+      expect(find.text('Replan'), findsNothing);
+      expect(harness.transitModel.promptLog, hasLength(initialPromptCount));
+
+      await tester.ensureVisible(find.text('Watch'));
+      await tester.tap(find.text('Watch'));
+      await pumpUntilShell(tester, () => departures.fetchCount == 3);
+      await watchController.pollNow();
+      await tester.pump();
+      await tester.ensureVisible(find.text('Replan'));
+      await tester.tap(find.text('Replan'));
+      await pumpUntilShell(
+        tester,
+        () => harness.transitModel.promptLog.any(
+          (prompt) => prompt.contains('LIVE UPDATE'),
+        ),
+      );
+
+      expect(watchController.state.status, JourneyWatchStatus.idle);
+      expect(
+        harness.transitModel.promptLog.last,
+        contains('LIVE UPDATE from the live departures feed'),
+      );
+    });
+
     testWidgets('starter idle action sends its query', (tester) async {
       final harness = ShellHarness();
       addTearDown(harness.dispose);
@@ -416,4 +478,38 @@ void main() {
       expect(find.byType(BottomNavigationBar), findsNothing);
     });
   });
+}
+
+String _journeySurfaceResponse(String surfaceId) =>
+    '''
+```json
+[
+  {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"https://a2ui.org/specification/v0_9/basic_catalog.json","sendDataModel":true}},
+  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[
+    {"id":"root","component":"TransitJourney","recommended":true,"tag":"Direct","from":"Downtown Berkeley","to":"Powell St","depart":"9:10","arrive":"9:38","duration":28,"changes":0,"fare":"5.20","crowd":"Some seats","legs":[{"type":"ride","line":"bart-red","from":"Downtown Berkeley","to":"Powell St","mins":28,"stops":8}]}
+  ]}}
+]
+```
+''';
+
+class _JourneyWatchDeparturesClient extends LiveDeparturesClient {
+  _JourneyWatchDeparturesClient(this.minutes);
+
+  final List<int> minutes;
+  int fetchCount = 0;
+
+  @override
+  Future<LiveDepartureBoard> fetchBartDepartures(String stationAbbr) async {
+    final estimate = minutes[fetchCount++];
+    return LiveDepartureBoard(
+      station: 'Downtown Berkeley',
+      departures: [
+        LiveDeparture(
+          line: 'bart-red',
+          destination: 'Millbrae',
+          minutes: estimate,
+        ),
+      ],
+    );
+  }
 }

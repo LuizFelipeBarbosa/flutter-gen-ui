@@ -2,6 +2,8 @@ import 'package:bayhop/explore/explore_widgets.dart' as explore_widgets;
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/transit/journey_watch.dart';
+import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_models.dart';
@@ -335,6 +337,13 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
     final badge = journey.recommended
         ? 'Recommended'
         : (journey.tag.isNotEmpty ? journey.tag : 'Route');
+    final watchController = JourneyWatchScope.maybeOf(context);
+    final watchTarget = watchController == null
+        ? null
+        : resolveJourneyWatchTarget(
+            journey,
+            now: () => watchController.currentTime,
+          );
 
     return Material(
       color: Colors.transparent,
@@ -374,6 +383,16 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
               TransitJourneyHero(journey: journey, arrive: timeline.arrive),
               const SizedBox(height: 14),
               TransitLegChips(legs: journey.legs),
+              if (watchController != null && watchTarget != null) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: _JourneyWatchToggle(
+                    controller: watchController,
+                    target: watchTarget,
+                  ),
+                ),
+              ],
               if (!_isOpen)
                 const Padding(
                   padding: EdgeInsets.only(top: 13),
@@ -389,6 +408,69 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _JourneyWatchToggle extends StatelessWidget {
+  const _JourneyWatchToggle({
+    required this.controller,
+    required this.target,
+  });
+
+  final JourneyWatchController controller;
+  final JourneyWatchTarget target;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final watching = controller.activeTarget == target;
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () async {
+              if (watching) {
+                controller.stopWatching();
+                return;
+              }
+
+              final started = await controller.startWatching(target);
+              if (!started && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Can't watch this trip live")),
+                );
+              }
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    watching
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_none_outlined,
+                    size: 16,
+                    color: BayHopColors.muted,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    watching ? 'Watching' : 'Watch',
+                    style: BayHopText.body(
+                      size: 12.5,
+                      weight: FontWeight.w600,
+                      color: BayHopColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

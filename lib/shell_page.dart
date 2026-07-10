@@ -172,6 +172,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     modelClientBuilder: widget.transitModelClientBuilder,
     transitPlanner: widget.transitPlanner,
     directionsClient: widget.directionsClient,
+    liveDeparturesClient: _liveDeparturesClient,
     currentTime: widget.currentTime,
   );
   // Listener registration order between _exploreContext and the mode
