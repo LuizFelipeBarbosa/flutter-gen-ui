@@ -247,7 +247,7 @@ lib/
 │   ├── transit_widgets.dart  #   the card widgets + journey/leg/departure models
 │   ├── transit_mode_controller.dart  # transit session + route overlay state
 │   ├── transit_sheet_content.dart    # transit sheet body (idle/skeleton/result)
-│   ├── bart_departures_client.dart   # BART real-time + 511 Open Data client
+│   ├── live_departures_client.dart   # BART real-time + 511 Open Data client
 │   ├── transit_lines.dart    #   line colors, BART aliases, public demo key
 │   ├── transit_route_geometry.dart   # journey → map route overlay
 │   ├── bayhop_tokens.dart    #   palette, AI gradient, typography

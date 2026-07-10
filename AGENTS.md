@@ -2,9 +2,37 @@
 
 ## Project Structure & Module Organization
 
-This is a Flutter/Dart GenUI starter app. Main application code lives in `lib/`. The common customization points are `lib/catalog.dart` for model-renderable widgets and `lib/prompt.dart` for assistant behavior. App shell and UI flow are in `lib/main.dart`, `lib/app.dart`, `lib/home_page.dart`, and `lib/widgets/`. Model integration code is isolated under `lib/model/`, including the shared `ModelClient` interface and provider-specific clients.
+BayHop is a Flutter/Dart GenUI app. Main application code lives in `lib/`. `lib/main.dart` and `lib/app.dart` bootstrap the app, while `lib/shell_page.dart` owns the map-first shell: one Google Map, a floating search pill, a draggable sheet with Transit/Explore modes behind a segmented toggle, and an itinerary badge. There is no bottom navigation bar.
 
-Platform scaffolding is kept in `android/`, `ios/`, `macos/`, and `web/`. Planning notes live in `docs/brainstorm/` and `docs/plan/`. There is currently no top-level `test/` directory; add Dart tests there as coverage grows.
+The main feature areas are:
+
+- `lib/shell/`: shell chrome, including the sheet, mode toggle, search bar, itinerary badge and sheet, recenter button, GenUI error/plain-answer cards, generation progress, and surface motion.
+- `lib/transit/`: Transit catalog, widgets, controller, sheet content, BART/511/Transitland live departures, line palette, route geometry, and BayHop design tokens and atoms.
+- `lib/explore/`: Explore catalog, widgets, controller, sheet content, itinerary persistence, game progress, preferences, and city search.
+- `lib/model/`: the `ModelClient` abstraction in `lib/model/model_client.dart` and the concrete `InceptionModelClient` in `lib/model/inception_model_client.dart`.
+- `lib/location/`: geolocation plus Google Maps background and overlays.
+- `lib/directions/`: turn-by-turn directions, including the Google Directions client, route overlay, and encoded-polyline handling.
+- `lib/places/`: the Google Places (New) client and result models.
+- `lib/util/`: shared `async_cache`, `http_json`, JSON, and string helpers. Reuse these instead of adding feature-private copies.
+- `lib/weather/`: the Open-Meteo forecast client.
+
+The app-owned GenUI pipeline is at the top of `lib/`: `lib/conversation.dart` provides `GenUiSession` and its retry/rollback turn loop; `lib/a2ui_response_parser.dart` synchronously extracts A2UI for the single-fenced-JSON-array response contract; and `lib/genui_system_prompt.dart` assembles the system prompt and output contract. Transit uses `lib/catalog.dart` with `lib/prompt.dart`; Explore uses `lib/explore/explore_catalog.dart` with `lib/explore/explore_prompt.dart`.
+
+Platform scaffolding is kept in `android/`, `ios/`, `macos/`, and `web/`. Current planning notes belong in `docs/brainstorm/` or `docs/plan/`; delete them when the plan is superseded. The well-populated `test/` tree mirrors `lib/` where practical, with feature directories plus shared top-level GenUI tests and harnesses.
+
+### Model configuration
+
+`InceptionModelClient` is the default and only production-wired model client. It calls an OpenAI-compatible chat-completions endpoint. `INCEPTION_API_KEY` is required and must be supplied at build time with `--dart-define-from-file=.env`; a plain shell `export` is not read by `String.fromEnvironment`.
+
+`lib/model/inception_model_client.dart` also reads these optional build-time overrides:
+
+- `BAYHOP_MODEL_BASE_URL` (default `https://api.inceptionlabs.ai/v1`)
+- `BAYHOP_MODEL_ID` (default `mercury-2`)
+- `BAYHOP_MODEL_TEMPERATURE` (default `0.75`)
+- `BAYHOP_MODEL_MAX_TOKENS` (default `8192`)
+- `BAYHOP_MODEL_REASONING_EFFORT` (default `medium`); the sentinel value `none` omits `reasoning_effort` from the request instead of sending the literal value.
+
+There is no second concrete model client in this codebase. Two abandoned alternate-provider clients were removed as dead code in commit `6658794`; endpoint and model variations belong in the `BAYHOP_MODEL_*` overrides rather than additional provider subclasses.
 
 ## Build, Test, and Development Commands
 
@@ -12,7 +40,7 @@ Platform scaffolding is kept in `android/`, `ios/`, `macos/`, and `web/`. Planni
 - `flutter analyze`: run static analysis with the repository's `very_good_analysis` rules.
 - `dart format .`: format Dart files using the standard formatter.
 - `flutter test`: run Flutter unit and widget tests.
-- `flutter run -d macos --dart-define=FEATHERLESS_API_KEY=your_key_here`: run the desktop app locally on macOS. Use `windows` or `linux` on those platforms.
+- `flutter run -d macos --dart-define-from-file=.env`: run the desktop shell with `INCEPTION_API_KEY` in `.env`. Use Chrome, iOS, or Android for an interactive Google Map.
 
 Run `flutter doctor` when setting up a new machine or debugging toolchain issues.
 
@@ -24,10 +52,22 @@ The repository includes `package:very_good_analysis` and disables mandatory publ
 
 ## Testing Guidelines
 
-Use `flutter_test` for widget and unit tests, and `mocktail` for mocks. Place tests in `test/` and name files with the `*_test.dart` suffix, mirroring the source path where practical, such as `test/model/featherless_model_client_test.dart`. For GenUI behavior, cover prompt/catalog assumptions and model-client error paths without requiring a live API call.
+`flutter test` runs the default full suite using `flutter_test` and `mocktail`: more than 70 `*_test.dart` files under `test/`, mirroring `lib/` where practical. Keep ordinary tests offline and cover prompt/catalog assumptions and model-client error paths without live API calls. `flutter analyze` must report zero issues under the `very_good_analysis` lint set configured by `analysis_options.yaml`.
+
+Run `tool/run_web_tests.sh` for the Chrome-only lane. It runs `test/directions/encoded_polyline_test.dart` and `test/transit/transit_lines_test.dart` with `flutter test --platform chrome` to catch dart2js-corrupted bitwise/integer arithmetic that VM tests cannot expose. Both files carry the `web-critical` tag registered in `dart_test.yaml`.
+
+`test/genui_render_harness.dart` is the shared render harness used by GenUI catalog/surface widget tests. It builds the production A2UI envelope, parses it, drives a real `SurfaceController`, pumps the resulting `Surface`, and provides offline fake dependencies.
+
+`test/live_genui_smoke_test.dart` is an opt-in test against the real Inception API:
+
+```sh
+flutter test test/live_genui_smoke_test.dart --dart-define-from-file=.env --dart-define=RUN_LIVE_GENUI_SMOKE=true
+```
+
+Without `RUN_LIVE_GENUI_SMOKE=true`, its network tests are skipped; when enabled, `.env` must provide `INCEPTION_API_KEY`.
 
 ## Commit & Pull Request Guidelines
 
 Recent history uses short, imperative subjects, sometimes with Conventional Commit prefixes such as `feat:` and `docs:`. Keep that style: `feat: add custom catalog item`, `fix system prompt`, or `docs: update setup steps`.
 
-Pull requests should include a clear summary, relevant issue links, test results (`flutter analyze`, `flutter test`), and screenshots or screen recordings for visible UI changes. Do not commit API keys; pass `FEATHERLESS_API_KEY` via `--dart-define` or local editor configuration.
+Pull requests should include a clear summary, relevant issue links, test results (`flutter analyze`, `flutter test`), and screenshots or screen recordings for visible UI changes. Do not commit API keys; pass `INCEPTION_API_KEY` through `.env` with `--dart-define-from-file` or equivalent local editor configuration.
