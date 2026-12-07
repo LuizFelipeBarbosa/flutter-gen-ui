@@ -56,32 +56,43 @@ class LiveDeparturesRequest {
        agencyName = null,
        stopCode = null;
   factory LiveDeparturesRequest.fromJson(j.JsonObject m) {
-    final src = _k(_ns(m['source']));
-    final abbr = _ns(m['stationAbbr']);
-    final ag = _ns(m['agency']);
-    final code = _ns(m['stopCode']);
-    final stop = _ns(m['stopName']);
+    final src = _k(_ne(m['source']));
+    final abbr = _ne(m['stationAbbr']);
+    final stName = _ne(m['stationName']);
+    final ag = _ne(m['agency']);
+    final agName = _ne(m['agencyName']);
+    final code = _ne(m['stopCode']);
+    final stop = _ne(m['stopName']);
     final lat = j.nullableDouble(m['lat']);
     final lng = j.nullableDouble(m['lng']);
     final geo = (lat != null && lng != null) || stop != null;
+    final has511Hint = ag != null || agName != null || code != null;
     return src == 'global' ||
-            (src.isEmpty && (abbr ?? ag ?? code) == null && geo)
+            (src.isEmpty &&
+                abbr == null &&
+                stName == null &&
+                !has511Hint &&
+                geo)
         ? LiveDeparturesRequest.global(
             stopName: stop,
             lat: lat,
             lng: lng,
             radiusMeters: j.nullableDouble(m['radiusMeters']),
-            lineFilter: _ns(m['lineFilter']),
+            lineFilter: _ne(m['lineFilter']),
           )
-        : src == '511' || (abbr == null && ag != null)
+        : src == '511' ||
+              (abbr == null && stName == null && (ag != null || agName != null))
         ? LiveDeparturesRequest.sf511(
             agency: ag,
-            agencyName: _ns(m['agencyName']),
+            agencyName: agName,
             stopCode: code,
             stopName: stop,
-            lineFilter: _ns(m['lineFilter']),
+            lineFilter: _ne(m['lineFilter']),
           )
-        : LiveDeparturesRequest.bart(stationAbbr: abbr ?? 'EMBR');
+        : LiveDeparturesRequest.bart(
+            stationAbbr: abbr ?? stName ?? 'EMBR',
+            stationName: stName,
+          );
   }
   final LiveDeparturesSource source;
   final String? stationAbbr;
@@ -330,12 +341,13 @@ class LiveDeparturesClient {
       final ref = _f(mvj, 'lineref');
       final pub = _f(mvj, 'publishedlinename');
       final rt = routes[_norm(ref)] ?? routes[_norm(pub)];
-      final ks = [ref, pub, rt?.id, rt?.label];
+      final lineId = _lineId511(ag.id, ref, rt, pub);
+      final ks = [ref, pub, rt?.id, rt?.label, lineId];
       if (f.isNotEmpty && !ks.any((v) => _norm(v ?? '') == f)) continue;
       final fb = pub.isEmpty ? 'Transit' : pub;
       deps.add(
         LiveDeparture(
-          line: _lineId511(ag.id, ref, rt, pub),
+          line: lineId,
           destination: _f(mvj, 'destinationname,directionname', fb),
           platform: _ns(_v(call, 'arrivalplatformname,platform')),
           minutes: _minsUntil(svc.$1, at),
@@ -590,9 +602,10 @@ class LiveDeparturesClient {
       final out = f.isEmpty ? _sf4thStops : _sf4thStops.where(ok).toList();
       return out.isEmpty ? _sf4thStops : out;
     }
-    final q = _norm(n);
+    final q = _normStop(n);
     final all = await stopsForAgency(ag);
-    bool eq(TransitStopInfo s) => _norm(s.name) == q || _norm(s.code) == q;
+    bool eq(TransitStopInfo s) =>
+        _normStop(s.name) == q || _norm(s.code) == _norm(n);
     final ex = all.where(eq);
     final codes = {for (final s in ex) s.code};
     if (codes.length == 1) return [ex.first];
@@ -600,7 +613,7 @@ class LiveDeparturesClient {
     if (q.length >= 3) {
       final plats = <String, TransitStopInfo>{};
       for (final s in all) {
-        final sn = _norm(s.name);
+        final sn = _normStop(s.name);
         if (sn.contains(q) && sn.contains('station')) plats[s.code] = s;
       }
       if (plats.length > 4) _fail('511 stop "$n" is ambiguous');
@@ -701,15 +714,33 @@ String _msgText(Object? v) => switch (v) {
   _ => '$v'.trim(),
 };
 Object? _v(j.JsonObject m, String keys) {
-  final set = keys.split(',').toSet();
-  for (final e in m.entries) {
-    if (set.contains(e.key.toLowerCase())) return e.value;
+  final lower = <String, Object?>{
+    for (final e in m.entries) e.key.toLowerCase(): e.value,
+  };
+  for (final k in keys.split(',')) {
+    final val = lower[k];
+    if (val != null) return val;
   }
   return null;
 }
 
-String _f(j.JsonObject m, String k, [String fb = '']) =>
-    j.string(_v(m, k), fb).trim();
+String _f(j.JsonObject m, String k, [String fb = '']) {
+  final lower = <String, Object?>{
+    for (final e in m.entries) e.key.toLowerCase(): e.value,
+  };
+  for (final key in k.split(',')) {
+    final text = j.nullableTrimmedString(lower[key]);
+    if (text != null) return text;
+  }
+  return fb;
+}
+
+String _normStop(String value) => _norm(
+  value
+      .toLowerCase()
+      .replaceAll(RegExp(r'\bsf\b'), 'san francisco')
+      .replaceAll(RegExp(r'\bst\b'), 'street'),
+);
 const _siri = 'ExpectedDeparture,ExpectedArrival,AimedDeparture,AimedArrival';
 _Siri? _siriTime(j.JsonObject c, DateTime at) {
   for (final p in _siri.split(',')) {

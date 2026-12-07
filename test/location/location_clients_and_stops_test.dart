@@ -83,9 +83,11 @@ void main() {
 
   test('nearestBayAreaTransitStop & LocationSnapshot.promptContext', () {
     const near = nearestBayAreaTransitStop;
-    final powell = near(_pt(37.7858, -122.4064))!;
+    final powell = near(_pt(37.7846, -122.4078))!;
     expect((powell.stop.name, powell.stop.bartAbbr), ('Powell St', 'POWL'));
     expect(powell.distanceMeters, lessThan(250));
+    final unionSq = near(_pt(37.7867, -122.4063))!;
+    expect(unionSq.stop.name, 'Union Square/Market St');
 
     final dir = near(_pt(37.3297, -121.9024))!;
     expect(dir.stop.name, 'San Jose Diridon');

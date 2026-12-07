@@ -131,13 +131,14 @@ class _LiveTransitDeparturesBoardState extends State<LiveTransitDeparturesBoard>
   Future<void> _load({bool notify = false}) async {
     final gen = ++_gen;
     _loading = _board == null;
-    _error = null;
+    if (_board == null) _error = null;
     if (notify) setState(() {});
     try {
       final b = await _client!.fetch(widget.request);
       if (!mounted || gen != _gen) return;
       _board = b;
-      _at = DateTime.now();
+      _error = null;
+      _at = b.fetchedAt ?? DateTime.now();
     } on Object catch (e) {
       if (!mounted || gen != _gen) return;
       _error = e;
@@ -184,7 +185,11 @@ class _LiveTransitDeparturesBoardState extends State<LiveTransitDeparturesBoard>
         ? ('cached departures', 'Cached', BayHopColors.warn)
         : board.live
         ? ('real-time', null, BayHopColors.live)
-        : ('planned service', 'Planned', BayHopColors.faint);
+        : (
+            'planned service',
+            board.statusLabel ?? 'Planned',
+            BayHopColors.faint,
+          );
     final at = _at;
     final retry = _error != null ? ' - retrying' : '';
     final ts = at == null

@@ -5,6 +5,7 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:bayhop/util/json.dart' as jv;
 import 'package:flutter/material.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
@@ -15,9 +16,7 @@ typedef _Sel = TransitRouteSelection;
 typedef _Hero = TransitJourneyHero;
 const _d180 = Duration(milliseconds: 180);
 const _jk = ['from', 'to', 'depart', 'arrive', 'duration', 'legs'];
-const _eMsg =
-    'No saved-itinerary segments were supplied, so there is no trip '
-    'to page through.';
+const _eMsg = 'Add stops to your itinerary to plan a multi-leg trip.';
 
 Widget _tap(VoidCallback f, Widget c, [Key? k]) =>
     GestureDetector(key: k, behavior: .opaque, onTap: f, child: c);
@@ -159,7 +158,10 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
     final s = widget.segments[i];
     final m = s.journey != null ? _M.transit : _modeFor(i, s);
     final o = m == null ? null : s.optionFor(m);
-    if (m == null || (s.journey == null && o == null)) return;
+    if (m == null || (s.journey == null && o == null)) {
+      sc.clearRoute();
+      return;
+    }
     final j = s.journey ?? _walkJ(s, o!);
     final (a, b) = (s.origin, s.destination);
     sc.selectRoute(_Sel(journey: j, mode: m, origin: a, destination: b));
@@ -174,10 +176,9 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
     if (segs.isEmpty) return e;
     final j = segs[_page.clamp(0, segs.length - 1)].journey;
     final multi = segs.length > 1;
-    const p = NeverScrollableScrollPhysics();
     Widget item(BuildContext _, int i) => _tap(
       () => _selectPage(i),
-      SingleChildScrollView(physics: p, child: _pageBody(segs[i], i)),
+      SingleChildScrollView(child: _pageBody(segs[i], i)),
     );
     final pager = PageView.builder(
       key: const ValueKey('itinerary-pager'),
@@ -199,7 +200,7 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
     final iw = j == null ? null : exTap(h, _flipSteps, 10);
     final tl = _stepsOpen ? j?.timeline : null;
     final st = tl == null ? null : TransitJourneySteps(timeline: tl);
-    final pg = SizedBox(height: 176, child: pager);
+    final pg = SizedBox(height: 196, child: pager);
     const pad = EdgeInsets.fromLTRB(16, 14, 16, 15);
     final col = exColS([hdr, pg, ?dots, ?iw, ?st], 8);
     return bayHopCard(padding: pad, child: col);
@@ -231,7 +232,7 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
     final d = dm > 0 ? formatDistanceMeters(dm.toDouble()) : '';
     final wc = _chip(i, .walk, seg.walkOption, sel);
     final dc = _chip(i, .drive, seg.driveOption, sel);
-    const noT = 'No data-backed transit time is available for this leg.';
+    const noT = 'Live transit times aren’t available for this leg.';
     Widget? sum;
     if (o != null) {
       final (m, dp, ar) = (o.minutes, o.depart, o.arrive);
@@ -255,7 +256,9 @@ class _TransitItineraryPagerState extends State<TransitItineraryPager> {
     if (o == null) return null;
     final (w, on) = (m == .walk, sel == m);
     final fg = on ? Colors.white : _C.ink2;
-    final ic = w ? Icons.directions_walk_rounded : Icons.directions_car_rounded;
+    final ic = w
+        ? PhosphorIconsRegular.personSimpleWalk
+        : PhosphorIconsRegular.car;
     final st = _T.bold.copyWith(fontSize: 12.5, color: fg);
     final lbl = Text('${w ? 'Walk' : 'Drive'} · ${o.minutes} min', style: st);
     final k = [exIc(ic, 14, fg), lbl];

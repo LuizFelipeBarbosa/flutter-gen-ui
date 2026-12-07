@@ -7,6 +7,7 @@ import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -69,8 +70,8 @@ void main() {
       onAction: _noop,
     );
     await pumpApp(t, GameProgressScope(controller: ctrl, child: scoped));
-    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsFill.checkCircle), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.circle), findsOneWidget);
     _one('1/2 checkpoints');
     _none('Start game');
     _none('Badge earned!');
@@ -98,7 +99,7 @@ void main() {
     final gal = _st(t, 'Gallery');
     expect(
       (gal?.color, gal?.fontWeight),
-      (BayHopColors.aiPurple, FontWeight.w700),
+      (BayHopColors.good, FontWeight.w700),
     );
     final cafeY = t.getTopLeft(find.text('Cafe').last).dy;
     expect(cafeY, lessThan(t.getTopLeft(find.text('Gallery')).dy));

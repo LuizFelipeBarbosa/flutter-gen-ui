@@ -10,13 +10,14 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
 typedef _PC = GooglePlacesClient;
 const Color _w = Colors.white;
 const Color _w22 = Color(0x38FFFFFF);
-const Color _cardBg = Color(0x1476808A);
+const Color _cardBg = BayHopColors.surfaceSubtle;
 void Function(String, JsonMap) exploreActionDispatcher(CatalogItemContext c) =>
     (n, d) => c.dispatchEvent(
       UserActionEvent(name: n, sourceComponentId: c.id, context: d),
@@ -378,19 +379,24 @@ class ExplorerOptionCard extends StatelessWidget {
       if (!hasPq && imageUrl != null) 'imageUrl': imageUrl,
       if (e != null) 'place': e.place.toJson(),
     };
-    final pic = exImg(url, Icons.explore_rounded, 74, 74, imageAltText);
+    final pic = exImg(url, PhosphorIconsRegular.compass, 74, 74, imageAltText);
     final bdg = badge == null ? null : BayHopChip(label: badge!);
     final body = exCol([
       exRowC([exE(exTxt(title, _T.bold15)), ?bdg], 8),
       if (subtitle.isNotEmpty) exTxt(subtitle, _T.muted, 2),
       if (description.isNotEmpty) exTxt(description, _T.ink2, 3),
       if (det.isNotEmpty)
-        exWrap([for (final d in det) BayHopChip(label: d)], 6),
-    ], 5);
-    final chv = exIc(Icons.chevron_right_rounded, 24, _C.faint);
-    final row = exRow([exSq(74, pic), exE(body), chv], 11);
-    final card = bayHopCard(padding: const .all(15), child: row);
-    return exTap(card, () => onAction(actionName, ctx));
+        Text(
+          det.join(' · '),
+          style: _T.muted,
+          maxLines: 1,
+          overflow: .ellipsis,
+        ),
+    ], 4);
+    final chv = exIc(PhosphorIconsRegular.caretRight, 18, _C.faint);
+    final row = exRow([exSq(74, pic, 12), exE(body), chv], 12);
+    final card = bayHopCard(padding: const .all(14), child: row);
+    return exTap(card, () => onAction(actionName, ctx), 16);
   }, client: client);
 }
 
@@ -410,7 +416,7 @@ class ExploreNetworkImage extends StatelessWidget {
   final String? semanticLabel;
   final double? logicalWidth;
   final double? logicalHeight;
-  static const _fbDec = BoxDecoration(gradient: _C.aiGradient);
+  static const _fbDec = BoxDecoration(color: Color(0xFFE9E4DA));
   @override
   Widget build(BuildContext context) {
     final (p, s) = (_ok(imageUrl), _ok(fallbackImageUrl));
@@ -435,7 +441,7 @@ class ExploreNetworkImage extends StatelessWidget {
 
   Widget _fb() => DecoratedBox(
     decoration: _fbDec,
-    child: Center(child: exIc(fallbackIcon, 26, _w)),
+    child: Center(child: exIc(fallbackIcon, 24, _C.muted)),
   );
   static String? _ok(String? raw) =>
       isUsableExploreImageUrl(raw?.trim()) ? raw!.trim() : null;
@@ -561,7 +567,10 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch>
     final (res, err, loading) = _s;
     final t = exE(Text(widget.title, style: _T.bold15));
     final g = Text('Google', style: _T.faint);
-    final hd = exRowC([exIc(Icons.place_rounded, 18, _C.aiBlue), t, g], 8);
+    final hd = exRowC(
+      [exIc(PhosphorIconsRegular.mapPin, 17, _C.accent), t, g],
+      8,
+    );
     final body = loading
         ? exCol(const [sk, sk], 8)
         : err != null
@@ -569,15 +578,25 @@ class _ExplorePlaceSearchState extends State<ExplorePlaceSearch>
         : res.isEmpty
         ? const ExploreNoteCard(text: 'No places found for this search.')
         : _buildResults(res);
-    const attr = '''
-Places data from Google. Results are shown as cards and eligible map markers.''';
-    final col = exCol([hd, body, Text(attr, style: exSt(10.5, _C.faint))], 10);
+    const attr = 'Places data from Google';
+    final col = exCol([hd, body, Text(attr, style: exSt(11, _C.faint))], 10);
     return bayHopCard(padding: const .all(15), child: col);
   }
 
   Widget _buildResults(List<PlaceResult> res) {
     final ly = widget.layout;
-    if (ly == .list) return exCol([for (final p in res) _card(p)], 8);
+    if (ly == .list) {
+      return Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          for (var i = 0; i < res.length; i++) ...[
+            if (i > 0)
+              const Divider(height: 18, thickness: 1, color: _C.hairline),
+            _card(res[i], inList: true),
+          ],
+        ],
+      );
+    }
     if (ly == .carousel) {
       final lv = ListView.separated(
         scrollDirection: .horizontal,
@@ -657,14 +676,14 @@ Places data from Google. Results are shown as cards and eligible map markers.'''
         ],
       );
       const apBg = Color(0x75000000);
-      final ap = exWpill('Photo: $attr', 8.5, p: exHv(7, 4), bg: apBg);
+      final ap = exWpill('Photo: $attr', 9.5, p: exHv(7, 4), bg: apBg);
       final u = ph?.toString();
-      final img = exImg(u, Icons.place_rounded, w, h, p.displayName);
+      final img = exImg(u, PhosphorIconsRegular.mapPin, w, h, p.displayName);
       final ok = ph != null && attr != null && w >= 170 && h >= 150;
       final apP = ok ? Positioned(top: 8, left: 8, right: 50, child: ap) : null;
       final addP = Positioned(top: 8, right: 8, child: _addBtn(p, ov: true));
       final ftP = Positioned.fill(child: exPad(foot, ins));
-      return Stack(fit: .expand, children: [img, _tScrim, ?apP, addP, ftP]);
+      return Stack(fit: .expand, children: [img, _tScrim, ftP, ?apP, addP]);
     }
 
     final box = exClip(LayoutBuilder(builder: inner));
@@ -672,28 +691,33 @@ Places data from Google. Results are shown as cards and eligible map markers.'''
     return ar == null ? tile : AspectRatio(aspectRatio: ar, child: tile);
   }
 
-  Widget _card(PlaceResult p, {bool compact = false}) {
+  Widget _card(PlaceResult p, {bool compact = false, bool inList = false}) {
     final all = _labels(p);
-    final ls = compact ? all.take(4).toList() : all;
+    final ls = compact ? all.take(3).toList() : all.take(4).toList();
     final ph = _photo(placesClient, p);
     final attr = p.primaryPhoto?.attributionLabel;
-    final tTx = exTxt('Photo: $attr', exSt(8.5, _w, .w700));
+    final tTx = exTxt('Photo: $attr', exSt(9, _w, .w700));
     final tag = exBox(tTx, const Color(0x8F000000), 0, p: exHv(4, 2));
-    final img = exImg(ph?.toString(), Icons.place_rounded, 82, 82);
+    final img = exImg(ph?.toString(), PhosphorIconsRegular.mapPin, 76, 76);
     final hasA = ph != null && attr != null;
     final att = hasA ? Align(alignment: .bottomLeft, child: tag) : null;
     final stack = Stack(fit: .expand, children: [img, ?att]);
     final text = exCol([
       exTxt(p.displayName, _T.bold),
       if (p.formattedAddress case final a?) exTxt(a, _T.muted, compact ? 1 : 2),
-    ], 2);
+      if (ls.isNotEmpty)
+        Text(
+          ls.join(' · '),
+          maxLines: 1,
+          overflow: .ellipsis,
+          style: _T.faint,
+        ),
+    ], 3);
     final pt = exPadE(exHv(0, 2), text);
     final tap = exTap(pt, () => _act('explore_place', p), 10);
-    final body = exCol([
-      exRow([exSq(82, stack, 12), exE(tap), _addBtn(p)], 10),
-      if (ls.isNotEmpty) exWrap([for (final l in ls) BayHopChip(label: l)], 6),
-    ], 8);
-    return exBox(body, _cardBg, 14, p: const .all(12), b: _C.hairline);
+    final row = exRow([exSq(76, stack, 11), exE(tap), _addBtn(p)], 11);
+    if (inList) return row;
+    return exBox(row, _cardBg, 14, p: const .all(12), b: _C.hairline);
   }
 
   void _act(String n, PlaceResult p) => widget.onAction(n, p.toJson());
@@ -759,8 +783,6 @@ class BayHopEdgeFadeChipStrip extends StatelessWidget {
   final double fadeWidth;
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.sizeOf(context).width;
-    if (w > BayHopResponsive.phoneMax) return child;
     final cs = [fadeColor, fadeColor.withValues(alpha: 0)];
     Widget f(Alignment a, Alignment b) {
       final g = LinearGradient(begin: a, end: b, colors: cs);
@@ -788,29 +810,29 @@ class ItineraryAddButton extends StatelessWidget {
   final VoidCallback onAdd;
   final String tooltip;
   final bool overlayStyle;
-  static const _sq = Size.square(38);
+  static const _sq = Size.square(36);
   static final ButtonStyle _ovSt = IconButton.styleFrom(
-    backgroundColor: const Color(0xE0FFFFFF),
+    backgroundColor: const Color(0xF0FFFFFF),
     foregroundColor: _C.ink,
     fixedSize: _sq,
     minimumSize: _sq,
     padding: .zero,
   );
   static const _bDec = BoxDecoration(
-    color: _C.aiPurple,
+    color: _C.accent,
     shape: .circle,
     boxShadow: [
-      BoxShadow(color: Color(0x2E5A4BE0), blurRadius: 8, offset: Offset(0, 2)),
+      BoxShadow(color: Color(0x1E161513), blurRadius: 6, offset: Offset(0, 2)),
     ],
   );
   @override
   Widget build(BuildContext context) {
     final sc = ItineraryScope.maybeOf(context);
     final added = sc?.containsActionContext(actionContext) ?? false;
-    final sz = overlayStyle ? 38.0 : 40.0;
-    final ic = exIc(Icons.check_rounded, 21, _w);
+    final sz = overlayStyle ? 36.0 : 38.0;
+    final ic = exIc(PhosphorIconsBold.check, 18, _w);
     final b = Container(width: sz, height: sz, decoration: _bDec, child: ic);
-    final box = SizedBox.square(dimension: 48, child: Center(child: b));
+    final box = SizedBox.square(dimension: 46, child: Center(child: b));
     const k = ValueKey('added');
     final ch = overlayStyle ? b : box;
     final child = added
@@ -819,8 +841,17 @@ class ItineraryAddButton extends StatelessWidget {
             key: const ValueKey('not-added'),
             tooltip: tooltip,
             onPressed: onAdd,
-            style: overlayStyle ? _ovSt : null,
-            icon: Icon(Icons.add_rounded, size: overlayStyle ? 21 : null),
+            style: overlayStyle
+                ? _ovSt
+                : IconButton.styleFrom(
+                    backgroundColor: _C.surfaceSubtle,
+                    foregroundColor: _C.ink,
+                    side: const BorderSide(color: _C.hairline),
+                  ),
+            icon: Icon(
+              PhosphorIconsBold.plus,
+              size: overlayStyle ? 18 : 17,
+            ),
           );
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 180),

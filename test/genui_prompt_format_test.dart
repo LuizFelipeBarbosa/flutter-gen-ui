@@ -97,7 +97,8 @@ void main() {
         '```json\n[{"version":"v0.9","createSurface":{"surfaceId":"s1"',
       );
       expect(cut.messages, isEmpty);
-      expect(cut.text, isNotEmpty);
+      expect(cut.text, isEmpty);
+      expect(cut.firstError, isA<FormatException>());
 
       final prose = parseA2uiResponse('Take the Red Line, it is direct.');
       expect(prose.messages, isEmpty);

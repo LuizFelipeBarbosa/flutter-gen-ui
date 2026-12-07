@@ -72,7 +72,9 @@ class GenUiSession {
     this._contextProvider,
     DateTime Function()? currentTime,
     this.maxAttemptsPerTurn = 2,
+    this.maxRetainedSurfaces = 24,
   }) : assert(maxAttemptsPerTurn >= 1, 'A turn needs at least one attempt.'),
+       assert(maxRetainedSurfaces >= 1, 'Must retain at least one surface.'),
        _now = currentTime ?? DateTime.now,
        _catalog = (catalogBuilder ?? buildCatalog)() {
     _client = modelClientBuilder(
@@ -86,6 +88,7 @@ class GenUiSession {
   }
 
   final int maxAttemptsPerTurn;
+  final int maxRetainedSurfaces;
   final Catalog _catalog;
   late final SurfaceController _ctrl = .new(catalogs: [_catalog]);
   late final ModelClient _client;
@@ -96,13 +99,18 @@ class GenUiSession {
   StreamSubscription<ChatMessage>? _submitSub;
   Future<void> _sendQueue = .value();
   ChatMessage? _lastMessage;
+  ({int historyMark, List<String> created})? _degradedTurn;
+  int _surfaceEpoch = 0;
   bool _isDisposed = false;
   bool _suppressUpdates = false;
 
   ValueListenable<GenUiSessionState> get conversationState => _state;
   ValueListenable<String> get liveResponse => _client.latestResponse;
   List<String> get _ids => .of(_ctrl.activeSurfaceIds);
-  void handleUiEvent(UiEvent event) => _ctrl.handleUiEvent(event);
+  void handleUiEvent(UiEvent event) {
+    if (!_isDisposed) _ctrl.handleUiEvent(event);
+  }
+
   Future<void> resetConversation() => _enqueue('reset', _clear);
   SurfaceContext contextFor(String id) => _ctrl.contextFor(id);
   Future<bool> restoreConversation(List<ModelMessage> history) =>
@@ -111,7 +119,9 @@ class GenUiSession {
       ? .value()
       : _enqueue('send', () => _runTurn(.user(text.trim())));
   void retryLast() {
-    if (_lastMessage case final m?) _send(m);
+    if (_lastMessage case final m?) {
+      unawaited(_enqueue('send', () => _runTurn(m, rollbackDegraded: true)));
+    }
   }
 
   void dispose() {
@@ -154,6 +164,7 @@ class GenUiSession {
     _delete(_ids);
     _client.history.clear();
     _lastMessage = null;
+    _degradedTurn = null;
     _set(const .new());
   }
 
@@ -173,8 +184,18 @@ class GenUiSession {
     return false;
   }
 
-  Future<void> _runTurn(ChatMessage message) async {
+  Future<void> _runTurn(
+    ChatMessage message, {
+    bool rollbackDegraded = false,
+  }) async {
     final h = _client.history;
+    if (rollbackDegraded) {
+      if (_degradedTurn case final d?) {
+        _delete(d.created);
+        if (d.historyMark <= h.length) h.removeRange(d.historyMark, h.length);
+      }
+    }
+    _degradedTurn = null;
     if (h.length > 48) {
       var cut = h.length - 24;
       while (cut < h.length && h[cut].role == .model) {
@@ -183,7 +204,8 @@ class GenUiSession {
       h.removeRange(0, cut);
     }
     _lastMessage = message;
-    _set(.new(surfaces: _state.value.surfaces, isWaiting: true));
+    if (!_isDisposed) _client.latestResponse.value = '';
+    _set(.new(surfaces: _ids, isWaiting: true));
     final prompt = _promptFor(message, _now(), _contextProvider?.call());
     final mark = h.length;
     _Attempt? attempt;
@@ -203,6 +225,10 @@ class GenUiSession {
           a.root && a.text.isEmpty && (a.err ?? a.parse ?? a.val) == null;
       if (ok || (i == maxAttemptsPerTurn && a.root)) {
         if (i > 1 && mark < h.length) h[mark] = .user(prompt);
+        _pruneSurfaces(keep: a.created.toSet());
+        if (!ok) {
+          _degradedTurn = (historyMark: mark, created: a.created);
+        }
         return _set(.new(surfaces: _ids, isDegraded: !ok));
       }
       _delete(a.created);
@@ -217,19 +243,79 @@ class GenUiSession {
     _set(.new(surfaces: _ids, latestText: last.text, error: err));
   }
 
+  void _pruneSurfaces({Set<String> keep = const {}}) {
+    final ids = _ids;
+    final excess = ids.length - maxRetainedSurfaces;
+    if (excess <= 0) return;
+    final toRemove = <String>[];
+    for (final id in ids) {
+      if (toRemove.length >= excess) break;
+      if (!keep.contains(id)) toRemove.add(id);
+    }
+    if (toRemove.isEmpty) return;
+    _suppressUpdates = true;
+    try {
+      _delete(toRemove);
+    } finally {
+      _suppressUpdates = false;
+    }
+  }
+
   _Attempt _apply(String raw, {Set<String> before = const {}, Object? err}) {
     final parsed = parseA2uiResponse(raw);
     final touched = <String>{};
+    final remapped = <String, String>{};
+    String resolveId(String id) {
+      if (!before.contains(id)) return id;
+      return remapped.putIfAbsent(id, () {
+        String next;
+        do {
+          next = '${id}__${++_surfaceEpoch}';
+        } while (before.contains(next) ||
+            _ctrl.activeSurfaceIds.contains(next));
+        return next;
+      });
+    }
+
     _suppressUpdates = true;
     try {
       for (final msg in parsed.messages) {
-        touched.add(switch (msg) {
+        if (msg is DeleteSurface) continue;
+        final mapped = switch (msg) {
+          CreateSurface(
+            :final surfaceId,
+            :final catalogId,
+            :final theme,
+            :final sendDataModel,
+          ) =>
+            CreateSurface(
+              surfaceId: resolveId(surfaceId),
+              catalogId: catalogId,
+              theme: theme,
+              sendDataModel: sendDataModel,
+            ),
+          UpdateComponents(:final surfaceId, :final components) =>
+            UpdateComponents(
+              surfaceId: resolveId(surfaceId),
+              components: components,
+            ),
+          UpdateDataModel(:final surfaceId, :final path, :final value) =>
+            UpdateDataModel(
+              surfaceId: resolveId(surfaceId),
+              path: path,
+              value: value,
+            ),
+          DeleteSurface() => null,
+        };
+        if (mapped == null) continue;
+        final sid = switch (mapped) {
           CreateSurface(:final surfaceId) ||
           UpdateComponents(:final surfaceId) ||
           UpdateDataModel(:final surfaceId) ||
           DeleteSurface(:final surfaceId) => surfaceId,
-        });
-        _ctrl.handleMessage(msg);
+        };
+        touched.add(sid);
+        _ctrl.handleMessage(mapped);
       }
     } finally {
       _suppressUpdates = false;

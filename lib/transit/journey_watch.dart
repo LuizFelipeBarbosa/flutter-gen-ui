@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:bayhop/location/bay_area_transit_stops.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
@@ -192,21 +190,30 @@ WatchMatch matchWatchedDeparture(
   if (lineRows.isEmpty) return const WatchMatch.unknown();
 
   final seq = lineStopSequences[target.lineId];
-  final expectedMins = math.max(
-    0,
-    target.expectedBoardTime.difference(now).inMinutes,
-  );
+  final expectedMins = (target.expectedBoardTime.difference(now).inSeconds / 60)
+      .round();
+
+  int destinationIndex(String raw) {
+    if (seq == null) return -1;
+    final parts = raw.contains('/') ? raw.split('/') : [raw];
+    var best = -1;
+    for (final part in parts) {
+      final stop = resolveTransitRouteStop(part, lineId: target.lineId);
+      final idx = stop == null ? -1 : seq.indexOf(stop.id);
+      if (idx < 0) continue;
+      if (best < 0 || (target.travelTowardListEnd ? idx > best : idx < best)) {
+        best = idx;
+      }
+    }
+    if (best >= 0) return best;
+    final whole = resolveTransitRouteStop(raw, lineId: target.lineId);
+    return whole == null ? -1 : seq.indexOf(whole.id);
+  }
 
   LiveDeparture? closest;
   var closestDist = 1 << 30;
   for (final row in lineRows) {
-    final destStop = resolveTransitRouteStop(
-      row.destination,
-      lineId: target.lineId,
-    );
-    final destIdx = destStop == null || seq == null
-        ? -1
-        : seq.indexOf(destStop.id);
+    final destIdx = destinationIndex(row.destination);
     if (destIdx < 0) continue;
     final compatible = target.travelTowardListEnd
         ? destIdx >= target.toStationIndex

@@ -62,11 +62,17 @@ class UserLocationController extends ValueNotifier<LocationSnapshot> {
     if (_busy || (isTracking && value.hasLocation)) return;
     _busy = true;
     final gen = _fixGeneration;
+    final prior = value.hasLocation ? value : null;
     _set(.locating(capturedAt: _now()));
     var emitted = false;
     try {
       if (await _preflight() case final fail?) return _set(fail);
-      final cached = await gateway.getLastKnownPosition();
+      Position? cached;
+      try {
+        cached = await gateway.getLastKnownPosition();
+      } on Object {
+        cached = null;
+      }
       if (cached != null && _fixGeneration == gen) {
         emitted = true;
         _set(_fromPos(cached));
@@ -75,9 +81,17 @@ class UserLocationController extends ValueNotifier<LocationSnapshot> {
         locationSettings: const .new(accuracy: .high, timeLimit: _t10),
       );
       if (_fixGeneration == gen) _set(_fromPos(fresh));
+    } on PermissionDeniedException {
+      if (_fixGeneration == gen) _set(.permissionDenied(capturedAt: _now()));
+    } on LocationServiceDisabledException {
+      if (_fixGeneration == gen) _set(.serviceDisabled(capturedAt: _now()));
     } on Object catch (e) {
       if (!emitted && _fixGeneration == gen) {
-        _unavail(e is TimeoutException ? 'Location timed out.' : '$e');
+        if (prior != null) {
+          _set(prior);
+        } else {
+          _unavail(e is TimeoutException ? 'Location timed out.' : '$e');
+        }
       }
     } finally {
       _busy = false;
@@ -91,16 +105,19 @@ class UserLocationController extends ValueNotifier<LocationSnapshot> {
       final fail = await _preflight();
       if (_disposed || token != _trackingToken || isTracking) return;
       if (fail != null) return _set(fail);
+      _sub = gateway
+          .getPositionStream(locationSettings: _trackingSettings())
+          .listen(
+            (p) {
+              _fixGeneration++;
+              _set(_fromPos(p));
+            },
+            onError: _onError,
+            onDone: () => _sub = null,
+          );
     } on Object catch (e) {
       if (!_disposed && token == _trackingToken) _onError(e);
-      return;
     }
-    _sub = gateway
-        .getPositionStream(locationSettings: _trackingSettings())
-        .listen((p) {
-          _fixGeneration++;
-          _set(_fromPos(p));
-        }, onError: _onError);
   }
 
   void stopTracking() {

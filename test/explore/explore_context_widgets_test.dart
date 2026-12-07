@@ -6,6 +6,7 @@ import 'package:bayhop/explore/explore_preferences.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -32,11 +33,11 @@ void main() {
         .widget<ActionChip>(find.widgetWithText(ActionChip, s))
         .backgroundColor!;
     Color a12(Color c) => c.withValues(alpha: 0.12);
-    expect(bg('Rainy day'), a12(BayHopColors.aiBlue));
+    expect(bg('Rainy day'), BayHopColors.tealSoft);
     expect(bg('Budget'), a12(BayHopColors.good));
-    expect(bg('Scenic'), a12(BayHopColors.aiPurple));
+    expect(bg('Scenic'), BayHopColors.accentSoft);
     expect(bg('Late night'), BayHopColors.ink.withValues(alpha: 0.08));
-    expect(bg('Just vibes'), BayHopColors.chipBg);
+    expect(bg('Just vibes'), BayHopColors.surface);
 
     await t.tap(find.text('Rainy day'));
     expect((ev.single.$1, ev.single.$2['label']), ('regenerate', 'Rainy day'));
@@ -58,7 +59,10 @@ void main() {
       RegenerationActions(actions: acts, onAction: (n, c) => ev.add((n, c))),
     );
     expect(t.takeException(), isNull);
-    expect(find.byIcon(Icons.auto_awesome_rounded), findsNWidgets(2));
+    expect(
+      find.byIcon(PhosphorIconsRegular.slidersHorizontal),
+      findsNWidgets(2),
+    );
     await t.tap(find.text('Cheaper'));
     expect(
       (ev.single.$1, ev.single.$2['label'], ev.single.$2['instruction']),
@@ -79,7 +83,7 @@ void main() {
     );
     await pumpApp(t, const SingleChildScrollView(child: full));
     expect(t.takeException(), isNull);
-    expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.info), findsOneWidget);
     for (final s in 'Good conditions.|18C clear|Sat 14:00|Closures.'.split(
       '|',
     )) {
@@ -96,9 +100,9 @@ void main() {
       text: 'X',
     );
     await pumpApp(t, warn);
-    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.info_outline_rounded), findsNothing);
-    expect(find.text('Unknown'), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.warning), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.info), findsNothing);
+    expect(find.text('Unknown'), findsNothing);
 
     const oak = SelectedCity(
       name: 'Oakland',

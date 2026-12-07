@@ -7,14 +7,13 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
 const Color _w = Colors.white;
-const Color _bBg = Color(0x33FFFFFF);
-const Color _bBd = Color(0x47FFFFFF);
-const Color _cBg = Color(0x29FFFFFF);
-const IconData _bmOn = Icons.bookmark_added_rounded;
+const Color _tagBg = Color(0x99161513);
+const Color _tagBd = Color(0x33FFFFFF);
 
 class ExploreHeroCard extends StatelessWidget {
   const ExploreHeroCard({
@@ -34,7 +33,7 @@ class ExploreHeroCard extends StatelessWidget {
       theme: j.string(m['theme']),
       greeting: j.nullableString(m['greeting']),
       contextLine: j.nullableString(m['contextLine']),
-      badges: j.stringList(m['badges']).take(4).toList(),
+      badges: j.stringList(m['badges']).take(3).toList(),
       placeQuery: j.nullableString(m['placeQuery']),
     );
   }
@@ -55,32 +54,46 @@ class ExploreHeroCard extends StatelessWidget {
           ? contextLine
           : [?w, if (t != null) j.formatLocalDayTime(t)].join(' · ');
       final pills = [
-        for (final b in badges) exWpill(b, 11.5, bg: _bBg, b: _bBd),
+        for (final b in badges.take(2)) exWpill(b, 11.5, bg: _tagBg, b: _tagBd),
       ];
       final cp = line == null
           ? null
-          : exWpill(line, 11.5, bg: _cBg, ic: Icons.wb_sunny_rounded);
-      final tSt = exSt(14, const Color(0xE6FFFFFF), .w500, 1.3);
-      final gSt = exSt(13, const Color(0xCCFFFFFF));
-      final col = exCol([
-        if (badges.isNotEmpty) exWrap(pills),
-        const Spacer(),
-        if (greeting != null) Text(greeting!, style: gSt),
-        exTxt(city, _T.display(size: 26, color: _w, height: 1.05), 2),
+          : exWpill(
+              line,
+              11.5,
+              bg: _tagBg,
+              b: _tagBd,
+              ic: PhosphorIconsRegular.sun,
+            );
+      final tSt = exSt(14, const Color(0xEBFFFFFF), .w500, 1.35);
+      final gSt = exSt(12.5, const Color(0xCCFFFFFF), .w600);
+      final bottom = exCol([
+        if (greeting != null) exTxt(greeting!, gSt),
+        exTxt(city, _T.display(size: 28, color: _w, height: 1.05), 2),
         if (theme.isNotEmpty) exTxt(theme, tSt, 2),
-        if (cp != null) exPadE(const .only(top: 6), cp),
-      ], 5);
+        if (cp != null) exPadE(const .only(top: 4), cp),
+      ], 3);
+      final col = Column(
+        crossAxisAlignment: .start,
+        mainAxisAlignment: .spaceBetween,
+        children: [
+          if (pills.isNotEmpty) exWrap(pills) else const SizedBox.shrink(),
+          Flexible(
+            child: Align(alignment: .bottomLeft, child: bottom),
+          ),
+        ],
+      );
       final u = e?.photoUri?.toString();
-      final img = exImg(u, Icons.travel_explore_rounded, null, 240);
+      final img = exImg(u, PhosphorIconsRegular.compass, null, 232);
       final st = Stack(
         fit: .expand,
         children: [
           img,
-          exScrim(const [0.06, 0.74]),
+          exScrim(const [0.10, 0.78]),
           exPad(col, 18),
         ],
       );
-      return exClip(exW(st, 240), 18);
+      return exClip(exW(st, 232), 16);
     },
     client: client,
     maxPx: const (1200, 720),
@@ -154,22 +167,18 @@ class GeneratedExperienceCard extends StatelessWidget {
     final hasPq = pq != null && pq.isNotEmpty;
     final b = budgetLabel != null && !isUnknownFact(budgetLabel!)
         ? budgetLabel
-        : (e?.place.priceLabel ?? budgetLabel);
+        : e?.place.priceLabel;
     final td = transitDifficulty;
-    final tr = td == null ? null : j.capitalize(td.toLowerCase());
-    Widget f(IconData i, String v) => ExploreFactRow(
-      icon: i,
-      value: v,
-      expanded: false,
-      iconSize: 13,
-      textStyle: exSt(12, _C.ink2, .w600),
-    );
-    final facts = [
-      if (durationLabel != null) f(Icons.schedule_rounded, durationLabel!),
-      if (tr != null) f(Icons.tram_rounded, tr),
-      if (walkingLabel != null) f(Icons.directions_walk_rounded, walkingLabel!),
-      if (b != null) f(Icons.payments_rounded, b),
-      if (bestTime != null) f(Icons.access_time_rounded, bestTime!),
+    final tr = td == null || isUnknownFact(td)
+        ? null
+        : j.capitalize(td.toLowerCase());
+    final metaParts = [
+      if (durationLabel != null && !isUnknownFact(durationLabel!))
+        durationLabel!,
+      if (tr != null) '$tr transit',
+      if (walkingLabel != null && !isUnknownFact(walkingLabel!)) walkingLabel!,
+      if (b != null && !isUnknownFact(b)) b,
+      if (bestTime != null && !isUnknownFact(bestTime!)) bestTime!,
     ];
     final data = <String, Object?>{
       'title': title,
@@ -181,34 +190,49 @@ class GeneratedExperienceCard extends StatelessWidget {
     };
     final saved =
         ItineraryScope.maybeOf(ctx)?.containsActionContext(data) ?? false;
-    final wSt = _T.ink2.copyWith(fontSize: 12.5, fontStyle: .italic);
     final cf = bayHopConfidenceFromJson(confidence);
     final bdg = BayHopConfidenceBadge(confidence: cf, pill: true);
-    final ttl = exE(exTxt(title, _T.display(size: 17), 2));
+    final ttl = exE(exTxt(title, _T.display(size: 17.5, height: 1.15), 2));
     final sv = _btn(
       saved ? 'In itinerary' : 'Save to itinerary',
-      saved ? _bmOn : Icons.bookmark_add_outlined,
-      saved ? _C.aiPurple : _C.muted,
+      saved
+          ? PhosphorIconsFill.bookmarkSimple
+          : PhosphorIconsRegular.bookmarkSimple,
+      saved ? _C.accent : _C.muted,
       () => onAction('save_experience', data),
     );
     void share() => onAction('share', {...data, 'description': description});
-    final sh = _btn('Share', Icons.ios_share_rounded, _C.muted, share);
-    final wIc = exIc(Icons.auto_awesome_rounded, 14, _C.aiPurple);
+    final sh = _btn('Share', PhosphorIconsRegular.export, _C.muted, share);
     final wr = whyRecommended;
-    final why = wr == null ? null : exRow([wIc, exE(Text(wr, style: wSt))], 6);
+    final why = wr == null
+        ? null
+        : exRow([
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: exIc(PhosphorIconsRegular.compass, 13, _C.teal),
+            ),
+            exE(Text(wr, style: _T.muted.copyWith(height: 1.35))),
+          ], 6);
     final col = exCol([
+      if (theme != null)
+        Text(theme!.toUpperCase(), style: _T.label.copyWith(color: _C.accent)),
       exRow([ttl, bdg], 8),
-      if (theme != null) BayHopChip(label: theme!),
-      exTxt(description, _T.ink2, 3),
+      if (description.isNotEmpty) exTxt(description, _T.ink2, 3),
       ?why,
-      if (facts.isNotEmpty) Wrap(spacing: 12, runSpacing: 6, children: facts),
+      if (metaParts.isNotEmpty)
+        Text(
+          metaParts.join(' · '),
+          style: _T.mono(size: 11.5, weight: .w500),
+          maxLines: 2,
+          overflow: .ellipsis,
+        ),
       Row(mainAxisAlignment: .end, children: [sv, sh]),
-    ], 7);
+    ], 6);
     final u = e?.photoUri?.toString();
-    final pic = exImg(u, Icons.explore_rounded, 96, 96, title);
-    final row = exRow([if (hasPq) exSq(96, pic), exE(col)], 12);
+    final pic = exImg(u, PhosphorIconsRegular.compass, 92, 92, title);
+    final row = exRow([if (hasPq) exSq(92, pic, 12), exE(col)], 13);
     final card = bayHopCard(padding: const .all(15), child: row);
-    return exTap(card, () => onAction(actionName, data));
+    return exTap(card, () => onAction(actionName, data), 16);
   }, client: client);
 }
 
@@ -279,10 +303,13 @@ class PlaceStoryCard extends StatelessWidget {
       final saved = it?.containsActionContext(saveCtx) ?? false;
       Widget pill(String l, [Color fg = _C.ink2]) =>
           ExplorePill(label: l, fg: fg, fontSize: 12, unknownAware: true);
+      final price = budgetLabel != null && !isUnknownFact(budgetLabel!)
+          ? budgetLabel
+          : p?.priceLabel;
       final chips = [
         if (p?.ratingLabel case final r?) pill(r),
-        if (open != null) pill(open, o! ? _C.good : _C.warn),
-        if (budgetLabel != null) pill(budgetLabel!),
+        if (open != null) pill(open, o! ? _C.good : _C.warnText),
+        if (price != null && !isUnknownFact(price)) pill(price),
       ];
       final secs = [
         ('WHAT TO NOTICE', whatToNotice),
@@ -291,44 +318,52 @@ class PlaceStoryCard extends StatelessWidget {
         ('WEATHER FIT', weatherFit),
         ('HOURS', hours),
       ];
-      final fSt = exSt(13, _C.ink2, .w500, 1.3);
+      final fSt = exSt(13.5, _C.ink2, .w500, 1.4);
       final u = e?.photoUri?.toString();
-      final pic = exImg(u, Icons.photo_camera_back_rounded, null, 180, title);
-      final hero = exW(pic, 180);
+      final pic = exImg(u, PhosphorIconsRegular.camera, null, 188, title);
+      final hero = exW(pic, 188);
       final conf = bayHopConfidenceFromJson(confidence);
-      Widget tb(IconData i, String l, VoidCallback f) =>
-          TextButton.icon(onPressed: f, icon: exIc(i), label: Text(l));
+      Widget tb(IconData i, String l, VoidCallback f, [Color? c]) =>
+          TextButton.icon(
+            onPressed: f,
+            icon: exIc(i, 16, c ?? _C.ink),
+            label: Text(l),
+          );
       final shD = {'title': title, 'story': story, 'placeQuery': placeQuery};
       void share() => onAction('share', shD);
       final sv = tb(
-        saved ? _bmOn : Icons.bookmark_add_rounded,
+        saved
+            ? PhosphorIconsFill.bookmarkSimple
+            : PhosphorIconsRegular.bookmarkSimple,
         saved ? 'Saved' : 'Save',
         () => onAction('add_itinerary_stop', saveCtx),
+        saved ? _C.accent : _C.ink,
       );
-      final sh = tb(Icons.ios_share_rounded, 'Share', share);
+      final sh = tb(PhosphorIconsRegular.export, 'Share', share);
       Widget pChip(String pr) {
         final d = {'query': 'Tell me about $pr near $title', 'placeQuery': pr};
         return exChip(pr, () => onAction('open_place', d));
       }
 
       final pairs = [for (final pr in nearbyPairings) pChip(pr)];
-      final sfIc = exIc(Icons.accessible_rounded, 15, _C.aiBlue);
-      final sfTx = Text('Step-free entrance', style: exSt(12.5, _C.ink, .w600));
+      final sfIc = exIc(PhosphorIconsRegular.wheelchair, 15, _C.teal);
+      final sfTx = Text('Step-free entrance', style: exSt(13, _C.ink, .w600));
       final bdg = BayHopConfidenceBadge(pill: true, confidence: conf);
       Widget sec(String l, String v) =>
           exCol([Text(l, style: _T.label), ExploreFactText(v, style: fSt)], 4);
       final col = exCol([
-        exRow([exE(Text(title, style: _T.display())), bdg], 8),
+        exRow([exE(Text(title, style: _T.display(size: 21))), bdg], 8),
         if (chips.isNotEmpty) exWrap(chips),
         Text(story, style: _T.ink2),
         for (final (l, v) in secs)
-          if (v != null) sec(l, v),
+          if (v != null && !isUnknownFact(v)) sec(l, v),
         if (p?.wheelchairAccessibleEntrance == true) exRowC([sfIc, sfTx], 6),
         if (pairs.isNotEmpty)
           exCol([Text('PAIRS WELL WITH', style: _T.label), exWrap(pairs)], 6),
+        const Divider(height: 12, thickness: 1, color: _C.hairline),
         exRow([sv, sh], 4),
       ], 11);
-      return exCard0(exCol([hero, exPad(col)]));
+      return exCard0(exCol([hero, exPad(col, 16)]));
     },
     client: client,
     maxPx: const (800, 480),

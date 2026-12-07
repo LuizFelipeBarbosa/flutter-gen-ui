@@ -22,19 +22,22 @@ class PlaceResult {
   factory PlaceResult.fromJson(JsonObject j) => PlaceResult(
     id: _id(j),
     displayName:
-        _s(_f(j, 'displayName', 'text')) ?? _s(j['displayName']) ?? 'Place',
+        _s(_f(j, 'displayName', 'text')) ??
+        (j['displayName'] is String ? _s(j['displayName']) : null) ??
+        'Place',
     formattedAddress: _s(j['formattedAddress']),
     rating: _d(j['rating']),
     userRatingCount: strictNullableInteger(j['userRatingCount']),
     priceLevel: _s(j['priceLevel']),
     googleMapsUri: _u(j['googleMapsUri']),
     websiteUri: _u(j['websiteUri']),
-    phoneNumber: _s(j['nationalPhoneNumber']),
+    phoneNumber: _s(j['nationalPhoneNumber']) ?? _s(j['phoneNumber']),
     openNow:
         _b(_f(j, 'currentOpeningHours', 'openNow')) ??
-        _b(_f(j, 'regularOpeningHours', 'openNow')),
-    latitude: _d(_f(j, 'location', 'latitude')),
-    longitude: _d(_f(j, 'location', 'longitude')),
+        _b(_f(j, 'regularOpeningHours', 'openNow')) ??
+        _b(j['openNow']),
+    latitude: _d(_f(j, 'location', 'latitude')) ?? _d(j['latitude']),
+    longitude: _d(_f(j, 'location', 'longitude')) ?? _d(j['longitude']),
     types: trimmedStringList(j['types']),
     photos: [
       for (final p in strictMapList(j['photos']))
@@ -158,6 +161,7 @@ String _id(JsonObject j) {
   final n = _s(j['name']);
   return _s(j['id']) ??
       (n != null && n.startsWith('places/') ? n.substring(7) : n) ??
-      _s(j['displayName']) ??
+      _s(_f(j, 'displayName', 'text')) ??
+      (j['displayName'] is String ? _s(j['displayName']) : null) ??
       'place';
 }

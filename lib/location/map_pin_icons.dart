@@ -84,13 +84,21 @@ class MapPinIconCache extends ChangeNotifier {
     final s = Size(_wh[i].toDouble(), _wh[i + 1].toDouble());
     final rec = PictureRecorder();
     _draw(Canvas(rec)..scale(dpr, dpr), spec, s);
-    final img = await rec.endRecording().toImage(
-      (s.width * dpr).ceil(),
-      (s.height * dpr).ceil(),
-    );
-    final bd = await img.toByteData(format: .png);
-    img.dispose();
-    return .bytes(bd!.buffer.asUint8List(), imagePixelRatio: dpr);
+    final pic = rec.endRecording();
+    try {
+      final img = await pic.toImage(
+        (s.width * dpr).ceil(),
+        (s.height * dpr).ceil(),
+      );
+      try {
+        final bd = await img.toByteData(format: .png);
+        return .bytes(bd!.buffer.asUint8List(), imagePixelRatio: dpr);
+      } finally {
+        img.dispose();
+      }
+    } finally {
+      pic.dispose();
+    }
   }
 }
 
@@ -102,7 +110,7 @@ void _draw(Canvas g, MapPinSpec spec, Size s) {
     case .userDot:
       _shadow(g, c, 11);
       if (spec.headingBucket case final b?) _wedge(g, c, b);
-      _disc(g, c, 11, 8, BayHopColors.aiBlue);
+      _disc(g, c, 11, 8, BayHopColors.teal);
     case .origin:
       _shadow(g, c, 9);
       _disc(g, c, 9.5, 8, BayHopColors.ink, 3);
@@ -110,24 +118,22 @@ void _draw(Canvas g, MapPinSpec spec, Size s) {
       _disc(g, c, 7, 5.5, spec.ringColor ?? BayHopColors.ink2, 2.5);
     case .itineraryStop:
       _shadow(g, c, 13);
-      _disc(g, c, 13, 11.5, BayHopColors.aiPurple);
+      _disc(g, c, 13, 11.5, BayHopColors.accent);
       _num(g, c, spec.sequence ?? 0);
     case .modelAnnotation:
-      final d = Path()
-        ..moveTo(c.dx, 1.5)
-        ..lineTo(s.width - 1.5, c.dy)
-        ..lineTo(c.dx, s.height - 1.5)
-        ..lineTo(1.5, c.dy)
-        ..close();
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: c, width: 20, height: 20),
+        const Radius.circular(6),
+      );
       g
-        ..drawPath(d.shift(const Offset(0, 1.5)), _blur(3))
-        ..drawPath(d, _p(BayHopColors.aiPurple))
-        ..drawPath(d, _p(_white, sw: 2))
-        ..drawCircle(c, 3.5, _p(_white));
+        ..drawRRect(rect.shift(const Offset(0, 1.5)), _blur(2.5))
+        ..drawRRect(rect, _p(BayHopColors.ink))
+        ..drawRRect(rect, _p(_white, sw: 2))
+        ..drawCircle(c, 3.5, _p(BayHopColors.accent));
     case .destination:
-      _drop(g, s, BayHopColors.aiBlue, 11, 4.5);
+      _drop(g, s, BayHopColors.accent, 11, 4.5);
     case .searchResult:
-      _drop(g, s, BayHopColors.severe, 8.5, 3.5);
+      _drop(g, s, BayHopColors.ink2, 8.5, 3.5);
   }
 }
 
@@ -146,7 +152,7 @@ void _wedge(Canvas g, Offset c, int b) {
     ..rotate(b * math.pi / 12)
     ..translate(-c.dx, -c.dy)
     ..drawPath(w, _p(_white, sw: 3)..strokeJoin = .round)
-    ..drawPath(w, _p(BayHopColors.aiBlue))
+    ..drawPath(w, _p(BayHopColors.teal))
     ..restore();
 }
 

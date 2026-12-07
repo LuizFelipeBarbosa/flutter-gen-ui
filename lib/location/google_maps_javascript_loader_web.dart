@@ -17,10 +17,15 @@ Future<String?> ensureGoogleMapsJavaScriptSdkLoaded({required String apiKey}) {
   if (trimmed.isEmpty) {
     return Future.value('Add GOOGLE_MAPS_API_KEY to your local run config.');
   }
-  return _loadFuture ??= _loadGoogleMapsJavaScript(trimmed).then((error) {
-    if (error != null) _loadFuture = null;
-    return error;
-  });
+  return _loadFuture ??= _loadGoogleMapsJavaScript(trimmed)
+      .then((error) {
+        if (error != null) _loadFuture = null;
+        return error;
+      })
+      .catchError((Object e) {
+        _loadFuture = null;
+        return 'Google Maps JavaScript failed to load: $e';
+      });
 }
 
 Future<String?> _loadGoogleMapsJavaScript(String apiKey) async {

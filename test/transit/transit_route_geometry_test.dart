@@ -134,6 +134,32 @@ void main() {
       ]),
       null,
     );
+
+    // Regression checks for train line sequences & station fixes.
+    expect(lineStopSequences['bart-blue'], contains('bart-bay-fair'));
+    expect(lineStopSequences['bart-yellow'], contains('bart-pittsburg-center'));
+    expect(
+      bayAreaTransitStopsById['bart-12th-st-oakland']!.lineIds,
+      isNot(contains('bart-green')),
+    );
+    expect(
+      lineStopSequences['muni-t'],
+      containsAll(['muni-chinatown-rose-pak', 'muni-union-square-market-st']),
+    );
+    expect(
+      lineStopSequences['muni-t'],
+      isNot(contains('muni-embarcadero')),
+    );
+    expect(
+      lineStopSequences['caltrain'],
+      containsAll([
+        'caltrain-hayward-park',
+        'caltrain-san-antonio',
+        'caltrain-tamien',
+      ]),
+    );
+    expect(resolveTransitRouteStop('SF Airport')?.id, 'bart-sfo');
+    expect(resolveTransitRouteStop('SF Caltrain')?.id, 'sf-caltrain');
   });
 }
 

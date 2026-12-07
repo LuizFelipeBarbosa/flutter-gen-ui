@@ -7,11 +7,13 @@ import 'package:bayhop/location/map_pin_icons.dart';
 import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/location/map_route_overlay.dart';
 import 'package:bayhop/location/map_scene.dart';
+import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 class GoogleMapBackground extends StatefulWidget {
   const GoogleMapBackground({
@@ -43,32 +45,39 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   static const _bay = LatLng(37.789, -122.315);
   static const _key = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
   static const _style =
-      '[{"featureType":"poi","elementType":"labels",'
+      '['
+      '{"elementType":"geometry","stylers":[{"color":"#F3EFE6"}]},'
+      '{"elementType":"labels.icon","stylers":[{"visibility":"off"}]},'
+      '{"elementType":"labels.text.fill","stylers":[{"color":"#635E56"}]},'
+      '{"elementType":"labels.text.stroke",'
+      '"stylers":[{"color":"#F6F4EF"},{"weight":2}]},'
+      '{"featureType":"administrative.land_parcel",'
       '"stylers":[{"visibility":"off"}]},'
+      '{"featureType":"landscape.natural","elementType":"geometry",'
+      '"stylers":[{"color":"#EFECE4"}]},'
+      '{"featureType":"poi","stylers":[{"visibility":"off"}]},'
+      '{"featureType":"poi.park","elementType":"geometry",'
+      '"stylers":[{"visibility":"on"},{"color":"#E2E9D8"}]},'
+      '{"featureType":"road","elementType":"geometry",'
+      '"stylers":[{"color":"#FFFFFF"}]},'
+      '{"featureType":"road","elementType":"geometry.stroke",'
+      '"stylers":[{"color":"#E3DDD2"},{"weight":1}]},'
+      '{"featureType":"road.highway","elementType":"geometry",'
+      '"stylers":[{"color":"#EBE4D5"}]},'
+      '{"featureType":"road.highway","elementType":"geometry.stroke",'
+      '"stylers":[{"color":"#D7CEBE"}]},'
+      '{"featureType":"transit.line","elementType":"geometry",'
+      '"stylers":[{"visibility":"on"},{"color":"#D3CDC1"}]},'
       '{"featureType":"transit.station","elementType":"labels",'
-      '"stylers":[{"visibility":"off"}]}]';
+      '"stylers":[{"visibility":"off"}]},'
+      '{"featureType":"water","elementType":"geometry",'
+      '"stylers":[{"color":"#D5E2E6"}]},'
+      '{"featureType":"water","elementType":"labels.text.fill",'
+      '"stylers":[{"color":"#6F868D"}]}'
+      ']';
   static const _gestures = {
     Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
   };
-  static const _scrim = IgnorePointer(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: .topCenter,
-          end: .bottomCenter,
-          colors: [Color(0x33FFFFFF), Color(0x0DFFFFFF), Color(0x55FFFFFF)],
-          stops: [0, 0.48, 1],
-        ),
-      ),
-    ),
-  );
-  static const _bannerDec = BoxDecoration(
-    color: Color(0xEAFFFFFF),
-    borderRadius: .all(.circular(16)),
-    boxShadow: [
-      BoxShadow(color: Color(0x26121C26), blurRadius: 20, offset: Offset(0, 8)),
-    ],
-  );
   final _iconCache = MapPinIconCache();
   GoogleMapController? _controller;
   Future<String?>? _jsFuture;
@@ -76,7 +85,11 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   String? _scheduledSig;
   String? _appliedSig;
   int _lastFocusId = 0;
-  bool _programmaticMove = false;
+  int? _pendingFocusId;
+  int _programmaticMoves = 0;
+  bool _userTookControl = false;
+  bool _hasAutoCenteredLocation = false;
+  bool _wasFollowing = false;
   List<MapPin> _locPins = const [];
   Set<Circle> _circles = const {};
   Set<Polyline> _polylines = const {};
@@ -89,6 +102,11 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     _iconCache.addListener(_rebuild);
     _bind(widget, true);
     _recompute(true, true, true, false);
+    if (googleMapsJavaScriptSdkRequired &&
+        _key.trim().isNotEmpty &&
+        !isGoogleMapsJavaScriptSdkReady) {
+      _startMapsJs();
+    }
   }
 
   @override
@@ -156,22 +174,27 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
         onPlaceMarkerTap: widget.onPlaceMarkerTap,
       );
     }
+    final isFollowing = widget.followListenable?.value ?? false;
+    if (_wasFollowing && !isFollowing) _hasAutoCenteredLocation = true;
+    _wasFollowing = isFollowing;
     final d = mapCameraTargetFor(
       snapshot: snap,
       placeMarkers: pm,
       overlay: ov,
       focus: widget.focusListenable?.value,
-      isFollowing: widget.followListenable?.value ?? false,
+      isFollowing: isFollowing,
       lastConsumedFocusId: _lastFocusId,
       fallbackCenter: _bay,
+      allowLocationCenter: !_userTookControl && !_hasAutoCenteredLocation,
     );
-    if (d.consumedFocusId case final id?) _lastFocusId = id;
     final t = _cam = d.target;
-    if (_scheduledSig != t.signature) {
+    final focusId = d.consumedFocusId;
+    if (focusId != null) _pendingFocusId = focusId;
+    if (t.shouldAnimate && _scheduledSig != t.signature) {
       _scheduledSig = t.signature;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _cam.signature == t.signature) {
-          unawaited(_applyCamera(t));
+          unawaited(_applyCamera(t, focusId: focusId));
         }
       });
     }
@@ -182,19 +205,20 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
   Widget build(BuildContext context) {
     final blocking = _blockingBanner();
     final banner = blocking ?? _locationBanner(widget.location.value);
+    final wide = BayHopResponsive.isWide(context);
+    final top = MediaQuery.paddingOf(context).top;
     return Stack(
       fit: .expand,
       children: [
         if (blocking == null)
           _map(context)
         else
-          const ColoredBox(color: Color(0xFFE7EDF0)),
-        _scrim,
+          const ColoredBox(color: BayHopColors.bgBottom),
         if (banner != null)
           Positioned(
-            top: MediaQuery.paddingOf(context).top + 78,
-            left: 16,
-            right: 16,
+            top: wide ? top + 12 : top + 76,
+            left: wide ? BayHopResponsive.desktopSidebarWidth + 32 : 16,
+            right: wide ? 82 : 80,
             child: _buildBanner(banner),
           ),
       ],
@@ -205,14 +229,28 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
     initialCameraPosition: .new(target: _cam.center, zoom: _cam.zoom),
     onMapCreated: (c) {
       _controller = c;
-      unawaited(_applyCamera(_cam));
+      if (_cam.bounds == null) {
+        _appliedSig = _cam.signature;
+        if (_pendingFocusId case final id? when _cam.signature == 'focus:$id') {
+          _lastFocusId = id;
+          _pendingFocusId = null;
+          _hasAutoCenteredLocation = true;
+        } else if (_cam.signature.startsWith('location:')) {
+          _hasAutoCenteredLocation = true;
+        }
+      } else {
+        unawaited(_applyCamera(_cam, focusId: _pendingFocusId));
+      }
     },
     onCameraMoveStarted: () {
       widget.onCameraActivity?.call(moving: true);
-      if (!_programmaticMove) widget.onFollowInterrupted?.call();
+      if (_programmaticMoves == 0) {
+        _userTookControl = true;
+        widget.onFollowInterrupted?.call();
+      }
     },
     onCameraIdle: () {
-      _programmaticMove = false;
+      if (_programmaticMoves > 0) _programmaticMoves--;
       widget.onCameraActivity?.call(moving: false);
     },
     markers: _markers(MediaQuery.devicePixelRatioOf(context)),
@@ -244,11 +282,10 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
           consumeTapEvents: p.onTap != null,
         ),
   };
-  Future<void> _applyCamera(MapCameraTarget t) async {
+  Future<void> _applyCamera(MapCameraTarget t, {int? focusId}) async {
     final c = _controller;
-    if (c == null || _appliedSig == t.signature) return;
-    _appliedSig = t.signature;
-    _programmaticMove = true;
+    if (c == null || !t.shouldAnimate || _appliedSig == t.signature) return;
+    _programmaticMoves++;
     try {
       await c.animateCamera(
         t.latLngOnly
@@ -257,8 +294,28 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
             ? .newLatLngZoom(t.center, t.zoom)
             : .newLatLngBounds(t.bounds!, 52),
       );
+      _appliedSig = t.signature;
+      if (focusId != null && t.signature == 'focus:$focusId') {
+        _lastFocusId = focusId;
+        if (_pendingFocusId == focusId) _pendingFocusId = null;
+        _hasAutoCenteredLocation = true;
+      } else if (t.signature.startsWith('location:') ||
+          t.signature.startsWith('route:') ||
+          t.signature.startsWith('places:')) {
+        _hasAutoCenteredLocation = true;
+      }
     } on Object {
-      _programmaticMove = false;
+      if (_programmaticMoves > 0) _programmaticMoves--;
+      if (t.bounds != null) {
+        _programmaticMoves++;
+        try {
+          await c.animateCamera(.newLatLngZoom(t.center, t.zoom));
+          _appliedSig = t.signature;
+          _hasAutoCenteredLocation = true;
+        } on Object {
+          if (_programmaticMoves > 0) _programmaticMoves--;
+        }
+      }
     }
   }
 
@@ -270,18 +327,17 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
         'Interactive Google Maps are available on Android, iOS, and web.',
       );
     }
-    if (_key.trim().isEmpty) {
-      return _b(
-        'Google Maps API key missing',
-        'Add GOOGLE_MAPS_API_KEY to your local run config to enable the map.',
-      );
-    }
     if (googleMapsJavaScriptSdkRequired) {
+      if (_key.trim().isEmpty) {
+        return _b(
+          'Google Maps API key missing',
+          'Add GOOGLE_MAPS_API_KEY to your local run config to enable the map.',
+        );
+      }
       if (_jsError case final e?) {
         return ('Google Maps unavailable', e, false, 'Retry', _retryMapsJs);
       }
       if (!isGoogleMapsJavaScriptSdkReady) {
-        _startMapsJs();
         return _b(
           'Loading Google Maps',
           'Preparing the interactive map.',
@@ -320,11 +376,21 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
       'Use current location to find nearby Bay Area transit.',
     ),
     .locating => _b('Locating', 'Finding the nearest transit stop.', true),
-    .serviceDisabled => _b(
+    .serviceDisabled => (
       'Location services are off',
       'Turn on location services or search by station name.',
+      false,
+      'Retry',
+      widget.onRequestLocation,
     ),
-    .permissionDenied || .permissionDeniedForever => _b(
+    .permissionDenied => (
+      'Location permission denied',
+      'Search by station name or allow location access.',
+      false,
+      'Retry',
+      widget.onRequestLocation,
+    ),
+    .permissionDeniedForever => _b(
       'Location permission denied',
       'Search by station name or update location permissions.',
     ),
@@ -340,32 +406,46 @@ class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
             dimension: 18,
             child: CircularProgressIndicator(strokeWidth: 2.2),
           )
-        : const Icon(Icons.map_rounded, size: 20);
+        : const Icon(
+            PhosphorIconsRegular.mapTrifold,
+            size: 20,
+            color: BayHopColors.ink,
+          );
     final body = Column(
       crossAxisAlignment: .start,
       mainAxisSize: .min,
       spacing: 2,
       children: [
-        Text(t, style: BayHopText.bold),
-        Text(m, maxLines: 2, overflow: .ellipsis, style: BayHopText.muted),
+        Text(t, style: BayHopText.bold.copyWith(height: 1.2)),
+        Text(
+          m,
+          maxLines: 2,
+          overflow: .ellipsis,
+          style: BayHopText.muted.copyWith(height: 1.25),
+        ),
       ],
     );
     return Material(
       type: .transparency,
-      child: Container(
-        decoration: _bannerDec,
-        padding: const .symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          spacing: 11,
-          children: [
-            lead,
-            Expanded(child: body),
-            if (fn != null)
-              TextButton(
-                onPressed: () => fn().ignore(),
-                child: Text(act ?? 'Use'),
-              ),
-          ],
+      child: BayHopSurface(
+        radius: 14,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 54),
+          child: Padding(
+            padding: const .symmetric(horizontal: 14, vertical: 9),
+            child: Row(
+              spacing: 11,
+              children: [
+                lead,
+                Expanded(child: body),
+                if (fn != null)
+                  TextButton(
+                    onPressed: () => fn().ignore(),
+                    child: Text(act ?? 'Use'),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

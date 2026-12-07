@@ -23,7 +23,8 @@ void main() {
 
     GoogleFonts.hankenGrotesk();
     GoogleFonts.hankenGrotesk(fontWeight: FontWeight.w500);
-    GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700);
+    GoogleFonts.bricolageGrotesque(fontWeight: FontWeight.w600);
+    GoogleFonts.bricolageGrotesque(fontWeight: FontWeight.w700);
     GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w600);
 
     await GoogleFonts.pendingFonts();
@@ -45,7 +46,9 @@ void main() {
     ]) {
       GoogleFonts.hankenGrotesk(fontWeight: weight);
     }
-    GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700);
+    for (final weight in const [FontWeight.w600, FontWeight.w700]) {
+      GoogleFonts.bricolageGrotesque(fontWeight: weight);
+    }
     for (final weight in const [
       FontWeight.w500,
       FontWeight.w600,

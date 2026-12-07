@@ -51,22 +51,28 @@ void main() {
 
   group('GenerationProgress', () {
     test('derives phases from raw response text', () {
-      expect(generationPhaseFor(''), 'Thinking…');
-      expect(generationPhaseFor('  \n\t'), 'Thinking…');
-      expect(generationPhaseFor('plain text'), 'Thinking…');
+      expect(generationPhaseFor(''), 'Checking routes & schedules…');
+      expect(generationPhaseFor('  \n\t'), 'Checking routes & schedules…');
+      expect(generationPhaseFor('plain text'), 'Checking routes & schedules…');
       expect(
         generationPhaseFor('prefix createSurface suffix'),
-        'Designing your cards…',
+        'Comparing options…',
       );
       expect(
         generationPhaseFor('createSurface "component"'),
-        'Building card 1…',
+        'Preparing route details…',
       );
       expect(
-        generationPhaseFor(
-          'createSurface "component" "component" "component"',
-        ),
-        'Building card 3…',
+        generationPhaseFor('', explore: true),
+        'Finding places nearby…',
+      );
+      expect(
+        generationPhaseFor('createSurface', explore: true),
+        'Putting together your guide…',
+      );
+      expect(
+        generationPhaseFor('createSurface "component"', explore: true),
+        'Loading details…',
       );
     });
 
@@ -77,16 +83,16 @@ void main() {
         tester,
         GenerationProgress(liveResponse: live, child: const Text('skeleton')),
       );
-      expect(find.text('Thinking…'), findsOneWidget);
+      expect(find.text('Checking routes & schedules…'), findsOneWidget);
       expect(find.text('skeleton'), findsOneWidget);
 
       live.value = 'createSurface';
       await tester.pump();
-      expect(find.text('Designing your cards…'), findsOneWidget);
+      expect(find.text('Comparing options…'), findsOneWidget);
 
       live.value = 'createSurface "component"';
       await tester.pump();
-      expect(find.text('Building card 1…'), findsOneWidget);
+      expect(find.text('Preparing route details…'), findsOneWidget);
       expect(find.text('skeleton'), findsOneWidget);
     });
   });
@@ -134,7 +140,7 @@ void main() {
         onRetry: () {},
       ),
     );
-    expect(find.text('Missing API key'), findsOneWidget);
+    expect(find.text('Configuration required'), findsOneWidget);
     expect(find.byKey(const ValueKey('genui-error-retry')), findsNothing);
     expect(find.text(msg), findsOneWidget);
   });

@@ -4,6 +4,7 @@ import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _T = BayHopText;
 typedef _SL = List<String>;
@@ -58,13 +59,13 @@ food,coffee,art,museums,architecture,outdoors,views,music,nightlife,shopping,his
       selected: {p.budget},
       onSelectionChanged: (s) => u(cp(budget: s.first)),
     );
-    const sub = 'Everything is optional — it shapes what gets generated.';
+    const sub = 'Optional filters to tailor your Explore picks.';
     final hCol = exCol([
       const BayHopSheetHandle(),
-      Text('Tune Explore', style: _T.display(size: 18)),
+      Text('Explore preferences', style: _T.display(size: 19)),
       Text(sub, style: _T.muted),
     ], 4);
-    final head = exPadE(const .fromLTRB(16, 8, 16, 4), hCol);
+    final head = exPadE(const .fromLTRB(16, 8, 16, 8), hCol);
     final acc = p.accessibilityNeeds;
     final dt = p.durationTarget;
     final um = p.userModeOverride;
@@ -84,17 +85,23 @@ food,coffee,art,museums,architecture,outdoors,views,music,nightlife,shopping,his
     void rst() => u(const ExplorePreferences());
     final btn = TextButton(onPressed: rst, child: const Text('Reset all'));
     final al = Align(alignment: .centerRight, child: btn);
-    const pad = EdgeInsets.fromLTRB(16, 4, 16, 8);
+    const pad = EdgeInsets.fromLTRB(16, 6, 16, 10);
     final reset = SafeArea(top: false, minimum: pad, child: al);
     final list = ListView(controller: sc, padding: pad, children: items);
-    return exColS([head, exE(list), reset]);
+    return exColS([
+      head,
+      const Divider(height: 1, thickness: 1, color: BayHopColors.hairline),
+      exE(list),
+      const Divider(height: 1, thickness: 1, color: BayHopColors.hairline),
+      reset,
+    ]);
   }
 
   Widget _badges(GameProgressController gp) => ValueListenableBuilder(
     valueListenable: gp,
     builder: (_, st, _) {
       if (st.badges.isEmpty) return const SizedBox.shrink();
-      final ic = exIc(Icons.emoji_events_rounded, 16, BayHopColors.aiPurple);
+      final ic = exIc(PhosphorIconsFill.trophy, 15, BayHopColors.accent);
       final cs = [
         for (final b in st.badges)
           Chip(avatar: ic, label: Text(b.label), visualDensity: .compact),

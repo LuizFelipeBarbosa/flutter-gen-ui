@@ -37,5 +37,10 @@ void main() {
 
       expect(points, hasLength(1));
     });
+
+    test('terminates cleanly on overlong continuation runs and non-ASCII', () {
+      expect(decodeEncodedPolyline('~' * 20), isEmpty);
+      expect(decodeEncodedPolyline('\u0100\u0101'), isEmpty);
+    });
   });
 }

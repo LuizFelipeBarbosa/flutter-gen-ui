@@ -65,7 +65,7 @@ NearestTransitStop? nearestBayAreaTransitStop(
   NearestTransitStop? nearest;
   for (final stop in stops ?? bayAreaTransitStops) {
     final distance = coordinate.distanceTo(stop.coordinate);
-    if (distance > maxDistanceMeters) continue;
+    if (!distance.isFinite || distance > maxDistanceMeters) continue;
     if (nearest == null || distance < nearest.distanceMeters) {
       nearest = NearestTransitStop(stop: stop, distanceMeters: distance);
     }
@@ -153,7 +153,7 @@ b|san-bruno|San Bruno|37.637761|-122.416287|yr|SBRN
 b|sfo|SFO|37.615966|-122.392409|yr|SFIA
 b|millbrae|Millbrae|37.600271|-122.386702|yr|MLBR
 b|west-oakland|West Oakland|37.804872|-122.29514|yrgb|WOAK
-b|12th-st-oakland|12th St Oakland|37.803664|-122.271604|yrgo|12TH
+b|12th-st-oakland|12th St Oakland|37.803664|-122.271604|yro|12TH
 b|19th-st-oakland|19th St Oakland|37.80835|-122.268602|yro|19TH
 b|macarthur|MacArthur|37.829065|-122.26704|yro|MCAR
 b|ashby|Ashby|37.852803|-122.270062|or|ASHB
@@ -170,6 +170,7 @@ b|pleasant-hill|Pleasant Hill|37.928403|-122.056013|y|PHIL
 b|concord|Concord|37.973745|-122.029095|y|CONC
 b|north-concord|North Concord|38.003275|-122.024599|y|NCON
 b|pittsburg-bay-point|Pittsburg/Bay Point|38.018914|-121.944208|y|PITT
+b|pittsburg-center|Pittsburg Center|38.018227|-121.890178|y|PCTR
 b|antioch|Antioch|37.995388|-121.78042|y|ANTC
 b|lake-merritt|Lake Merritt|37.797484|-122.265609|ogb|LAKE
 b|fruitvale|Fruitvale|37.774963|-122.224274|ogb|FTVL
@@ -188,23 +189,39 @@ b|castro-valley|Castro Valley|37.690746|-122.075602|b|CAST
 b|west-dublin-pleasanton|West Dublin/Pleasanton|37.699759|-121.928099|b|WDUB
 b|dublin-pleasanton|Dublin/Pleasanton|37.701695|-121.899179|b|DUBL
 m|4th-king|4th & King|37.77634|-122.39493|nt
-m|embarcadero|Embarcadero|37.792874|-122.39702|jklmnt
-m|montgomery|Montgomery|37.789405|-122.401066|jklmnt
-m|powell|Powell|37.784471|-122.407974|jklmnt
-m|civic-center|Civic Center|37.779528|-122.413756|jklmnt
+m|embarcadero|Embarcadero|37.792874|-122.39702|jklmn
+m|montgomery|Montgomery|37.789405|-122.401066|jklmn
+m|powell|Powell|37.784471|-122.407974|jklmn
+m|civic-center|Civic Center|37.779528|-122.413756|jklmn
 m|van-ness|Van Ness|37.7752|-122.4192|jklmn
 m|church|Church|37.76703|-122.42914|jklmn
 m|castro|Castro|37.76268|-122.43567|klm
 m|forest-hill|Forest Hill|37.74817|-122.45914|klm
 m|west-portal|West Portal|37.74095|-122.46531|klm
+m|chinatown-rose-pak|Chinatown-Rose Pak|37.7955|-122.4076|t
+m|union-square-market-st|Union Square/Market St|37.7867|-122.4063|t
+m|yerba-buena-moscone|Yerba Buena/Moscone|37.7834|-122.4017|t
+m|4th-brannan|4th & Brannan|37.7785|-122.3977|t
+m|chase-center|UCSF/Chase Center|37.7676|-122.3895|t
+m|sunnydale|Sunnydale|37.7115|-122.4044|t
+m|dolores-park|Dolores Park|37.7596|-122.4269|j
+m|24th-church|24th & Church|37.7517|-122.4275|j
+m|balboa-park-muni|Balboa Park|37.7216|-122.4475|jkm
+m|duboce-church|Duboce & Church|37.7695|-122.4294|n
+m|9th-irving|9th & Irving|37.7640|-122.4661|n
+m|ocean-beach|Ocean Beach|37.7603|-122.5091|n
+m|stonestown|Stonestown|37.7285|-122.4765|m
+m|sfsu|SF State|37.7224|-122.4754|m
+m|sf-zoo|SF Zoo|37.7347|-122.5028|l
 c|=sf-caltrain|San Francisco Caltrain|37.77639|-122.39498
 c|22nd-st|22nd St|37.7576|-122.39246
 c|bayshore|Bayshore|37.70954|-122.4016
-c|south-san-francisco|South SF|37.65589|-122.40505
+c|south-san-francisco|South San Francisco|37.65589|-122.40505
 c|san-bruno|San Bruno|37.63113|-122.41109
 c|millbrae|Millbrae Caltrain|37.59998|-122.38677
 c|burlingame|Burlingame|37.57972|-122.3455
 c|san-mateo|San Mateo|37.56814|-122.32399
+c|hayward-park|Hayward Park|37.55293|-122.30956
 c|hillsdale|Hillsdale|37.53771|-122.29729
 c|belmont|Belmont|37.52039|-122.27582
 c|san-carlos|San Carlos|37.50809|-122.26019
@@ -212,9 +229,11 @@ c|redwood-city|Redwood City|37.48578|-122.23175
 c|menlo-park|Menlo Park|37.45482|-122.18219
 c|palo-alto|Palo Alto|37.44333|-122.16472
 c|california-ave|California Ave|37.42882|-122.14107
+c|san-antonio|San Antonio|37.40727|-122.10712
 c|mountain-view|Mountain View|37.39455|-122.07605
 c|sunnyvale|Sunnyvale|37.3787|-122.0307
 c|lawrence|Lawrence|37.3706|-121.9975
 c|santa-clara|Santa Clara|37.3532|-121.9367
 c|san-jose-diridon|San Jose Diridon|37.32984|-121.90221
+c|tamien|Tamien|37.31173|-121.88394
 ''';

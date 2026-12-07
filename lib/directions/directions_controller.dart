@@ -62,6 +62,7 @@ class DirectionsController extends ValueNotifier<DirectionsState?> {
   final DateTime Function() _now;
   final routeOverlay = ValueNotifier<MapRouteOverlay?>(null);
   int _generation = 0;
+  final Map<DirectionsTravelMode, int> _modeSeq = {};
   bool _isDisposed = false;
   late final _cache = KeyedAsyncCache<DirectionsRoute>(
     ttl: const Duration(minutes: 2),
@@ -108,6 +109,8 @@ class DirectionsController extends ValueNotifier<DirectionsState?> {
   }
 
   Future<void> _fetch(DirectionsTravelMode m, DirectionsState s, int g) async {
+    final seq = (_modeSeq[m] ?? 0) + 1;
+    _modeSeq[m] = seq;
     DirectionsRequestState res;
     try {
       final r = await _cache.fetch(
@@ -127,9 +130,14 @@ class DirectionsController extends ValueNotifier<DirectionsState?> {
             : 'Could not load directions.',
       );
     }
-    if (_isDisposed || g != _generation || value == null) return;
+    if (_isDisposed ||
+        g != _generation ||
+        _modeSeq[m] != seq ||
+        value == null) {
+      return;
+    }
     value = value!.copyWith(requests: {...value!.requests, m: res});
-    _sync();
+    if (m == value!.selectedMode) _sync();
   }
 
   void _sync() {

@@ -9,8 +9,8 @@ String? transitRouteRequestFor(List<ItineraryStop> stops) {
   final scope = stops.length == 1
       ? 'Route me to this saved itinerary stop'
       : 'Route this saved itinerary in order';
-  return '$scope: $rows. Generate one recommended TransitJourney first, keep '
-      'the stop order, and include points of interest around the saved stops '
-      'or route corridor as Google-backed cards/lists and eligible Google Maps '
-      'POI markers.';
+  return '$scope: $rows. Render one TransitItinerary preserving the stop '
+      'order, and include points of interest around the saved stops or route '
+      'corridor as Google-backed cards/lists and eligible Google Maps POI '
+      'markers.';
 }

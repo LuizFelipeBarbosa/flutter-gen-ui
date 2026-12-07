@@ -144,6 +144,16 @@ void main() {
     expect(rt.weekdayDescriptions, hrs);
     expect(full.wheelchairAccessibleEntrance, isTrue);
     expect(rt.wheelchairAccessibleEntrance, isTrue);
+    expect(rt.latitude, full.latitude);
+    expect(rt.longitude, full.longitude);
+    expect(rt.openNow, full.openNow);
+    expect(rt.phoneNumber, full.phoneNumber);
+
+    final mapDisplay = PlaceResult.fromJson(
+      _obj('{"displayName":{"languageCode":"en"}}'),
+    );
+    expect(mapDisplay.displayName, 'Place');
+    expect(mapDisplay.id, 'place');
 
     final min = PlaceResult.fromJson(
       _obj('{"id":"p2","displayName":{"text":"Park"}}'),

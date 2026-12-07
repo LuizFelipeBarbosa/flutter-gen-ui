@@ -151,7 +151,7 @@ final CatalogItem transitAlertItem = _item(
   'TransitAlert',
   _memo(TransitAlertCard.fromJson),
   'Service status card for a transit line.',
-  '*line *status:good|minor|major detail updated',
+  '*line *status:good|minor|major detail updated lineColor lineLabel',
   '''
 [{"id":"root","component":"TransitAlert","line":"bart-yellow","status":"minor","detail":"About 10-minute delays while recovering."}]''',
 );

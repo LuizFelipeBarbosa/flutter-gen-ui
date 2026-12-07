@@ -182,6 +182,38 @@ void main() {
         expect(c.value.status, LocationSnapshotStatus.unavailable);
       },
     );
+
+    test(
+      'stream completion resets isTracking and refresh keeps prior fix',
+      () async {
+        late StreamController<Position> sc;
+        var shouldTimeout = false;
+        final c = UserLocationController(
+          gateway: FakeLocationGateway(
+            onStream: () => (sc = StreamController<Position>()).stream,
+            onGetCurrentPosition: () async {
+              if (shouldTimeout) throw TimeoutException('timed out');
+              return pos();
+            },
+          ),
+          now: testNow,
+        );
+        addTearDown(c.dispose);
+
+        await c.startTracking();
+        expect(c.isTracking, isTrue);
+        await sc.close();
+        await flush();
+        expect(c.isTracking, isFalse);
+
+        await c.refresh();
+        expect(c.value.status, LocationSnapshotStatus.available);
+
+        shouldTimeout = true;
+        await c.refresh();
+        expect(c.value.status, LocationSnapshotStatus.available);
+      },
+    );
   });
 }
 

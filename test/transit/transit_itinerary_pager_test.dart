@@ -5,6 +5,7 @@ import 'package:bayhop/transit/transit_itinerary_pager.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -37,7 +38,7 @@ void main() {
     await _sw(t);
     hasAll('Leg 2 of 3 | Coffee → Museum');
     expect(find.textContaining('No route. Do not fabricate'), findsOneWidget);
-    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.warning), findsOneWidget);
     eq(sels.length, 1);
     await _sw(t);
     hasAll('Leg 3 of 3 | Museum → Dinner');

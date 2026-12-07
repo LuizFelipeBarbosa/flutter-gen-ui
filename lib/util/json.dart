@@ -33,7 +33,7 @@ String trimmedString(Object? value, [String fallback = '']) =>
 
 int? strictNullableInteger(Object? value) => switch (value) {
   final int i => i,
-  final double d => d.round(),
+  final double d when d.isFinite => d.round(),
   final String s => int.tryParse(s),
   _ => null,
 };
@@ -41,7 +41,7 @@ int? strictNullableInteger(Object? value) => switch (value) {
 int integer(Object? value, {int fallback = 0}) =>
     strictNullableInteger(value) ?? fallback;
 
-int? nullableInteger(Object? value) => value == null ? null : integer(value);
+int? nullableInteger(Object? value) => strictNullableInteger(value);
 
 double? nullableDouble(Object? value) => switch (value) {
   final double d => d,

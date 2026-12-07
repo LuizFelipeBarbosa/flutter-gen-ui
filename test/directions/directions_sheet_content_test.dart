@@ -110,7 +110,7 @@ void main() {
     String? captured;
     await pump((l) => captured = l);
     expect(find.byKey(_k('ask-bayhop')), findsOneWidget);
-    expect(find.text('Ask BayHop'), findsOneWidget);
+    expect(find.text('Explore this place'), findsOneWidget);
     await _tap(t, 'ask-bayhop');
     expect(captured, 'Ferry Building');
 

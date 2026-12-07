@@ -6,6 +6,7 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
@@ -33,10 +34,23 @@ class ItineraryEditProposal extends StatelessWidget {
     final snap = ItineraryScope.maybeOf(context)?.value ?? const [];
     final ops = itineraryEditOperationsFromJson(operations);
     final res = applyItineraryEditOperations(snap, ops);
-    final ttl = Text('Suggested itinerary update', style: _T.display(size: 17));
-    const sp = BayHopAiSpark(size: 30, radius: 9);
-    final head = exRowC([sp, exE(ttl)], 10);
-    const ic = Icon(Icons.arrow_forward_rounded, size: 20, color: _C.aiPurple);
+    final ttl = Text('Proposed itinerary update', style: _T.display(size: 17));
+    final lead = Container(
+      width: 32,
+      height: 32,
+      decoration: bayHopSquircleDecoration(
+        color: _C.surfaceSubtle,
+        radius: 9,
+        borderColor: _C.hairline,
+      ),
+      child: exIc(PhosphorIconsRegular.arrowsLeftRight, 16, _C.ink),
+    );
+    final head = exRowC([lead, exE(ttl)], 10);
+    const ic = Icon(
+      PhosphorIconsRegular.arrowRight,
+      size: 18,
+      color: _C.muted,
+    );
     void apply() =>
         onAction('apply_itinerary_edits', {'operations': operations});
     const stale = ExploreNoteCard(
@@ -52,7 +66,7 @@ class ItineraryEditProposal extends StatelessWidget {
       head,
       Text(summary, style: _T.ink2),
       if (empty) stale else diff,
-      if (!empty) exBtn('Apply changes', Icons.check_rounded, apply),
+      if (!empty) exBtn('Apply changes', PhosphorIconsBold.check, apply),
     ];
     return bayHopCard(child: exCol(kids, 12));
   }
@@ -70,15 +84,16 @@ class ItineraryEditProposal extends StatelessWidget {
 
   Widget _row(int i, String title, int mode) {
     final (struck, hl) = (mode == 1, mode == 2);
-    final col = hl ? _C.aiPurple : (struck ? _C.muted : _C.ink2);
+    final col = hl ? _C.good : (struck ? _C.muted : _C.ink2);
     final st = exSt(12.5, col, hl ? .w700 : .w600, 1.25).copyWith(
       decoration: struck ? .lineThrough : null,
       decorationColor: _C.muted,
     );
-    final nSt = _T.mono(size: 10.5, color: hl ? _C.aiPurple : _C.faint);
+    final nSt = _T.mono(size: 10.5, color: hl ? _C.good : _C.faint);
     final t = exE(Text(title, style: st));
     final row = exRow([Text('${i + 1}', style: nSt), t], 6);
-    final bg = hl ? const Color(0x145A4BE0) : _C.chipBg;
-    return exW(exBox(row, bg, 10, p: exHv(7, 6)));
+    final bg = hl ? const Color(0x161F7A4C) : _C.surfaceSubtle;
+    final bd = hl ? const Color(0x331F7A4C) : _C.hairline;
+    return exW(exBox(row, bg, 10, p: exHv(8, 6), b: bd));
   }
 }

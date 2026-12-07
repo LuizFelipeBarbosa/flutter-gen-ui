@@ -126,5 +126,21 @@ void main() {
     ]) {
       expect(transit, contains(p));
     }
+    expect(
+      c.containsActionContext({
+        'title': 'Ferry Building',
+        'place': {'id': stop.placeId, 'displayName': 'Ferry Building'},
+      }),
+      isTrue,
+    );
+
+    final noOpMove = applyItineraryEditOperations(c.value, const [
+      ItineraryEditOperation(
+        op: 'move',
+        targetTitle: 'Ferry Building',
+        newIndex: 0,
+      ),
+    ]);
+    expect(noOpMove.appliedCount, 0);
   });
 }

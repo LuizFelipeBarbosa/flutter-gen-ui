@@ -38,7 +38,8 @@ class ItineraryStop {
       _fromMap(c, localId, false);
   factory ItineraryStop.fromJson(JsonObject j) =>
       _fromMap(j, _pick(j, ['localId', 'id']) ?? '', true);
-  static ItineraryStop _fromMap(JsonObject m, String id, bool strict) {
+  static ItineraryStop _fromMap(JsonObject raw, String id, bool strict) {
+    final m = !strict && raw['place'] is Map ? map(raw['place']) : raw;
     String? f(List<String> keys) => strict ? _s(m[keys.first]) : _pick(m, keys);
     final title = f(['title', 'displayName']) ?? (strict ? null : 'Stop');
     if (title == null || (strict && id.isEmpty)) {
@@ -275,7 +276,9 @@ ItineraryEditApplyResult applyItineraryEditOperations(
     if (i < 0) continue;
     switch ((op.op, op.newIndex, op.replacement)) {
       case ('move', final n?, _):
-        w.insert(n.clamp(0, w.length - 1), w.removeAt(i));
+        final target = n.clamp(0, w.length - 1);
+        if (target == i) continue;
+        w.insert(target, w.removeAt(i));
       case ('remove', _, _):
         if (w.removeAt(i).orig case final o?) rem.add(o);
       case ('replace', _, final r?) when r.title != null:

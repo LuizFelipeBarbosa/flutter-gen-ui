@@ -49,8 +49,8 @@ A2uiParseResult parseA2uiResponse(String response) {
         messages.add(A2uiMessage.fromJson(map));
       } on A2uiValidationException catch (error) {
         firstError ??= error;
-      } on Object {
-        emitText(jsonEncode(map));
+      } on Object catch (error) {
+        firstError ??= error;
       }
     }
   }
@@ -59,6 +59,8 @@ A2uiParseResult parseA2uiResponse(String response) {
   while (buffer.isNotEmpty) {
     final openMatch = _fenceOpen.firstMatch(buffer);
     if (openMatch != null) {
+      final openTag = buffer.substring(openMatch.start, openMatch.end);
+      final isJsonFence = openTag.toLowerCase().contains('json');
       final afterOpen = buffer.substring(openMatch.end);
       final lineClose = _fenceLineClose.firstMatch(afterOpen);
       final closeStart = lineClose?.start ?? afterOpen.indexOf('```');
@@ -70,13 +72,33 @@ A2uiParseResult parseA2uiResponse(String response) {
           openMatch.start,
           openMatch.end + closeEnd,
         );
+        final looksJson =
+            isJsonFence || inner.startsWith('{') || inner.startsWith('[');
         try {
           emitJson(jsonDecode(inner), fullFence);
-        } on FormatException {
-          emitText(fullFence);
+        } on FormatException catch (error) {
+          if (looksJson) {
+            firstError ??= error;
+          } else {
+            emitText(fullFence);
+          }
         }
         buffer = afterOpen.substring(closeEnd);
         continue;
+      }
+      final trimmedAfter = afterOpen.trim();
+      final looksJson =
+          isJsonFence ||
+          trimmedAfter.startsWith('{') ||
+          trimmedAfter.startsWith('[');
+      if (looksJson) {
+        emitText(buffer.substring(0, openMatch.start));
+        try {
+          emitJson(jsonDecode(trimmedAfter), buffer.substring(openMatch.start));
+        } on FormatException catch (error) {
+          firstError ??= error;
+        }
+        break;
       }
     }
 
@@ -98,6 +120,10 @@ A2uiParseResult parseA2uiResponse(String response) {
 
     final balancedEnd = _balancedJsonEnd(buffer);
     if (balancedEnd == null) {
+      if (_looksLikeA2uiJson(buffer)) {
+        firstError ??= const FormatException('Truncated A2UI JSON.');
+        break;
+      }
       if (buffer[0] == '[') {
         emitText('[');
         buffer = buffer.substring(1);
@@ -122,6 +148,12 @@ A2uiParseResult parseA2uiResponse(String response) {
     firstError: firstError,
   );
 }
+
+bool _looksLikeA2uiJson(String s) =>
+    s.contains('"createSurface"') ||
+    s.contains('"updateComponents"') ||
+    s.contains('"updateDataModel"') ||
+    s.contains('"version"');
 
 int? _balancedJsonEnd(String input) {
   final open = input[0];

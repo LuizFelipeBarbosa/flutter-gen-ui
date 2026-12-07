@@ -7,6 +7,7 @@ import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 Future<void> showCitySearchSheet(
   BuildContext context, {
@@ -65,7 +66,7 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
     _lastText = q;
     _debounce?.cancel();
     if (q.trim().isEmpty) return setState(() => _res = const <GeocodedCity>[]);
-    setState(() {});
+    setState(() => _res = true);
     _debounce = Timer(const Duration(milliseconds: 350), () => _search(q));
   }
 
@@ -80,11 +81,11 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
     }
   }
 
-  Future<void> _useMyLocation() async {
+  Future<void> _useMyLocation(BuildContext snackContext) async {
     final c = widget.location?.value.fix?.coordinate;
     if (c == null) {
       const m = 'Location unavailable — search for a city instead.';
-      ScaffoldMessenger.of(context)
+      ScaffoldMessenger.of(snackContext)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(content: Text(m)));
       return;
@@ -115,8 +116,20 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
   Widget _msg(String t) => Center(
     child: exPad(Text(t, textAlign: .center, style: BayHopText.muted), 18),
   );
-  Widget _tile(IconData i, Widget t, VoidCallback? f, {Widget? s, Widget? r}) =>
-      ListTile(leading: Icon(i), title: t, subtitle: s, trailing: r, onTap: f);
+  Widget _tile(
+    IconData i,
+    Widget t,
+    VoidCallback? f, {
+    Widget? s,
+    Widget? r,
+    Color? iconColor,
+  }) => ListTile(
+    leading: Icon(i, size: 19, color: iconColor ?? BayHopColors.ink2),
+    title: t,
+    subtitle: s,
+    trailing: r,
+    onTap: f,
+  );
   @override
   Widget build(BuildContext context) {
     final cc = widget.cityController;
@@ -126,20 +139,31 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
             label: Text('Exploring ${s.displayLabel}'),
             onDeleted: () => cc.value = null,
           );
-    const ic = Icon(Icons.search);
+    const ic = Icon(
+      PhosphorIconsRegular.magnifyingGlass,
+      size: 18,
+      color: BayHopColors.muted,
+    );
     const dec = InputDecoration(hintText: 'Search any city…', prefixIcon: ic);
     final f = TextField(controller: _ctrl, autofocus: true, decoration: dec);
-    final ttl = Text('Explore a city', style: BayHopText.display(size: 18));
+    final ttl = Text('Explore a city', style: BayHopText.display(size: 19));
     final chip = ValueListenableBuilder(valueListenable: cc, builder: bChip);
-    final hCol = exCol([const BayHopSheetHandle(), ttl, chip, f], 6);
-    final head = exPadE(exHv(16, 8), hCol);
+    final hCol = exCol([const BayHopSheetHandle(), ttl, chip, f], 8);
+    final head = exPadE(exHv(16, 10), hCol);
     final tr = _locLoading ? _spin(16) : null;
-    final tapL = _locLoading ? null : _useMyLocation;
     const lb = Text('Use my location');
-    final loc = _tile(Icons.near_me, lb, tapL, r: tr);
-    const dv = Divider(height: 1);
-    Widget body(BuildContext _, ScrollController sc) =>
-        exColS([head, loc, dv, exE(_results(sc))]);
+    const dv = Divider(height: 1, color: BayHopColors.hairline);
+    Widget body(BuildContext innerCtx, ScrollController sc) {
+      final loc = _tile(
+        PhosphorIconsRegular.crosshair,
+        lb,
+        _locLoading ? null : () => _useMyLocation(innerCtx),
+        r: tr,
+        iconColor: BayHopColors.teal,
+      );
+      return exColS([head, loc, dv, exE(_results(sc))]);
+    }
+
     const key = ValueKey('city-search-sheet');
     return BayHopModalSheetFrame(scaffoldKey: key, builder: body);
   }
@@ -151,7 +175,7 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
     if (q.isEmpty) return _msg('Search for a city to start exploring.');
     final list = _res as List<GeocodedCity>;
     if (list.isEmpty) return _msg('No cities found for "$q"');
-    final st = exSt(14, BayHopColors.ink, .w600);
+    final st = exSt(14.5, BayHopColors.ink, .w600);
     Widget row(GeocodedCity c) {
       final sub = [?c.admin1, ?c.country].join(', ');
       final city = SelectedCity(
@@ -163,9 +187,9 @@ class _CitySearchSheetState extends State<CitySearchSheet> {
         longitude: c.longitude,
         timezone: c.timezone,
       );
-      final s = sub.isEmpty ? null : Text(sub);
+      final s = sub.isEmpty ? null : Text(sub, style: BayHopText.muted);
       final t = Text(c.name, style: st);
-      return _tile(Icons.location_city, t, () => _pick(city), s: s);
+      return _tile(PhosphorIconsRegular.buildings, t, () => _pick(city), s: s);
     }
 
     const pad = EdgeInsets.fromLTRB(8, 4, 8, 12);

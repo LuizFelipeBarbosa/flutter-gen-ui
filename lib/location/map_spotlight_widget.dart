@@ -10,6 +10,7 @@ import 'package:bayhop/util/json.dart';
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 const String mapSpotlightPromptRules = '''
 MapSpotlight rules:
@@ -117,7 +118,10 @@ class _MapSpotlightState extends State<MapSpotlight>
     final pins = widget.pins;
     var resolved = List<PlaceResult?>.filled(pins.length, null);
     try {
-      final qs = {for (final p in pins) p.placeQuery}.toList();
+      final qs = {
+        for (final p in pins)
+          if (p.placeQuery.isNotEmpty) p.placeQuery,
+      }.toList();
       final hits = await Future.wait([
         for (final q in qs)
           placesClient
@@ -125,7 +129,9 @@ class _MapSpotlightState extends State<MapSpotlight>
               .then((r) => r.firstOrNull, onError: (_) => null),
       ]);
       final byQ = {for (var i = 0; i < qs.length; i++) qs[i]: hits[i]};
-      resolved = [for (final p in pins) byQ[p.placeQuery]];
+      resolved = [
+        for (final p in pins) p.placeQuery.isEmpty ? null : byQ[p.placeQuery],
+      ];
     } on Object catch (e) {
       debugPrint('MapSpotlight resolution failed: $e');
     }
@@ -175,36 +181,61 @@ class _MapSpotlightState extends State<MapSpotlight>
     padding: const .all(15),
     child: _col([
       _row([
-        _ic(Icons.assistant_navigation, 19, BayHopColors.aiPurple),
+        _ic(PhosphorIconsRegular.mapPinArea, 18, BayHopColors.accent),
         Expanded(child: Text(widget.title, style: BayHopText.bold15)),
       ], 8),
       if (_loading)
         _row([
-          _ic(Icons.location_searching, 17, BayHopColors.muted),
-          Text('Finding places on the map…', style: BayHopText.muted),
+          _ic(PhosphorIconsRegular.crosshair, 16, BayHopColors.muted),
+          Text('Locating stops on the map…', style: BayHopText.muted),
         ], 8)
       else
-        for (final (i, pin) in widget.pins.indexed)
-          _pin(pin, i, _resolved.contains(i)),
+        Column(
+          crossAxisAlignment: .stretch,
+          children: [
+            for (final (i, pin) in widget.pins.indexed) ...[
+              if (i > 0)
+                const Divider(
+                  height: 16,
+                  thickness: 1,
+                  color: BayHopColors.hairline,
+                ),
+              _pin(pin, i, _resolved.contains(i)),
+            ],
+          ],
+        ),
     ], 10),
   );
   Widget _pin(MapSpotlightPin pin, int i, bool ok) => KeyedSubtree(
     key: ValueKey('map-spotlight-pin-$i'),
     child: Opacity(
-      opacity: ok ? 1 : 0.5,
+      opacity: ok ? 1 : 0.55,
       child: _row(
         [
-          CircleAvatar(
-            radius: 12,
-            backgroundColor: BayHopColors.aiPurple.withValues(alpha: 0.12),
-            child: _ic(Icons.place_rounded, 17, BayHopColors.aiPurple),
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: ok ? BayHopColors.ink : BayHopColors.chipBg,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Center(
+              child: Text(
+                '${i + 1}',
+                style: BayHopText.mono(
+                  size: 11.5,
+                  weight: .w700,
+                  color: ok ? Colors.white : BayHopColors.muted,
+                ),
+              ),
+            ),
           ),
           Expanded(
             child: _col([
               Text(pin.label, style: BayHopText.bold),
               if (pin.subtitle case final sub?)
                 Text(sub, style: BayHopText.muted),
-              if (!ok) Text('not found on map', style: BayHopText.muted),
+              if (!ok) Text('Not found on map', style: BayHopText.faint),
               if (pin.confidence == 'estimated')
                 const BayHopConfidenceBadge(confidence: .estimated, pill: true),
             ], 3),

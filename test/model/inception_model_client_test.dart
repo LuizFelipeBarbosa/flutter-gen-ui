@@ -68,7 +68,7 @@ void main() {
 
     expect(await client.sendMessage('Say hello.').join(), 'Hello Mercury');
     expect(jsonDecode(body), {
-      'model': 'mercury-2',
+      'model': 'mercury-3',
       'messages': [
         {'role': 'system', 'content': 'System prompt'},
         {'role': 'user', 'content': 'Say hello.'},
@@ -188,6 +188,41 @@ void main() {
             (e) => e.message,
             'message',
             contains('upstream overloaded'),
+          ),
+        ),
+      );
+
+      final stringErr = makeClient(
+        MockClient(
+          (_) async => http.Response(
+            sse([
+              {'error': 'rate limited'},
+            ]),
+            200,
+          ),
+        ),
+      );
+      await expectLater(
+        stringErr.sendMessage('Hi'),
+        emitsError(
+          isA<InceptionApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('rate limited'),
+          ),
+        ),
+      );
+
+      final redirectErr = makeClient(
+        MockClient((_) async => http.Response('Redirected', 302)),
+      );
+      await expectLater(
+        redirectErr.sendMessage('Hi'),
+        emitsError(
+          isA<InceptionApiException>().having(
+            (e) => e.statusCode,
+            'status',
+            302,
           ),
         ),
       );

@@ -128,10 +128,23 @@ void main() {
     const p2 = LatLng(37.8, -122.3);
     final single = _pts(const [p1]);
     expect((single.bounds, single.center), (null, p1));
+    final colocated = _pts(const [p1, p1]);
+    expect((colocated.bounds, colocated.center), (null, p1));
     final multi = _pts(const [p1, p2]);
     expect((multi.bounds?.southwest, multi.bounds?.northeast), (p1, p2));
     expect(multi.center.latitude, closeTo(37.75, 1e-9));
     expect(multi.center.longitude, closeTo(-122.35, 1e-9));
+
+    final noAutoLoc = mapCameraTargetFor(
+      snapshot: _fix(),
+      placeMarkers: const [],
+      isFollowing: false,
+      lastConsumedFocusId: 0,
+      fallbackCenter: _bay,
+      allowLocationCenter: false,
+    );
+    expect(noAutoLoc.target.shouldAnimate, isFalse);
+    expect(noAutoLoc.target.signature, 'idle');
   });
 
   test('pins, circles, and MapPlaceOverlayController layers', () {

@@ -66,11 +66,14 @@ class ExploreModeController extends ChangeNotifier {
   bool _disposed = false;
   bool _active = false;
   bool _restoring = false;
+  bool _resetting = false;
+  bool _dismissedPlainText = false;
 
   ValueListenable<GenUiSessionState> get state => session.conversationState;
   ExploreSurfaceSnapshot? get selectedSnapshot =>
       _index < 0 ? null : _history[_index];
   bool get canGoBack => _index > 0;
+  bool get showPlainText => !_dismissedPlainText;
   String get latestRequest => _latestRequest;
   bool get isActive => _active;
   String? get _cityKey => exploreContext?.cityController.value?.cityKey;
@@ -92,6 +95,8 @@ class ExploreModeController extends ChangeNotifier {
   void sendMessage(String text) {
     final req = text.trim();
     if (req.isEmpty) return;
+    _cancelPendingRestore();
+    _dismissedPlainText = false;
     _autoOverviewKey = _overviewKey;
     if (_index >= 0) _dropForward();
     _latestRequest = req;
@@ -102,9 +107,37 @@ class ExploreModeController extends ChangeNotifier {
 
   void goBack() {
     if (_index <= 0) return;
+    _dismissedPlainText = true;
     _index--;
     _clearOverlays();
     notifyListeners();
+  }
+
+  void _cancelPendingRestore() {
+    if (_restore == null && _timer == null) return;
+    _gen++;
+    _restore = null;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _handleSnapshotUiEvent(UiEvent e) {
+    if (e is UserActionEvent) {
+      _cancelPendingRestore();
+      _dismissedPlainText = false;
+      if (_index >= 0) _dropForward();
+      final ctx = e.context;
+      for (final k in const ['query', 'instruction', 'title', 'displayName']) {
+        final v = ctx[k];
+        if (v is String && v.trim().isNotEmpty) {
+          _latestRequest = v.trim();
+          break;
+        }
+      }
+      _clearOverlays();
+      notifyListeners();
+    }
+    session.handleUiEvent(e);
   }
 
   @override
@@ -163,6 +196,8 @@ class ExploreModeController extends ChangeNotifier {
       return;
     }
     _restore = null;
+    _resetting = true;
+    _dismissedPlainText = false;
     _latestRequest = '';
     _autoOverviewKey = null;
     _clearOverlays();
@@ -172,6 +207,7 @@ class ExploreModeController extends ChangeNotifier {
     unawaited(
       session.resetConversation().then((_) {
         if (_disposed || gen != _gen) return;
+        _resetting = false;
         _dropForward(-1);
         notifyListeners();
         if (_active) sendMessage(_overviewPrompt());
@@ -224,9 +260,11 @@ class ExploreModeController extends ChangeNotifier {
   }
 
   void _syncHistory() {
-    if (_disposed) return;
+    if (_disposed || _resetting) return;
     final s = session.conversationState.value;
-    if (s.isWaiting || s.surfaces.isEmpty) return;
+    if (s.isWaiting) return;
+    if (s.error != null || s.latestText.trim().isNotEmpty) return;
+    if (s.surfaces.isEmpty) return;
     final live = session.contextFor(s.surfaces.last);
     final def = live.definition.value;
     if (def == null || !def.components.containsKey('root')) return;
@@ -292,7 +330,7 @@ class ExploreSurfaceSnapshot implements SurfaceContext {
   ValueListenable<SurfaceDefinition?> get definition => _def;
   SurfaceContext get surfaceContext => this;
   @override
-  void handleUiEvent(UiEvent e) => _owner.session.handleUiEvent(e);
+  void handleUiEvent(UiEvent e) => _owner._handleSnapshotUiEvent(e);
   @override
   void reportError(Object e, StackTrace? st) => _live.reportError(e, st);
   void dispose() => _def.dispose();

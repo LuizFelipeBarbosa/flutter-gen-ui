@@ -153,5 +153,32 @@ void main() {
     expect(lineFor(regionalRailLineId).label, 'Rail');
     expect(lineFor(regionalFerryLineId).label, 'Ferry');
     expect(lineFor(regionalTransitLineId).label, 'Line');
+    expect(
+      transitLineIdFor(
+        {
+          'name': 'Antioch - SFIA/Millbrae',
+          'nameShort': 'YL-S',
+          'color': '#FFFF33',
+          'agencies': [
+            {'name': 'Bay Area Rapid Transit'},
+          ],
+        },
+        {'type': 'SUBWAY'},
+      ),
+      'bart-yellow',
+    );
+    expect(
+      transitLineIdFor(
+        {
+          'name': 'T Third',
+          'nameShort': 'T',
+          'agencies': [
+            {'name': 'San Francisco Municipal Transportation Agency'},
+          ],
+        },
+        {'type': 'TRAM'},
+      ),
+      'muni-t',
+    );
   });
 }

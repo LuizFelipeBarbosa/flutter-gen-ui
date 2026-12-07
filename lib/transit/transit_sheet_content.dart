@@ -18,6 +18,7 @@ import 'package:bayhop/util/json.dart' as ju;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
@@ -51,23 +52,35 @@ class TransitSheetContent extends StatelessWidget {
       onSuggestion: onSuggestion,
     );
     final ru = c.routePreviewUnavailable;
-    final l = Listenable.merge([c.state, c.journeyWatch, ru]);
+    final l = Listenable.merge([c.state, c.isPlanning, c.journeyWatch, ru]);
     final body = ListenableBuilder(
       listenable: l,
       builder: (_, _) {
         final p = ru.value ? _previewBanner() : null;
         final k = [near, ?_watchBanner(), ?p, _resultArea(c.state.value)];
-        return exPadE(.fromLTRB(s, 6, s, b), exColS(k, 10));
+        return exPadE(.fromLTRB(s, 6, s, b), exColS(k, 12));
       },
     );
     return JourneyWatchScope(controller: c.journeyWatch, child: body);
   }
 
   Widget _previewBanner() {
-    const ic = Icon(Icons.map_outlined, size: 16, color: _C.muted);
+    const ic = Icon(
+      PhosphorIconsRegular.mapTrifold,
+      size: 16,
+      color: _C.muted,
+    );
     const m = 'Route preview unavailable for this trip';
     final r = exRowC([ic, exE(Text(m, style: _T.muted))], 8);
-    return exBox(r, _C.chipBg, 12, p: exHv(12, 9));
+    return Container(
+      padding: exHv(12, 9),
+      decoration: bayHopSquircleDecoration(
+        color: _C.surfaceSubtle,
+        radius: 12,
+        borderColor: _C.hairline,
+      ),
+      child: r,
+    );
   }
 
   Widget? _watchBanner() {
@@ -81,20 +94,30 @@ class TransitSheetContent extends StatelessWidget {
     final msg = ws.status == .delayed
         ? '$pre now leaves in ~$est min (+$d min)'
         : '$pre no longer appears on the live board';
-    final ic = exIc(Icons.notifications_active_outlined, 17, _C.aiBlue);
-    final txt = exE(Text(msg, style: _T.body(size: 12.5, height: 1.3)));
+    final ic = exIc(PhosphorIconsBold.bellRinging, 17, _C.accent);
+    final txt = exE(Text(msg, style: _T.body(size: 13, height: 1.35)));
     final dis = TextButton(onPressed: w.dismiss, child: const Text('Dismiss'));
     final rep = TextButton(onPressed: w.replan, child: const Text('Replan'));
-    final row = exRow([ic, txt], 8);
+    final row = exRow([ic, txt], 9);
     final btns = Row(mainAxisAlignment: .end, children: [dis, rep]);
-    const p = EdgeInsets.fromLTRB(12, 10, 8, 8);
-    return exBox(exColS([row, btns]), _C.chipBg, 14, p: p);
+    const p = EdgeInsets.fromLTRB(13, 11, 8, 6);
+    return Container(
+      padding: p,
+      decoration: bayHopSquircleDecoration(
+        color: _C.warnSurface,
+        radius: 14,
+        borderColor: const Color(0xFFE7D3AA),
+      ),
+      child: exColS([row, btns]),
+    );
   }
 
   Widget _resultArea(GenUiSessionState st) {
     final (c, s) = (controller, controller.session);
     final lr = s.liveResponse;
-    if (st.isWaiting) return TransitGeneratingResult(liveResponse: lr);
+    if (st.isWaiting || c.isPlanning.value) {
+      return TransitGeneratingResult(liveResponse: lr);
+    }
     final del = TransitActionDelegate(
       onOpenExplore: onOpenExplore,
       onSuggestion: onSuggestion,
@@ -106,6 +129,7 @@ class TransitSheetContent extends StatelessWidget {
         ? null
         : TransitRouteSelectionScope(
             onRouteSelected: c.handleRouteSelected,
+            onRouteCleared: c.clearRouteOverlay,
             child: Surface(
               surfaceContext: s.contextFor(id),
               actionDelegate: del,
@@ -220,27 +244,32 @@ class TransitNearbyRow extends StatelessWidget {
     builder: (_, snap, _) {
       final (title, s) = _nearbyCopy(snap);
       final near = snap.nearestStop;
-      const spin = CircularProgressIndicator(strokeWidth: 2.2);
+      const spin = CircularProgressIndicator(strokeWidth: 2);
       final lead = snap.hasLocation
-          ? const BayHopLiveDot(size: 9)
-          : exIc(Icons.my_location_rounded, 17, _C.aiBlue);
+          ? const BayHopLiveDot(size: 8.5)
+          : exIc(PhosphorIconsRegular.crosshair, 17, _C.teal);
       final trail = snap.status == .locating
-          ? const SizedBox.square(dimension: 18, child: spin)
-          : exIc(Icons.chevron_right_rounded, 22, _C.faint);
-      final s1 = TextSpan(text: title, style: _T.bold.copyWith(fontSize: 13));
-      final s2 = TextSpan(text: ' · $s', style: _T.ink2.copyWith(fontSize: 13));
+          ? const SizedBox.square(dimension: 17, child: spin)
+          : exIc(PhosphorIconsRegular.caretRight, 16, _C.faint);
+      final s1 = TextSpan(text: title, style: _T.bold.copyWith(fontSize: 13.5));
+      final s2 = TextSpan(
+        text: ' · $s',
+        style: _T.muted.copyWith(fontSize: 13),
+      );
       final sp = TextSpan(children: [s1, s2]);
       final txt = Text.rich(sp, maxLines: 1, overflow: .ellipsis);
       final q = near != null ? 'Next departures from ${near.stop.name}' : _qDep;
       void tap() => snap.hasLocation
           ? onSuggestion(q)
           : unawaited(locationController.refresh());
-      final body = exPadE(exHv(13, 11), exRowC([lead, exE(txt), trail], 11));
-      return Material(
-        color: const Color(0x1476808A),
-        borderRadius: .circular(15),
-        clipBehavior: .antiAlias,
-        child: InkWell(onTap: tap, child: body),
+      final body = exPadE(exHv(13, 11), exRowC([lead, exE(txt), trail], 10));
+      return Container(
+        decoration: bayHopSquircleDecoration(
+          color: _C.surface,
+          radius: 14,
+          borderColor: _C.hairline,
+        ),
+        child: exTap(body, tap, 14),
       );
     },
   );
@@ -281,11 +310,12 @@ const _qReach =
 const _qStat =
     'Are there any transit delays or disruptions near my current '
     'location right now?';
-const List<(IconData, Color, Color)> _themes = [
-  (Icons.departure_board_rounded, Color(0x1F0091D2), _C.aiBlue),
-  (Icons.alt_route_rounded, Color(0x1FED1C24), _C.red),
-  (Icons.warning_amber_rounded, Color(0x24E8920B), _C.warn),
-  (Icons.bookmark_added_rounded, Color(0x22A855F7), _C.aiPurple),
+
+const List<(IconData, Color)> _themes = [
+  (PhosphorIconsRegular.clockCountdown, _C.ink),
+  (PhosphorIconsRegular.path, _C.ink),
+  (PhosphorIconsRegular.warningCircle, _C.warnText),
+  (PhosphorIconsFill.bookmarkSimple, _C.accent),
 ];
 
 _Act _a(int i, String k, String t, String s, [String? q]) => _Act(
@@ -294,8 +324,8 @@ _Act _a(int i, String k, String t, String s, [String? q]) => _Act(
   subtitle: s,
   query: q ?? t,
   icon: _themes[i].$1,
-  tint: _themes[i].$2,
-  iconColor: _themes[i].$3,
+  tint: _C.surfaceSubtle,
+  iconColor: _themes[i].$2,
 );
 
 List<_Act> _buildIdleActions(
@@ -374,13 +404,20 @@ class TransitIdleResult extends StatelessWidget {
   final ValueChanged<TransitIdleAction> onAction;
   @override
   Widget build(BuildContext context) => exCol([
-    Text('TRY ASKING', style: _T.label),
-    for (final a in content.actions)
-      TransitIdleActionTile(
-        key: ValueKey('idle-action-${a.actionKey}'),
-        action: a,
-        onTap: () => onAction(a),
-      ),
+    Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Text('QUICK ROUTES', style: _T.label),
+    ),
+    bayHopGroupedList(
+      children: [
+        for (final a in content.actions)
+          TransitIdleActionTile(
+            key: ValueKey('idle-action-${a.actionKey}'),
+            action: a,
+            onTap: () => onAction(a),
+          ),
+      ],
+    ),
   ], 8);
 }
 
@@ -394,7 +431,7 @@ class TransitGeneratingResult extends StatelessWidget {
       widthFactor: f,
       child: BayHopSkeletonBar(width: .infinity, height: h, radius: r),
     );
-    final b = [bar(0.34, 13), bar(0.6, 42, 11), bar(1, 9, 5), bar(0.78, 9, 5)];
+    final b = [bar(0.32, 12), bar(0.55, 38, 10), bar(1, 9, 5), bar(0.76, 9, 5)];
     final card = bayHopCard(child: exCol(b, 12));
     return GenerationProgress(liveResponse: liveResponse, child: card);
   }
@@ -410,11 +447,14 @@ class TransitIdleActionTile extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final box = BayHopResponsive.actionIconBoxFor(context);
-    final ic = exIc(action.icon, 18, action.iconColor);
-    final lead = exSq(box, exBox(ic, action.tint, 11), 11);
+    final ic = exIc(action.icon, 19, action.iconColor);
     final ttl = exTxt(action.title, exSt(14.5, _C.ink, .w600));
-    final mid = exCol([ttl, exTxt(action.subtitle, _T.muted)]);
-    return exTap(exPad(exRowC([lead, exE(mid)], 12), 11), onTap, 15);
+    final mid = exCol([ttl, exTxt(action.subtitle, _T.muted)], 1);
+    final chev = exIc(PhosphorIconsRegular.caretRight, 15, _C.faint);
+    return exTap(
+      exPadE(exHv(14, 12), exRowC([ic, exE(mid), chev], 12)),
+      onTap,
+      12,
+    );
   }
 }

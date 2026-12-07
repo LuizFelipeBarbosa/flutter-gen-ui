@@ -24,7 +24,7 @@ MapRouteOverlay buildDirectionsRouteOverlay(
     DirectionsTravelMode.drive => [
       MapRouteSegment(
         points: route.overviewPoints,
-        color: BayHopColors.aiBlue,
+        color: BayHopColors.teal,
         label: 'Drive',
       ),
     ],
@@ -61,7 +61,7 @@ MapRouteOverlay buildDirectionsRouteOverlay(
         coordinate: destination.coordinate,
         label: destination.label,
         kind: MapRouteMarkerKind.destination,
-        color: BayHopColors.aiBlue,
+        color: BayHopColors.accent,
       ),
     ],
   );

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/model/model_client.dart';
+import 'package:bayhop/model/streaming_http_client.dart';
 import 'package:bayhop/util/http_json.dart';
 import 'package:bayhop/util/json.dart';
 import 'package:flutter/foundation.dart';
@@ -38,7 +39,7 @@ class InceptionModelClient extends ModelClient {
     this._idleTimeout,
     this.historyWindowMaxMessages = 12,
   }) : assert(historyWindowMaxMessages > 0, 'Must be positive'),
-       _http = httpClient ?? http.Client(),
+       _http = httpClient ?? createStreamingHttpClient(),
        _ownsHttp = httpClient == null;
 
   final String? _apiKey;
@@ -84,7 +85,7 @@ class InceptionModelClient extends ModelClient {
         'Content-Type': 'application/json',
       })
       ..body = jsonEncode({
-        'model': _model ?? (_envModel.isEmpty ? 'mercury-2' : _envModel),
+        'model': _model ?? (_envModel.isEmpty ? 'mercury-3' : _envModel),
         'messages': msgs,
         'max_tokens': _maxTokens ?? parseMaxTokens(_envMaxTok),
         'reasoning_effort': ?effort?.value,
@@ -97,12 +98,15 @@ class InceptionModelClient extends ModelClient {
           c,
           onTimeout: () => throw _to('No response from Inception within', c),
         );
-    if (res.statusCode >= 400) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
       final b = await res.stream.bytesToString().timeout(
         id,
         onTimeout: () => '',
       );
-      final msg = nullableString(map(_decodeMap(b)?['error'])['message']);
+      final rawErr = _decodeMap(b)?['error'];
+      final msg = rawErr is Map
+          ? nullableString(map(rawErr)['message'])
+          : nullableString(rawErr);
       throw InceptionApiException(
         statusCode: res.statusCode,
         message: msg ?? (b.isEmpty ? 'Inception API request failed.' : b),
@@ -142,6 +146,12 @@ class InceptionModelClient extends ModelClient {
       throw InceptionApiException(
         statusCode: integer(e['code'], fallback: 500),
         message: string(e['message'], 'Inception stream error.'),
+        body: data,
+      );
+    } else if (d['error'] case final String errText when errText.isNotEmpty) {
+      throw InceptionApiException(
+        statusCode: 500,
+        message: errText,
         body: data,
       );
     }

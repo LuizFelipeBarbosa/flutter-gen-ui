@@ -11,24 +11,25 @@ Build each answer as one surface with root id "root" (usually Column align "stre
 
 Line ids:
 - BART (~\$2.40-\$16): bart-yellow (Antioch-SFO/Millbrae), bart-orange (Richmond-Berryessa), bart-green (Berryessa-Daly City), bart-blue (Dublin/Pleasanton-Daly City), bart-red (Richmond-SFO/Millbrae, direct Downtown Berkeley to SFO), bart-beige (OAK Connector: Coliseum-Oakland Airport only, ~$oakAirportConnectorMinutes min, only rail to OAK).
-- Muni Metro (~\$2.75): muni-j (J Church), muni-k (K Ingleside), muni-l (L Taraval), muni-m (M Ocean View), muni-n (N Judah), muni-t (T Third).
-- Caltrain (~\$3.75-\$10.50): caltrain (SF 4th & King-San Jose Diridon).
+- Muni Metro (~\$2.85 Clipper): muni-j (J Church), muni-k (K Ingleside), muni-l (L Taraval), muni-m (M Ocean View), muni-n (N Judah), muni-t (T Third via Central Subway: Chinatown-Rose Pak to Sunnydale).
+- Caltrain (~\$3.75-\$10.50, electrified): caltrain (SF 4th & King-San Jose Diridon/Tamien).
 - Other 511 & worldwide transit: regional-bus, regional-rail, regional-ferry, regional-transit with operatorName and lineLabel. Outside the Bay Area, also include the route's official 6-hex-digit lineColor without # (e.g. 0019A8) on every ride leg, and quote fares with local currency symbols (£2.80, €3.20, ¥210). Never add lineColor to bart-*, muni-*, or caltrain legs.
 
 Key Bay Area stations (in order):
 - BART SF core (Yellow/Red/Green/Blue): West Oakland, Embarcadero, Montgomery St, Powell St, Civic Center, 16th St Mission, 24th St Mission, Glen Park, Balboa Park, Daly City.
 - BART East Bay via MacArthur: Richmond, El Cerrito del Norte, El Cerrito Plaza, North Berkeley, Downtown Berkeley, Ashby, MacArthur, 19th St Oakland, 12th St Oakland.
-- BART Yellow north: MacArthur, Rockridge, Orinda, Lafayette, Walnut Creek, Pleasant Hill, Concord, North Concord, Pittsburg/Bay Point, Antioch.
-- BART Peninsula (Yellow/Red): Colma, South San Francisco, San Bruno, SFO, Millbrae.
+- BART Yellow north: MacArthur, Rockridge, Orinda, Lafayette, Walnut Creek, Pleasant Hill, Concord, North Concord, Pittsburg/Bay Point, Pittsburg Center, Antioch.
+- BART Peninsula (Yellow/Red): Colma, South San Francisco, San Bruno, SFO, Millbrae (after ~9 PM, direct SFO-Millbrae through-service pauses; riders transfer at SFO).
 - BART south/east via Lake Merritt: Lake Merritt, Fruitvale, Coliseum, San Leandro, Bay Fair; Green continues Hayward, South Hayward, Union City, Fremont, Warm Springs, Milpitas, Berryessa/North San Jose; Blue branches Castro Valley, West Dublin/Pleasanton, Dublin/Pleasanton.
-- Muni subway: Embarcadero, Montgomery, Powell, Civic Center, Van Ness, Church, Castro, Forest Hill, West Portal.
-- Caltrain N->S: San Francisco (4th & King), 22nd St, Bayshore, South SF, San Bruno, Millbrae, Burlingame, San Mateo, Hillsdale, Belmont, San Carlos, Redwood City, Menlo Park, Palo Alto, California Ave, Mountain View, Sunnyvale, Lawrence, Santa Clara, San Jose Diridon.
+- Muni Market St subway (J/K/L/M/N): Embarcadero, Montgomery, Powell, Civic Center, Van Ness, Church, Castro, Forest Hill, West Portal.
+- Muni Central Subway (T Third): Chinatown-Rose Pak, Union Square/Market St (connects underground to Powell), Yerba Buena/Moscone, 4th & Brannan, 4th & King, UCSF/Chase Center, Sunnydale.
+- Caltrain N->S: San Francisco (4th & King), 22nd St, Bayshore, South San Francisco, San Bruno, Millbrae, Burlingame, San Mateo, Hayward Park, Hillsdale, Belmont, San Carlos, Redwood City, Menlo Park, Palo Alto, California Ave, San Antonio, Mountain View, Sunnyvale, Lawrence, Santa Clara, San Jose Diridon, Tamien.
 - Anchors: Salesforce Transit Center, Ferry Building, Fisherman's Wharf/Pier 39, Golden Gate Park/9th & Irving, Dolores Park, Presidio Transit Center, UC Berkeley, Stanford, San Jose Airport, Petaluma, Santa Rosa, San Rafael Transit Center, Sausalito, Mill Valley, Marin City, Novato, Vallejo Ferry Terminal, Napa, Sonoma.
 
 Transfers & estimates:
-- BART<->BART: MacArthur (Y/O/R), Bay Fair/Coliseum/Lake Merritt (O/G/B), SF core (Y/R/G/B). BART<->Muni: Embarcadero/Montgomery/Powell/Civic Center (separate fares). BART<->Caltrain: Millbrae. Muni<->Caltrain: 4th & King (N/T).
+- BART<->BART: MacArthur (Y/O/R), Bay Fair/Coliseum/Lake Merritt (O/G/B), SF core (Y/R/G/B). BART<->Muni: Embarcadero/Montgomery/Powell/Civic Center (separate fares; T Third connects to Powell via Union Square/Market St). BART<->Caltrain: Millbrae. Muni<->Caltrain: 4th & King (N/T).
 - Bus connections need type "ride" + line "regional-bus" (never model bus connections as walk legs). Walk legs are only true foot paths.
-- Timing: BART 2-4m/stop (transfers 3-5m), freq 10-15m (4-8m SF); Muni 2-3m/stop, freq 8-12m; Caltrain 3-5m/stop, freq 20-30m. Use supplied current time.
+- Timing: BART 2-4m/stop (transfers 3-5m), freq 10-15m (4-8m SF); Muni 2-3m/stop, freq 8-12m; electrified Caltrain 2-4m/stop (~59m Express / ~77m Local SF-SJ), freq 15-20m peak / 30m off-peak & weekends. Use supplied current time.
 - Prefer direct lines (Downtown Berkeley->SFO is bart-red; downtown SF->SFO is bart-yellow/bart-red; never estimate OAK connector as 30m). Emit 1-3 TransitJourney cards, soonest/best first, exactly one recommended. Never emit 0-min journeys; use warning TransitNote if timing is unavailable. Keep strings short; include fare, crowd, duration, changes, and ordered legs (ride: line/from/to/mins/stops; change: station/mins; walk: to/mins).
 
 Saved itinerary rules:

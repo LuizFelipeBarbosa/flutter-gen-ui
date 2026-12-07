@@ -91,16 +91,24 @@ class OpenMeteoForecastClient
       formatMessage: 'Open-Meteo returned invalid JSON',
       networkPrefix: 'Open-Meteo request failed',
     );
+    if (decoded is! Map) {
+      throw const WeatherException('Open-Meteo returned an unexpected payload');
+    }
     final data = json_util.map(decoded);
     final current = json_util.map(data['current']);
+    final temp = json_util.nullableDouble(current['temperature_2m']);
+    final code = json_util.strictNullableInteger(current['weather_code']);
+    final tz = json_util.nullableTrimmedString(data['timezone']);
+    final offset = json_util.strictNullableInteger(data['utc_offset_seconds']);
+    if (temp == null && code == null && tz == null && offset == null) {
+      throw const WeatherException('Open-Meteo returned an empty forecast');
+    }
     return WeatherSnapshot(
       fetchedAt: _now(),
-      temperatureC: json_util.nullableDouble(current['temperature_2m']),
-      weatherCode: json_util.strictNullableInteger(current['weather_code']),
-      timezone: json_util.nullableTrimmedString(data['timezone']),
-      utcOffsetSeconds: json_util.strictNullableInteger(
-        data['utc_offset_seconds'],
-      ),
+      temperatureC: temp,
+      weatherCode: code,
+      timezone: tz,
+      utcOffsetSeconds: offset,
     );
   }
 }

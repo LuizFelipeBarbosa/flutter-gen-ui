@@ -35,7 +35,7 @@ class MapFocusScope extends InheritedWidget {
   final MapFocusController controller;
 
   static MapFocusController? maybeOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<MapFocusScope>()?.controller;
+      context.dependOnInheritedWidgetOfExactType<MapFocusScope>()?.controller;
 
   @override
   bool updateShouldNotify(MapFocusScope oldWidget) =>

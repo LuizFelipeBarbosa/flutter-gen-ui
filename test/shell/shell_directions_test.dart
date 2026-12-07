@@ -97,6 +97,18 @@ void main() {
       expect(find.byType(DirectionsSheetContent), findsNothing);
       // Regression: _openExplore must fire 1 LLM turn (no extra auto-overview).
       expect(h.exploreModel.promptLog, hasLength(1));
+
+      // Regression: searching in the floating bar while Directions is open
+      // must close Directions so results aren't trapped behind it.
+      await openDirections();
+      expect(find.byType(DirectionsSheetContent), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('shell-search-field')),
+        'Coffee in Mission',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(find.byType(DirectionsSheetContent), findsNothing);
     },
   );
 }

@@ -17,21 +17,43 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
 typedef _S = ExploreStarterSuggestion;
 
 const List<ExploreStarterSuggestion> exploreStarterSuggestions = [
-  _S(title: 'Surprise me with a transit-friendly mini adventure'),
-  _S(title: 'Build a rainy-day indoor route'),
-  _S(title: 'Plan a food crawl along one transit line'),
-  _S(title: 'Make me a transit game for today'),
+  _S(
+    title: 'Half-day neighborhood loop by transit',
+    subtitle: '2–3 stops along one line',
+  ),
+  _S(
+    title: 'Rainy-day indoor route',
+    subtitle: 'Bookshops, cafes, and galleries',
+    icon: PhosphorIconsRegular.cloudRain,
+  ),
+  _S(
+    title: 'Food crawl along a single line',
+    subtitle: 'Easy hops between great bites',
+    icon: PhosphorIconsRegular.forkKnife,
+  ),
+  _S(
+    title: 'Play a transit city challenge',
+    subtitle: 'Checkpoints, bingo, or mystery stop',
+    icon: PhosphorIconsRegular.ticket,
+  ),
 ];
 
 class ExploreStarterSuggestion {
-  const ExploreStarterSuggestion({required this.title});
+  const ExploreStarterSuggestion({
+    required this.title,
+    this.subtitle = '',
+    this.icon = PhosphorIconsRegular.compass,
+  });
   final String title;
+  final String subtitle;
+  final IconData icon;
 }
 
 class ExploreSheetContent extends StatelessWidget {
@@ -88,32 +110,43 @@ class ExploreSheetContent extends StatelessWidget {
     final city = cityListenable?.value?.name ?? 'Choose city';
     final lead = <Widget>[
       if (controller.canGoBack)
-        IconButton.filledTonal(
+        IconButton(
           tooltip: 'Back',
           onPressed: controller.goBack,
-          icon: const Icon(Icons.arrow_back_rounded),
+          style: IconButton.styleFrom(
+            backgroundColor: _C.surface,
+            foregroundColor: _C.ink,
+            side: const BorderSide(color: _C.hairline),
+          ),
+          visualDensity: .compact,
+          icon: const Icon(PhosphorIconsRegular.arrowLeft, size: 17),
         ),
       if (onEditCity != null)
         ActionChip(
           key: const ValueKey('explore-city-pill'),
-          avatar: exIc(Icons.location_city_rounded, 16, _C.aiBlue),
+          avatar: exIc(PhosphorIconsRegular.mapPin, 15, _C.teal),
           label: Text(city),
-          labelStyle: exSt(13, _C.aiBlue, .w700),
-          side: const BorderSide(color: Color(0x330091D2)),
-          backgroundColor: const Color(0x140091D2),
+          labelStyle: exSt(13, _C.teal, .w700),
+          side: const BorderSide(color: Color(0x330E5E63)),
+          backgroundColor: _C.tealSoft,
           visualDensity: .compact,
           onPressed: onEditCity,
         ),
       if (onEditPreferences != null)
-        IconButton.filledTonal(
+        IconButton(
           key: const ValueKey('explore-tune-button'),
-          tooltip: 'Tune Explore',
+          tooltip: 'Preferences',
           onPressed: onEditPreferences,
+          style: IconButton.styleFrom(
+            backgroundColor: _C.surface,
+            foregroundColor: _C.ink,
+            side: const BorderSide(color: _C.hairline),
+          ),
           visualDensity: .compact,
-          icon: exIc(Icons.tune_rounded),
+          icon: exIc(PhosphorIconsRegular.slidersHorizontal, 17, _C.ink),
         ),
     ];
-    return exStrip(42, 9 + lead.length, (_, i) {
+    return exStrip(40, 9 + lead.length, (_, i) {
       if (i < lead.length) return lead[i];
       final k = i - lead.length + 9;
       final (l, p) = _chips[k];
@@ -124,30 +157,53 @@ class ExploreSheetContent extends StatelessWidget {
   Widget _body(GenUiSessionState st, ActionDelegate del) {
     final r = controller.session.retryLast;
     if (st.isWaiting) {
-      const b = BayHopSkeletonBar(width: .infinity, height: 68, radius: 15);
-      const t = BayHopSkeletonBar(width: 180, height: 16);
+      const b = BayHopSkeletonBar(width: .infinity, height: 64, radius: 12);
+      const t = BayHopSkeletonBar(width: 170, height: 15);
       const g = SizedBox(height: 6);
       final sk = bayHopCard(child: exCol(const [t, g, b, b], 10));
       final lr = controller.session.liveResponse;
-      return GenerationProgress(liveResponse: lr, child: sk);
+      return GenerationProgress(liveResponse: lr, explore: true, child: sk);
     }
     final res = _result(st, del);
     if (st.error case final e?) {
       final c = GenUiErrorCard(error: e, latestText: st.latestText, onRetry: r);
       return exColS([c, ?res], 12);
     }
-    if (st.latestText.trim().isNotEmpty) {
+    if (st.latestText.trim().isNotEmpty && controller.showPlainText) {
       return GenUiPlainAnswerCard(text: st.latestText, onShowAsCards: r);
     }
     if (res != null) {
       final dg = GenUiDegradedBanner(onRegenerate: r);
       return st.isDegraded ? exColS([dg, res], 12) : res;
     }
-    void tap(String _, JsonMap c) => onSend('${c['query']}');
     return exCol([
-      Text('TRY EXPLORING', style: _T.label),
-      for (final _S(title: t) in exploreStarterSuggestions)
-        ExplorerOptionCard(title: t, query: t, badge: 'Start', onAction: tap),
+      Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: Text('EXPLORE IDEAS', style: _T.label),
+      ),
+      bayHopGroupedList(
+        children: [
+          for (final item in exploreStarterSuggestions)
+            exTap(
+              exPadE(
+                exHv(14, 13),
+                exRowC([
+                  exIc(item.icon, 19, _C.ink),
+                  exE(
+                    exCol([
+                      exTxt(item.title, exSt(14.5, _C.ink, .w600)),
+                      if (item.subtitle.isNotEmpty)
+                        exTxt(item.subtitle, _T.muted),
+                    ], 1),
+                  ),
+                  exIc(PhosphorIconsRegular.caretRight, 15, _C.faint),
+                ], 12),
+              ),
+              () => onSend(item.title),
+              12,
+            ),
+        ],
+      ),
     ], 8);
   }
 
@@ -163,12 +219,12 @@ class ExploreSheetContent extends StatelessWidget {
     final subj = norm.isEmpty ? base : '$base/request "$norm"';
     const tail = '''
 Keep it transit-friendly for the selected city, preserve what still works from the current result, and render a fresh Explore answer.''';
-    final rx = exStrip(38, 9, (_, i) {
+    final rx = exStrip(36, 5, (_, i) {
       final (l, ins) = _chips[i];
       void f() => onSend('Remix $subj. $ins $tail');
       return exChip(l, f, ic: _icons[i]);
     });
-    return exColS([Surface(surfaceContext: ctx, actionDelegate: del), rx], 10);
+    return exColS([Surface(surfaceContext: ctx, actionDelegate: del), rx], 12);
   }
 }
 
@@ -179,8 +235,8 @@ More like this|Generate more experiences with the same vibe but new places.
 Cheaper|Make it cheaper with free or low-cost stops and fewer paid tickets.
 Less walking|Reduce the walking and favor short hops, close clusters, and easy transit connections.
 No transfers|Rework it to avoid transfers; prefer single-line or single-vehicle routes.
-Add food|Add a fitting food or snack stop without derailing the plan.
 Indoor|Make it indoor-friendly so bad weather does not spoil it.
+Add food|Add a fitting food or snack stop without derailing the plan.
 More scenic|Make it more scenic with views, waterfronts, overlooks, parks, or memorable visual moments.
 Adventurous|Make it more adventurous with a bolder, less obvious plan.
 Safer at night|Optimize for late-night safety: well-lit busy stops, reliable late service, and an easy return route.
@@ -197,24 +253,24 @@ Saved Stops|Suggest branches that complement my saved itinerary stops.'''
     (l.split('|')[0], l.split('|')[1]),
 ];
 const List<IconData> _icons = [
-  Icons.auto_awesome_rounded,
-  Icons.savings_rounded,
-  Icons.directions_walk_rounded,
-  Icons.swap_horiz_rounded,
-  Icons.restaurant_rounded,
-  Icons.umbrella_rounded,
-  Icons.landscape_rounded,
-  Icons.explore_rounded,
-  Icons.nightlight_round,
-  Icons.auto_awesome_rounded,
-  Icons.bolt_rounded,
-  Icons.videogame_asset_rounded,
-  Icons.near_me_rounded,
-  Icons.restaurant_rounded,
-  Icons.landscape_rounded,
-  Icons.museum_rounded,
-  Icons.park_rounded,
-  Icons.bookmark_rounded,
+  PhosphorIconsRegular.arrowsClockwise,
+  PhosphorIconsRegular.currencyDollar,
+  PhosphorIconsRegular.personSimpleWalk,
+  PhosphorIconsRegular.arrowsLeftRight,
+  PhosphorIconsRegular.cloudRain,
+  PhosphorIconsRegular.forkKnife,
+  PhosphorIconsRegular.mountains,
+  PhosphorIconsRegular.compass,
+  PhosphorIconsRegular.moon,
+  PhosphorIconsRegular.compass,
+  PhosphorIconsRegular.lightning,
+  PhosphorIconsRegular.ticket,
+  PhosphorIconsRegular.mapPin,
+  PhosphorIconsRegular.forkKnife,
+  PhosphorIconsRegular.mountains,
+  PhosphorIconsRegular.bank,
+  PhosphorIconsRegular.tree,
+  PhosphorIconsRegular.bookmarkSimple,
 ];
 
 class ExploreActionDelegate implements ActionDelegate {
@@ -267,14 +323,18 @@ class ExploreActionDelegate implements ActionDelegate {
         }
       case 'game_check':
         final (gp, t) = (gameProgress, j.nullableString(d['title']));
+        final gt = j.nullableString(d['gameType']);
         final a = gp?.value.active;
-        if (gp == null || a == null || a.title != t) {
+        if (gp == null ||
+            a == null ||
+            a.title != t ||
+            (gt != null && a.gameType != gt)) {
           sk('Tap Start game first');
           return true;
         }
         final lb = j.nullableString(d['label']);
         final f = a.checkpoints.indexWhere((c) => c.label == lb);
-        final idx = f != -1 ? f : j.nullableInteger(d['index']);
+        final idx = f != -1 ? f : j.strictNullableInteger(d['index']);
         final b = idx == null ? null : gp.toggleCheckpoint(idx);
         if (b != null) sk('Badge earned: ${b.label}');
       default:

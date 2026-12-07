@@ -12,7 +12,6 @@ import 'package:bayhop/explore/explore_mode_controller.dart';
 import 'package:bayhop/explore/explore_preferences.dart';
 import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/explore_sheet_content.dart';
-import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/explore/game_progress.dart';
 import 'package:bayhop/explore/game_progress_scope.dart';
 import 'package:bayhop/explore/game_progress_store.dart';
@@ -29,6 +28,7 @@ import 'package:bayhop/shell/map_recenter_button.dart';
 import 'package:bayhop/shell/shell_search_bar.dart';
 import 'package:bayhop/shell/shell_sheet.dart';
 import 'package:bayhop/shell/surface_motion.dart';
+import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/live_departures_scope.dart';
@@ -142,6 +142,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   bool _loadingItin = true;
   bool _loadingExp = true;
   bool _applyingLoad = false;
+  bool _recentering = false;
   @override
   void initState() {
     super.initState();
@@ -150,6 +151,9 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     if (_w.locationController == null) {
       [_loc.refresh(), _loc.startTracking()].forEach(unawaited);
     }
+    _focus.addListener(() {
+      if (!_recentering && _focus.value != null) _follow.disable();
+    });
     _transit.routeOverlay.addListener(() {
       if (_transit.routeOverlay.value != null) _follow.disable();
       _sync();
@@ -201,7 +205,18 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       }(),
       () {
         _applyingLoad = _loadingExp = false;
-        if (!mounted || _city.value != null) return;
+        if (!mounted) return;
+        if (_ed.contains(_games)) {
+          _g('save games', _gameStore.save(_games.value));
+        }
+        if (_ed.contains(_city) || _ed.contains(_prefs)) {
+          final c = (_city.value?.isApproximate ?? false) ? null : _city.value;
+          _g(
+            'save ctx',
+            _ctxStore.save(.new(city: c, preferences: _prefs.value)),
+          );
+        }
+        if (_city.value != null) return;
         _loc.addListener(_defaultCity);
         unawaited(_defaultCity());
       },
@@ -272,6 +287,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   }
 
   void _toTransit(VoidCallback f) => _act(ShellSheet.midSize, () {
+    _dirs.close();
     _mode.value = .transit;
     f();
   });
@@ -281,6 +297,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       : _toTransit(() => unawaited(_transit.routeSavedItinerary(stops: s)));
   void _openExplore(String q, {bool weather = false}) =>
       _act(ShellSheet.fullSize, () {
+        _dirs.close();
         if (weather) unawaited(_ctx.ensureFreshWeather());
         _explore.sendMessage(q);
         _mode.value = .explore;
@@ -298,12 +315,23 @@ class _BayHopShellPageState extends State<BayHopShellPage>
         _follow.disable();
         _dirs.open(.new(label: l, subtitle: s, coordinate: c));
       });
+  Future<void> _requestLocation() async {
+    await _loc.refresh();
+    if (!mounted || !_loc.value.hasLocation || _loc.isTracking) return;
+    if (_w.locationController == null) unawaited(_loc.startTracking());
+  }
+
   Future<void> _rec() async {
     if (_follow.value) return _follow.disable();
-    await _loc.refresh();
+    await _requestLocation();
     if (!mounted || _loc.value.fix == null) return;
-    _focus.focus(_loc.value.fix!.coordinate, zoom: 14);
-    _follow.enable();
+    _recentering = true;
+    try {
+      _focus.focus(_loc.value.fix!.coordinate, zoom: 14);
+      _follow.enable();
+    } finally {
+      _recentering = false;
+    }
   }
 
   Widget _web(Widget c) => PointerInterceptor(
@@ -314,7 +342,19 @@ class _BayHopShellPageState extends State<BayHopShellPage>
   Widget build(BuildContext context) {
     if (_loadingItin) {
       const k = ValueKey('itinerary-loading-indicator');
-      const b = Center(child: CircularProgressIndicator(key: k));
+      const b = Center(
+        child: Column(
+          mainAxisSize: .min,
+          spacing: 16,
+          children: [
+            BayHopWordmark(markSize: 32),
+            SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(key: k, strokeWidth: 2),
+            ),
+          ],
+        ),
+      );
       return const Scaffold(backgroundColor: BayHopColors.bgTop, body: b);
     }
     Widget c = LayoutBuilder(builder: _layout);
@@ -369,7 +409,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
                   final c = _city.value?.name.trim() ?? '';
                   _openExplore('Tell me about $l${c.isEmpty ? '' : ' in $c'}');
                 },
-                onRequestLocation: _loc.refresh,
+                onRequestLocation: _requestLocation,
                 currentTime: _w.currentTime,
               );
         final p = ShellPanel(
@@ -383,13 +423,20 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       },
     );
     final sb = ListenableBuilder(
-      listenable: Listenable.merge([_mode, _transit.state, _explore.state]),
+      listenable: Listenable.merge([
+        _mode,
+        _transit.state,
+        _transit.isPlanning,
+        _explore.state,
+      ]),
       builder: (_, _) {
-        final s = _mode.value == .transit ? _transit.state : _explore.state;
+        final busy = _mode.value == .transit
+            ? _transit.state.value.isWaiting || _transit.isPlanning.value
+            : _explore.state.value.isWaiting;
         return ShellSearchBar(
           controller: _text,
           mode: _mode.value,
-          isProcessing: s.value.isWaiting,
+          isProcessing: busy,
           onSend: _sendCurrent,
           onRouteSavedItinerary: _routeStops,
           locationController: _loc,
@@ -405,11 +452,11 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       valueListenable: _follow,
       builder: (_, a, _) => MapRecenterButton(isActive: a, onPressed: _rec),
     );
-    final col = Column(crossAxisAlignment: .end, spacing: 10, children: [b, r]);
+    final col = Column(crossAxisAlignment: .end, spacing: 10, children: [r, b]);
     final map = GoogleMapBackground(
       key: _mapKey,
       location: _loc,
-      onRequestLocation: _loc.refresh,
+      onRequestLocation: _requestLocation,
       routeOverlayListenable: _route,
       placeOverlayListenable: _o,
       focusListenable: _focus,
@@ -418,16 +465,26 @@ class _BayHopShellPageState extends State<BayHopShellPage>
       onPlaceMarkerTap: (m) => _dir(m.label, m.subtitle, m.coordinate),
       onCameraActivity: _motion.setCameraMoving,
     );
-    final wideCol = exColS([search, exE(sheet)], 12);
+    const sbW = BayHopResponsive.desktopSidebarWidth;
     return Stack(
       children: [
         Positioned.fill(child: RepaintBoundary(child: map)),
+        if (!wide) Positioned(top: top + 64, right: side, child: _web(col)),
         if (wide)
-          Positioned(left: 16, top: top, bottom: 16, width: 420, child: wideCol)
+          Positioned(
+            left: 16,
+            top: top + 62,
+            bottom: 16,
+            width: sbW,
+            child: sheet,
+          )
         else
           sheet,
-        Positioned(top: wide ? top : top + 64, right: side, child: _web(col)),
-        if (!wide) Positioned(top: top, left: side, right: side, child: search),
+        if (wide) Positioned(top: top, right: side, child: _web(col)),
+        if (wide)
+          Positioned(left: 16, top: top, width: sbW, child: search)
+        else
+          Positioned(top: top, left: side, right: side, child: search),
       ],
     );
   }

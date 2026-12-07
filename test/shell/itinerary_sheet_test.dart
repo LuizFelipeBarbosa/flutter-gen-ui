@@ -3,6 +3,7 @@ import 'package:bayhop/location/location.dart';
 import 'package:bayhop/shell/itinerary_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -64,7 +65,7 @@ void main() {
     expect(c.value.map((s) => s.title), ['Coffee', 'Museum', 'Park']);
 
     await tester.drag(
-      find.byIcon(Icons.drag_indicator_rounded).first,
+      find.byIcon(PhosphorIconsRegular.dotsSixVertical).first,
       const Offset(0, 160),
     );
     await tester.pumpAndSettle();
@@ -81,7 +82,7 @@ void main() {
     await tester.tap(find.text('Clear').last);
     await tester.pumpAndSettle();
     expect(c.value, isEmpty);
-    expect(find.textContaining('Add places from generated'), findsOneWidget);
+    expect(find.textContaining('Save stops from Explore'), findsOneWidget);
   });
 
   testWidgets(

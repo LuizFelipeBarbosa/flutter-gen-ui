@@ -10,6 +10,7 @@ import 'package:bayhop/transit/transit_models.dart';
 import 'package:bayhop/util/json.dart' as jv;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 export 'package:bayhop/transit/live_departures_board.dart';
 export 'package:bayhop/transit/transit_models.dart';
@@ -43,16 +44,20 @@ class TransitRouteSelectionScope extends InheritedWidget {
   const TransitRouteSelectionScope({
     required this.onRouteSelected,
     required super.child,
+    this.onRouteCleared,
     super.key,
   });
   final ValueChanged<TransitRouteSelection> onRouteSelected;
+  final VoidCallback? onRouteCleared;
   static TransitRouteSelectionScope? maybeOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<TransitRouteSelectionScope>();
   void selectJourney(TransitJourney j) => onRouteSelected(.new(journey: j));
   void selectRoute(TransitRouteSelection s) => onRouteSelected(s);
+  void clearRoute() => onRouteCleared?.call();
   @override
   bool updateShouldNotify(TransitRouteSelectionScope old) =>
-      old.onRouteSelected != onRouteSelected;
+      old.onRouteSelected != onRouteSelected ||
+      old.onRouteCleared != onRouteCleared;
 }
 
 Widget _tx(String s, double z, [Color c = _C.ink, FontWeight w = .w600]) =>
@@ -100,21 +105,33 @@ class TransitExploreBranch extends StatelessWidget {
   final void Function(String actionName, JsonMap context) onAction;
   @override
   Widget build(BuildContext context) {
-    final bg = _C.aiBlue.withValues(alpha: 0.12);
-    final ic = exIc(Icons.travel_explore_rounded, 21, _C.aiBlue);
-    final lead = exSq(40, exBox(ic, bg, 13), 13);
+    final ic = exIc(PhosphorIconsRegular.compass, 20, _C.ink);
+    final lead = Container(
+      width: 38,
+      height: 38,
+      decoration: bayHopSquircleDecoration(
+        color: _C.surfaceSubtle,
+        radius: 11,
+        borderColor: _C.hairline,
+      ),
+      child: ic,
+    );
     final b = badge == null ? null : BayHopChip(label: badge!);
     final top = exRowC([exE(exTxt(title, _T.bold15)), ?b], 8);
     final sub = subtitle.isEmpty ? null : exTxt(subtitle, _T.muted, 2);
-    const chev = Icon(Icons.chevron_right_rounded, color: _C.faint);
+    const chev = Icon(
+      PhosphorIconsRegular.caretRight,
+      size: 16,
+      color: _C.faint,
+    );
     final row = exRowC([
       lead,
       exE(exCol([top, ?sub], 3)),
       chev,
     ], 12);
     final data = {'title': title, 'query': query, 'destination': ?destination};
-    final card = bayHopCard(radius: 18, padding: const .all(15), child: row);
-    return exTap(card, () => onAction(actionName, data));
+    final card = bayHopCard(padding: const .all(14), child: row);
+    return exTap(card, () => onAction(actionName, data), 16);
   }
 }
 
@@ -144,7 +161,11 @@ class SuggestedFollowUps extends StatelessWidget {
     if (suggestions.isEmpty) return const SizedBox.shrink();
     final st = exSt(12.5, _C.ink, .w600);
     Widget chip(SuggestedFollowUp s) => ActionChip(
-      avatar: const Icon(Icons.forum_outlined, size: 15),
+      avatar: const Icon(
+        PhosphorIconsRegular.arrowUpRight,
+        size: 14,
+        color: _C.muted,
+      ),
       label: Text(s.label),
       labelStyle: st,
       visualDensity: .compact,
@@ -153,7 +174,7 @@ class SuggestedFollowUps extends StatelessWidget {
     );
     final row = exRowC([for (final s in suggestions) chip(s)], 8);
     final sc = SingleChildScrollView(scrollDirection: .horizontal, child: row);
-    return BayHopEdgeFadeChipStrip(child: SizedBox(height: 40, child: sc));
+    return BayHopEdgeFadeChipStrip(child: SizedBox(height: 38, child: sc));
   }
 }
 
@@ -221,7 +242,7 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
     return exTap(card, () {
       TransitRouteSelectionScope.maybeOf(context)?.selectJourney(j);
       setState(() => _open = !_open);
-    }, 22);
+    }, 16);
   }
 
   Widget? _watchBtn(JourneyWatchController? wc, TransitJourney j) {
@@ -234,9 +255,10 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
       builder: (ctx, _) {
         final on = wc.activeTarget?.sameJourneyAs(tgt) ?? false;
         final (ic, s) = on
-            ? (Icons.notifications_active_outlined, 'Watching')
-            : (Icons.notifications_none_outlined, 'Watch');
-        final row = _rm([exIc(ic, 16, _C.muted), _tx(s, 12.5, _C.muted)], 5);
+            ? (PhosphorIconsFill.bellRinging, 'Watching')
+            : (PhosphorIconsRegular.bell, 'Watch');
+        final fg = on ? _C.accent : _C.muted;
+        final row = _rm([exIc(ic, 15, fg), _tx(s, 12.5, fg)], 5);
         Future<void> tap() async {
           if (on) return wc.stopWatching();
           if (!await wc.startWatching(tgt) && ctx.mounted) {
@@ -245,7 +267,7 @@ class _TransitJourneyCardState extends State<TransitJourneyCard> {
           }
         }
 
-        return exTap(exPadE(exHv(8, 5), row), tap, 14);
+        return exTap(exPadE(exHv(8, 5), row), tap, 10);
       },
     );
     return Align(alignment: .centerRight, child: lb);
@@ -308,9 +330,17 @@ class TransitBadgePill extends StatelessWidget {
   final bool recommended;
   @override
   Widget build(BuildContext context) {
-    final star = recommended ? exIc(Icons.star_rounded, 13, _w) : null;
-    final r = _rm([?star, _tx(label, 11, _w)], 5);
-    return exBox(r, _C.ink, 999, p: exHv(10, 4));
+    final star = recommended
+        ? exIc(PhosphorIconsFill.star, 11, _C.accent)
+        : null;
+    final bg = recommended ? _C.ink : _C.chipBg;
+    final fg = recommended ? _w : _C.ink2;
+    final r = _rm([?star, _tx(label, 11.5, fg)], 5);
+    return Container(
+      padding: exHv(9, 4),
+      decoration: bayHopSquircleDecoration(color: bg, radius: 8),
+      child: r,
+    );
   }
 }
 
@@ -319,12 +349,12 @@ class TransitStepsToggleHint extends StatelessWidget {
   final bool open;
   @override
   Widget build(BuildContext context) {
-    final c = open ? _C.faint : _C.aiBlue;
+    final c = open ? _C.muted : _C.teal;
     final ic = open
-        ? Icons.keyboard_arrow_up_rounded
-        : Icons.keyboard_arrow_down_rounded;
-    final t = _tx(open ? 'Hide steps' : 'Step-by-step', 12, c);
-    final k = [t, exIc(ic, 16, c)];
+        ? PhosphorIconsRegular.caretUp
+        : PhosphorIconsRegular.caretDown;
+    final t = _tx(open ? 'Hide steps' : 'Step-by-step', 12.5, c);
+    final k = [t, exIc(ic, 14, c)];
     return Row(mainAxisAlignment: .center, spacing: 5, children: k);
   }
 }
@@ -417,11 +447,15 @@ class TransitLegChips extends StatelessWidget {
   final List<TransitLeg> legs;
   @override
   Widget build(BuildContext context) {
-    const arr = Icon(Icons.arrow_forward_rounded, size: 13, color: _C.faint);
+    const arr = Icon(
+      PhosphorIconsRegular.arrowRight,
+      size: 12,
+      color: _C.faint,
+    );
     Widget chip(TransitLeg leg) {
       if (leg.type == .change) return arr;
       if (leg.type == .walk) {
-        final w = exIc(Icons.directions_walk_rounded, 13, _C.muted);
+        final w = exIc(PhosphorIconsRegular.personSimpleWalk, 13, _C.muted);
         final t = _tx('${leg.minutes} min', 11.5, _C.muted);
         return exBox(_rm([w, t], 3), _C.chipBg, 8, p: exHv(8, 5));
       }
@@ -483,8 +517,8 @@ class TransitDeparturesCard extends StatelessWidget {
     final left = exE(exCol([sT, uT], 2));
     final hdr = exRow([left, p4], 12);
     final list = exCol([for (final d in departures) _depRow(d)]);
-    final c = bayHopCard(radius: 18, padding: .zero, clip: true, child: list);
-    return exCol([hdr, c], 14);
+    final c = bayHopCard(padding: .zero, clip: true, child: list);
+    return exCol([hdr, c], 12);
   }
 
   Widget _depRow(TransitDeparture d) {
@@ -509,7 +543,7 @@ class TransitDeparturesCard extends StatelessWidget {
       final sub = lbl.isEmpty ? d.etaLabel : '$lbl - ${d.etaLabel}';
       return _cm([_mt(clk, 18), Text(sub, style: _T.faint)], .end, 1);
     }
-    if (d.minutes <= 0) return _mt('Now', 18, _C.aiBlue);
+    if (d.minutes <= 0) return _mt('Now', 18, _C.accent);
     final k = [_mt('${d.minutes}', 25), Text('min', style: _T.faint)];
     return Row(
       mainAxisSize: .min,
@@ -565,7 +599,7 @@ class TransitAlertCard extends StatelessWidget {
         : exRowC([ud, _mt('Updated $u', 11, _C.faint, .w500)], 7);
     final hdr = exRowC([tag, Flexible(child: stRow)], 10);
     final body = exCol([hdr, ?dW, ?uRow], 13);
-    return bayHopCard(radius: 20, padding: const .all(17), child: body);
+    return bayHopCard(child: body);
   }
 }
 

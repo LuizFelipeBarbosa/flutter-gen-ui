@@ -9,11 +9,12 @@ import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
-typedef _Route = (PlaceResult?, String?, String?, String?, bool);
-const _Route _emptyRoute = (null, null, null, null, false);
+typedef _Route = (PlaceResult?, String?, String?, String?, String?, bool);
+const _Route _emptyRoute = (null, null, null, null, null, false);
 
 class TransitRoutePreview extends StatefulWidget {
   const TransitRoutePreview({
@@ -111,7 +112,7 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview>
     final (tok, w) = (++_groundToken, widget);
     final p = (await exEnrichOne(placesClient, w.destinationQuery))?.place;
     if (!mounted || tok != _groundToken) return;
-    if (p != null) setState(() => _s = (p, _s.$2, _s.$3, _s.$4, _s.$5));
+    if (p != null) setState(() => _s = (p, _s.$2, _s.$3, _s.$4, _s.$5, _s.$6));
     final (o, la, ln) = (w.originProvider?.call(), p?.latitude, p?.longitude);
     if (o == null || la == null || ln == null) return;
     try {
@@ -126,7 +127,13 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview>
       final c = r.changes;
       final tr = c == 0 ? 'No transfers' : '$c transfer${c == 1 ? '' : 's'}';
       final fr = r.fare.isNotEmpty ? r.fare : _s.$4;
-      setState(() => _s = (_s.$1, '${r.durationMinutes} min', tr, fr, true));
+      final walkMins = r.legs
+          .where((l) => l.type == 'walk')
+          .fold<int>(0, (t, l) => t + l.durationMinutes);
+      final wk = walkMins > 0 ? '$walkMins min' : _s.$5;
+      setState(
+        () => _s = (_s.$1, '${r.durationMinutes} min', tr, fr, wk, true),
+      );
     } on Object {
       return;
     }
@@ -135,7 +142,7 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview>
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    final (p, time, tr, fare, g) = _s;
+    final (p, time, tr, fare, walk, g) = _s;
     final ctx = <String, Object?>{
       'originLabel': w.originLabel,
       'destinationLabel': w.destinationLabel,
@@ -144,21 +151,33 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview>
       'latitude': ?p?.latitude,
       'longitude': ?p?.longitude,
     };
-    final hd = _T.display(size: 15);
+    final hd = _T.display(size: 16);
     Widget f(IconData i, String l, String v) =>
         ExploreFactRow(icon: i, label: l, value: v);
-    final alert = isUnknownFact(w.serviceAlerts)
-        ? f(Icons.warning_amber_rounded, 'Service alerts', w.serviceAlerts)
-        : ExploreNoteCard(text: w.serviceAlerts, tone: .warning);
-    final facts = exCol([
-      f(Icons.schedule_rounded, 'Travel time', time ?? w.travelTimeLabel),
-      f(Icons.swap_horiz_rounded, 'Transfers', tr ?? w.transfers),
-      f(Icons.directions_walk_rounded, 'Walking', w.walkingTimeLabel),
-      f(Icons.payments_rounded, 'Fare', fare ?? w.fareLabel),
-      alert,
-      if (w.accessibilityNote case final a?)
-        f(Icons.accessible_rounded, 'Accessibility', a),
-    ], 8);
+    final travelVal = time ?? w.travelTimeLabel;
+    final transferVal = tr ?? w.transfers;
+    final walkVal = walk ?? w.walkingTimeLabel;
+    final fareVal = fare ?? w.fareLabel;
+    final knownFacts = <Widget>[
+      if (!isUnknownFact(travelVal))
+        f(PhosphorIconsRegular.clock, 'Travel time', travelVal),
+      if (!isUnknownFact(transferVal))
+        f(PhosphorIconsRegular.arrowsLeftRight, 'Transfers', transferVal),
+      if (!isUnknownFact(walkVal))
+        f(PhosphorIconsRegular.personSimpleWalk, 'Walking', walkVal),
+      if (!isUnknownFact(fareVal))
+        f(PhosphorIconsRegular.currencyDollar, 'Fare', fareVal),
+      if (!isUnknownFact(w.serviceAlerts))
+        ExploreNoteCard(text: w.serviceAlerts, tone: .warning),
+      if (w.accessibilityNote case final a? when !isUnknownFact(a))
+        f(PhosphorIconsRegular.wheelchair, 'Accessibility', a),
+    ];
+    final facts = knownFacts.isNotEmpty
+        ? exCol(knownFacts, 8)
+        : Text(
+            'Tap Start navigation for live timing and fare.',
+            style: _T.muted,
+          );
     final arr = Text('→', style: _T.mono(size: 15, color: _C.faint));
     Widget tx(String s) => Flexible(child: exTxt(s, hd));
     final bdg = BayHopConfidenceBadge(confidence: g ? .live : w.confidence);
@@ -166,14 +185,18 @@ class _TransitRoutePreviewState extends State<TransitRoutePreview>
       label: j.capitalize(m),
       icon: _modeIcon(m),
       fontSize: 12,
-      padding: exHv(11, 6),
+      padding: exHv(10, 5),
     );
     final modes = [for (final m in w.modes) mPill(m)];
     final fn = w.fallbackNote;
     final fbSt = _T.faint.copyWith(fontStyle: .italic);
     final fb = fn == null ? null : Text('Fallback: $fn', style: fbSt);
     void nav() => w.onAction('start_navigation', ctx);
-    final btn = exBtn('Start navigation', Icons.navigation_rounded, nav, 1);
+    final btn = exBtn(
+      'Start navigation',
+      PhosphorIconsBold.navigationArrow,
+      nav,
+    );
     final rt = exRowC([tx(w.originLabel), arr, tx(w.destinationLabel)], 6);
     final top = exRow([exE(rt), bdg], 8);
     final kids = [top, if (modes.isNotEmpty) exWrap(modes), facts, ?fb, btn];
@@ -195,11 +218,12 @@ class GeneratedItineraryStop {
   });
   factory GeneratedItineraryStop.fromJson(JsonMap m) {
     final k = j.nullableString(m['kind'])?.toLowerCase();
+    final dm = j.strictNullableInteger(m['durationMinutes']);
     return GeneratedItineraryStop(
       title: j.string(m['title'], 'Stop'),
       placeQuery: j.nullableString(m['placeQuery']),
       category: j.nullableString(m['category']),
-      durationMinutes: j.nullableInteger(m['durationMinutes']),
+      durationMinutes: dm != null && dm > 0 ? dm : null,
       transitLegLabel: j.string(m['transitLegLabel'], 'unknown'),
       kind: k == 'food' ? .food : (k == 'rest' ? .rest : .stop),
       notes: j.nullableString(m['notes']),
@@ -214,6 +238,7 @@ class GeneratedItineraryStop {
   final String? notes;
   JsonMap toActionContext() => {
     'title': title,
+    'placeQuery': ?placeQuery,
     'category': ?category,
     'durationMinutes': ?durationMinutes,
     'notes': ?notes,
@@ -307,21 +332,32 @@ class _GeneratedItineraryTimelineState extends State<GeneratedItineraryTimeline>
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    final ms = [?w.durationLabel, ?w.budgetLabel, ?w.transitHint];
-    final meta = [for (final v in ms) ExploreFactRow(value: v, chip: true)];
+    final ms = [
+      if (w.durationLabel != null && !isUnknownFact(w.durationLabel!))
+        w.durationLabel!,
+      if (w.budgetLabel != null && !isUnknownFact(w.budgetLabel!))
+        w.budgetLabel!,
+      if (w.transitHint != null && !isUnknownFact(w.transitHint!))
+        w.transitHint!,
+    ];
     final n = w.stops.length;
     List<JsonMap> all() => [for (var i = 0; i < n; i++) _ctx(i)];
     void addAll() => w.onAction('add_itinerary_stops', {'stops': all()});
     void nav() =>
         w.onAction('start_navigation', {'title': w.title, 'stops': all()});
-    final b1 = exBtn(w.addAllLabel, Icons.playlist_add_check_rounded, addAll);
-    final b2 = exBtn('Start navigation', Icons.navigation_rounded, nav, 2);
+    final b1 = exBtn(w.addAllLabel, PhosphorIconsBold.listChecks, addAll);
+    final b2 = exBtn(
+      'Start navigation',
+      PhosphorIconsBold.navigationArrow,
+      nav,
+      2,
+    );
     final items = [for (var i = 0; i < n; i++) ..._item(i)];
     final sum = w.summary;
     final col = exCol([
-      Text(w.title, style: _T.display(size: 18, height: 1.1)),
+      Text(w.title, style: _T.display(size: 19, height: 1.15)),
       if (sum != null && sum.isNotEmpty) Text(sum, style: _T.ink2),
-      if (meta.isNotEmpty) exWrap(meta),
+      if (ms.isNotEmpty) Text(ms.join(' · '), style: _T.mono()),
       exCol(items),
       exCol([b1, b2], 8),
     ], 10);
@@ -331,23 +367,24 @@ class _GeneratedItineraryTimelineState extends State<GeneratedItineraryTimeline>
   List<Widget> _item(int i) {
     final s = widget.stops[i];
     final (c, ic) = switch (s.kind) {
-      .food => (_C.warn, Icons.restaurant_rounded),
-      .rest => (_C.aiBlue, Icons.local_cafe_rounded),
-      .stop => (_C.aiPurple, null),
+      .food => (_C.warn, PhosphorIconsFill.forkKnife),
+      .rest => (_C.teal, PhosphorIconsFill.coffee),
+      .stop => (_C.ink, null),
     };
     const w = Colors.white;
     final nSt = _T.mono(size: 11, weight: .w800, color: w);
-    final inn = ic != null ? exIc(ic, 14, w) : Text('${i + 1}', style: nSt);
+    final inn = ic != null ? exIc(ic, 13, w) : Text('${i + 1}', style: nSt);
     final sq = SizedBox.square(dimension: 26, child: Center(child: inn));
-    const ti = Icons.tram_rounded;
+    const ti = PhosphorIconsRegular.train;
     final t = s.transitLegLabel;
+    final showLeg = i > 0 && !isUnknownFact(t);
     final l = ExploreFactRow(icon: ti, label: 'transit', value: t, mono: true);
-    final bar = Container(width: 2, color: _C.faintLine);
+    final bar = Container(width: 1.5, color: _C.faintLine);
     final ln = i < widget.stops.length - 1 ? exE(bar) : null;
     final rail = Column(children: [exBox(sq, c, 99), ?ln]);
     final row = exPadE(const .only(bottom: 10), _stopRow(i));
     return [
-      if (i > 0) exPadE(const .fromLTRB(38, 4, 0, 4), l),
+      if (showLeg) exPadE(const .fromLTRB(38, 4, 0, 4), l),
       IntrinsicHeight(child: exRowS([rail, exE(row)], 12)),
     ];
   }
@@ -357,8 +394,8 @@ class _GeneratedItineraryTimelineState extends State<GeneratedItineraryTimeline>
     final dm = s.durationMinutes;
     final meta = [?s.category, if (dm != null) '$dm min'];
     final u = e?.photoUri;
-    const pi = Icons.place_rounded;
-    final th = u == null ? null : exSq(56, exImg('$u', pi, 56, 56), 12);
+    const pi = PhosphorIconsRegular.mapPin;
+    final th = u == null ? null : exSq(54, exImg('$u', pi, 54, 54), 10);
     final info = exCol([
       Text(e?.place.displayName ?? s.title, style: _T.bold),
       if (meta.isNotEmpty) Text(meta.join(' · '), style: _T.muted),
@@ -374,9 +411,9 @@ class _GeneratedItineraryTimelineState extends State<GeneratedItineraryTimeline>
 }
 
 IconData _modeIcon(String m) => switch (m.trim().toLowerCase()) {
-  'train' || 'subway' || 'metro' => Icons.tram_rounded,
-  'bus' => Icons.directions_bus_rounded,
-  'ferry' => Icons.directions_boat_rounded,
-  'walk' => Icons.directions_walk_rounded,
-  _ => Icons.directions_transit_rounded,
+  'train' || 'subway' || 'metro' => PhosphorIconsRegular.train,
+  'bus' => PhosphorIconsRegular.bus,
+  'ferry' => PhosphorIconsRegular.boat,
+  'walk' => PhosphorIconsRegular.personSimpleWalk,
+  _ => PhosphorIconsRegular.trainSimple,
 };

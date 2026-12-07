@@ -4,12 +4,13 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
 const Color _w = Colors.white;
-const Color _gBg = Color(0x242E9E5B);
-const Color _w30 = Color(0x4DFFFFFF);
+const Color _gBg = Color(0x1E1F7A4C);
+const Color _w24 = Color(0x3DFFFFFF);
 
 class GameCheckpointDraft {
   const GameCheckpointDraft({required this.label, this.hint, this.placeQuery});
@@ -64,13 +65,22 @@ class InteractiveGameCard extends StatelessWidget {
     final fb = j.typeLabel(gameType);
     final (tL, tI) =
         _types[gameType] ??
-        (fb.isEmpty ? 'Game' : fb, Icons.sports_esports_rounded);
-    final hSt = exSt(11, _w, .w700).copyWith(letterSpacing: 0.6);
+        (fb.isEmpty ? 'City Challenge' : fb, PhosphorIconsRegular.ticket);
+    final hSt = _T.mono(size: 11, weight: .w700, color: _w, letterSpacing: 0.7);
     final d = estDurationLabel;
-    final dur = d == null ? null : exWpill(d, 11, p: exHv(10, 5), b: _w30);
-    final hRow = exRowC([exIc(tI, 20, _w), exE(Text(tL, style: hSt)), ?dur], 8);
-    const dec = BoxDecoration(gradient: _C.aiGradient);
-    final hdr = DecoratedBox(decoration: dec, child: exPad(hRow));
+    final dur = d == null
+        ? null
+        : exWpill(d, 11, p: exHv(9, 4), bg: const Color(0x26FFFFFF), b: _w24);
+    final hRow = exRowC([
+      exIc(tI, 18, _C.accent),
+      exE(Text(tL.toUpperCase(), style: hSt)),
+      ?dur,
+    ], 8);
+    const dec = BoxDecoration(color: _C.ink);
+    final hdr = DecoratedBox(
+      decoration: dec,
+      child: exPadE(exHv(16, 12), hRow),
+    );
     void start() => onAction('game_start', {
       'gameType': gameType,
       'title': title,
@@ -85,23 +95,31 @@ class InteractiveGameCard extends StatelessWidget {
         ? '${act.completedCount}/${act.checkpoints.length} checkpoints'
         : '';
     final foot = !on
-        ? exBtn('Start game', Icons.play_arrow_rounded, start)
+        ? exBtn('Start game', PhosphorIconsFill.play, start)
         : exRowC([Text(cnt, style: _T.monoBold), if (act.isComplete) bdg], 10);
-    final rSt = exSt(12.5, _C.ink2, .w600);
-    final rwIc = exIc(Icons.emoji_events_rounded, 16, _C.aiPurple);
+    final rSt = exSt(13, _C.ink2, .w600);
+    final rwIc = exIc(PhosphorIconsFill.trophy, 16, _C.accent);
     final rw = reward == null
         ? null
         : exRow([rwIc, exE(Text('Reward: $reward', style: rSt))], 6);
-    bool doneAt(int i) =>
-        on && i < act.checkpoints.length && act.checkpoints[i].done;
+    bool doneAt(int i) {
+      if (!on) return false;
+      final lbl = checkpoints[i].label;
+      for (final c in act.checkpoints) {
+        if (c.label == lbl) return c.done;
+      }
+      return i < act.checkpoints.length && act.checkpoints[i].done;
+    }
+
     final n = checkpoints.length;
     final cps = [for (var i = 0; i < n; i++) _cp(checkpoints[i], i, doneAt(i))];
     final col = exCol([
-      Text(title, style: _T.display(size: 18)),
+      Text(title, style: _T.display(size: 19)),
       if (description != null) Text(description!, style: _T.ink2),
       if (rules.isNotEmpty)
         exCol([for (final r in rules) Text('• $r', style: _T.ink2)], 4),
       ?rw,
+      const Divider(height: 10, thickness: 1, color: _C.hairline),
       exCol(cps),
       foot,
     ], 10);
@@ -111,8 +129,10 @@ class InteractiveGameCard extends StatelessWidget {
   Widget _cp(GameCheckpointDraft cp, int i, bool done) {
     final base = exSt(14, done ? _C.muted : _C.ink, .w600);
     final st = done ? base.copyWith(decoration: .lineThrough) : base;
-    final icD = done ? Icons.check_circle_rounded : Icons.circle_outlined;
-    final ic = exIc(icD, 20, done ? _C.good : _C.muted);
+    final icD = done
+        ? PhosphorIconsFill.checkCircle
+        : PhosphorIconsRegular.circle;
+    final ic = exIc(icD, 19, done ? _C.good : _C.muted);
     final h = cp.hint;
     final txt = exCol([
       Text(cp.label, style: st),
@@ -126,11 +146,11 @@ class InteractiveGameCard extends StatelessWidget {
 }
 
 const Map<String, (String, IconData)> _types = {
-  'transit_bingo': ('Transit Bingo', Icons.grid_on_rounded),
-  'mystery_station': ('Mystery Station', Icons.help_center_rounded),
-  'route_roulette': ('Route Roulette', Icons.casino_rounded),
-  'neighborhood_quest': ('Neighborhood Quest', Icons.explore_rounded),
-  'line_crawl': ('Line Crawl', Icons.linear_scale_rounded),
-  'trivia': ('Transit Trivia', Icons.quiz_rounded),
-  'passport_challenge': ('City Passport', Icons.card_membership_rounded),
+  'transit_bingo': ('Transit Bingo', PhosphorIconsRegular.gridFour),
+  'mystery_station': ('Mystery Station', PhosphorIconsRegular.question),
+  'route_roulette': ('Route Roulette', PhosphorIconsRegular.shuffle),
+  'neighborhood_quest': ('Neighborhood Quest', PhosphorIconsRegular.compass),
+  'line_crawl': ('Line Crawl', PhosphorIconsRegular.path),
+  'trivia': ('Transit Trivia', PhosphorIconsRegular.cards),
+  'passport_challenge': ('City Passport', PhosphorIconsRegular.ticket),
 };

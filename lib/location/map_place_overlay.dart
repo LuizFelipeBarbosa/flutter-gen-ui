@@ -118,8 +118,9 @@ class MapPlaceOverlayScope extends InheritedWidget {
 
   final MapPlaceOverlayController controller;
 
-  static MapPlaceOverlayController? maybeOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<MapPlaceOverlayScope>()?.controller;
+  static MapPlaceOverlayController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<MapPlaceOverlayScope>()
+      ?.controller;
 
   @override
   bool updateShouldNotify(MapPlaceOverlayScope oldWidget) =>

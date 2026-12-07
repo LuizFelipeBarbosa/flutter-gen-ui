@@ -7,6 +7,7 @@ import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -24,7 +25,7 @@ void main() {
     await _pump(t, basic);
     expect(t.takeException(), isNull);
     _has('Oakland|Lakeside|Hi|Family|Free|Model ctx');
-    expect(find.byIcon(Icons.travel_explore_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.compass), findsOneWidget);
 
     final pc = FakePlacesClient(results: [_place]);
     final card = ExploreHeroCard(
@@ -92,18 +93,12 @@ void main() {
     );
     await _pump(t, full);
     expect(t.takeException(), isNull);
-    _has(r'Ferry crawl|Food|Desc.|Casual bites.|2h|Easy|1.2 mi|$$|Mornings');
-    _has('Estimated');
-    for (final ic in const [
-      Icons.schedule_rounded,
-      Icons.tram_rounded,
-      Icons.directions_walk_rounded,
-      Icons.payments_rounded,
-      Icons.access_time_rounded,
-      Icons.auto_awesome_rounded,
-    ]) {
-      expect(find.byIcon(ic), findsOneWidget);
-    }
+    _has('Ferry crawl|FOOD|Desc.|Casual bites.|Estimated');
+    expect(
+      find.text(r'2h · Easy transit · 1.2 mi · $$ · Mornings'),
+      findsOneWidget,
+    );
+    expect(find.byIcon(PhosphorIconsRegular.compass), findsOneWidget);
     await t.tap(find.text('Ferry crawl'));
     await t.tap(find.byTooltip('Save to itinerary'));
     await t.tap(find.byTooltip('Share'));
@@ -129,7 +124,7 @@ void main() {
     );
 
     await _pump(t, _exp('Walk', diff: 'unknown'));
-    _has('Unknown');
+    expect(find.text('Unknown'), findsNothing);
     final pr = FakePlacesClient(results: [_place]);
     await _pump(t, _exp('Menu', pq: 'P', c: pr), settle: true);
     _has(r'$$$');
@@ -172,7 +167,7 @@ void main() {
     );
 
     await _pump(t, _story('Ruin', stop: 'unknown'));
-    _has('Unknown');
+    expect(find.text('Unknown'), findsNothing);
     ev.clear();
     final sc = FakePlacesClient(results: [_place]);
     await _pump(

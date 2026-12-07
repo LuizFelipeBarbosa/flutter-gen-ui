@@ -10,6 +10,7 @@ import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -149,8 +150,8 @@ void main() {
     );
     await _p(t, chips);
     hasAll('4 min | Caltrain · 30m');
-    expect(find.byIcon(Icons.directions_walk_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.personSimpleWalk), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.arrowRight), findsOneWidget);
     final muni = lineFor('muni-n');
     eq(
       t.widget<Text>(find.text('Muni N Judah · 17m')).style?.color,
@@ -169,7 +170,7 @@ void main() {
         '"to":"Oakland Airport", "mins":30, "stops":2}]}',
       ),
     );
-    hasAll('58 | 11:12 → 12:10');
+    hasAll('38 | 11:12 → 11:50');
     hasSub('Arrive Oakland Airport');
     hasSub('1 stops · 9 min');
     await card(

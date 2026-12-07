@@ -317,6 +317,50 @@ void main() {
       },
     );
 
+    test(
+      'reused surfaceId remaps to a fresh latest surface and prunes cap',
+      () async {
+        final (s, _) = makeSession(
+          responses: [
+            validSurfaceResponse('s1'),
+            validSurfaceResponse('s2'),
+            validSurfaceResponse('s1'),
+          ],
+        );
+        await s.sendMessage('Turn 1');
+        await s.sendMessage('Turn 2');
+        await s.sendMessage('Turn 3');
+
+        final surfaces = s.conversationState.value.surfaces;
+        expect(surfaces, hasLength(3));
+        expect(surfaces.first, 's1');
+        expect(surfaces[1], 's2');
+        expect(surfaces.last, startsWith('s1__'));
+      },
+    );
+
+    test(
+      'retryLast after degraded turn rolls back degraded surface and history',
+      () async {
+        final bad = invalidSurfaceResponse('s1');
+        final (s, c) = makeSession(
+          responses: [bad, bad, validSurfaceResponse('s2')],
+        );
+        await s.sendMessage('Berkeley to SFO');
+        expect(s.conversationState.value.isDegraded, isTrue);
+        expect(s.conversationState.value.surfaces, ['s1']);
+        expect(c.history, hasLength(2));
+
+        s.retryLast();
+        for (var i = 0; i < 40 && s.conversationState.value.isDegraded; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(s.conversationState.value.isDegraded, isFalse);
+        expect(s.conversationState.value.surfaces, ['s2']);
+        expect(c.history, hasLength(2));
+      },
+    );
+
     test('dispose mid-stream completes cleanly without throwing', () async {
       final gate = Completer<String>();
       final session = GenUiSession(
@@ -389,6 +433,29 @@ void main() {
       expect(bare.firstError, isNull);
       expect(bare.messages, hasLength(2));
     });
+
+    test(
+      'flags malformed or unclosed json fences without leaking raw JSON text',
+      () {
+        final malformed = parseA2uiResponse(
+          '```json\n[{"version": "v0.9", bad}]\n```',
+        );
+        expect(malformed.firstError, isNotNull);
+        expect(malformed.text, isEmpty);
+
+        final unclosed = parseA2uiResponse(
+          '```json\n[{"version":"v0.9","createSurface":{"surfaceId":"s1"',
+        );
+        expect(unclosed.firstError, isNotNull);
+        expect(unclosed.text, isEmpty);
+
+        final truncatedBare = parseA2uiResponse(
+          '[{"version":"v0.9","createSurface":{"surfaceId":"s1"',
+        );
+        expect(truncatedBare.firstError, isNotNull);
+        expect(truncatedBare.text, isEmpty);
+      },
+    );
   });
 }
 

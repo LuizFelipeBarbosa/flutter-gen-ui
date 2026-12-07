@@ -9,7 +9,7 @@ Future<void> main() async {
 
   for (final asset in const [
     'assets/google_fonts/OFL_HankenGrotesk.txt',
-    'assets/google_fonts/OFL_SpaceGrotesk.txt',
+    'assets/google_fonts/OFL_BricolageGrotesque.txt',
     'assets/google_fonts/OFL_JetBrainsMono.txt',
   ]) {
     LicenseRegistry.addLicense(() async* {
@@ -28,12 +28,12 @@ Future<void> main() async {
   }(), 'Disable runtime font fetching in debug builds only.');
 
   // Warm the variants the first frame actually renders (BayHopText
-  // defaults: body w500 on Hanken, display w700 on Space Grotesk, mono w600
-  // on JetBrains Mono) — a bare call would load Regular-400, which for the
-  // display/mono families is a variant the app never uses.
+  // defaults: body w500 on Hanken, display w700 on Bricolage Grotesque,
+  // mono w600 on JetBrains Mono).
   GoogleFonts.hankenGrotesk();
   GoogleFonts.hankenGrotesk(fontWeight: FontWeight.w500);
-  GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700);
+  GoogleFonts.bricolageGrotesque(fontWeight: FontWeight.w600);
+  GoogleFonts.bricolageGrotesque(fontWeight: FontWeight.w700);
   GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w600);
   await GoogleFonts.pendingFonts();
 

@@ -22,9 +22,10 @@ List<LocationCoordinate> decodeEncodedPolyline(String encoded) {
     while (true) {
       if (index >= encoded.length) return null;
       final chunk = encoded.codeUnitAt(index++) - 63;
-      if (chunk < 0) return null;
+      if (chunk < 0 || chunk >= 64) return null;
       result += (chunk % 32) * multiplier;
       if (chunk < 32) break;
+      if (multiplier > 34359738368) return null;
       multiplier *= 32;
     }
     // Zig-zag decode: even values are positive, odd values negative.

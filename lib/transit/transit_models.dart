@@ -17,31 +17,40 @@ class TransitJourney {
   });
 
   factory TransitJourney.fromJson(Map<String, Object?> json) {
-    final legs = [
-      for (final leg
-          in json_value.mapList(json['legs']).map(TransitLeg.fromJson))
-        _isOakConnectorRide(leg)
-            ? leg.copyWith(
-                minutes: oakAirportConnectorMinutes,
-                stops: oakAirportConnectorStops,
-              )
-            : leg,
-    ];
+    var oakDelta = 0;
+    final legs = <TransitLeg>[];
+    for (final leg
+        in json_value.mapList(json['legs']).map(TransitLeg.fromJson)) {
+      if (_isOakConnectorRide(leg)) {
+        oakDelta += oakAirportConnectorMinutes - leg.minutes;
+        legs.add(
+          leg.copyWith(
+            minutes: oakAirportConnectorMinutes,
+            stops: oakAirportConnectorStops,
+          ),
+        );
+      } else {
+        legs.add(leg);
+      }
+    }
     final legDuration = legs.fold<int>(0, (t, l) => t + l.minutes);
     final depart = json_value.string(json['depart'], '--:--');
-    final supplied = json_value.integer(json['duration']);
+    final departMins = tryParseClockMinutes(depart);
+    final rawSupplied = json_value.integer(json['duration']);
+    final duration = oakDelta != 0 && legDuration > 0
+        ? legDuration
+        : (rawSupplied > 0 ? rawSupplied : legDuration);
     var arrive = json_value.string(json['arrive']);
-    if (arrive.trim().isEmpty || arrive.trim() == '--:--') {
-      arrive = legDuration > 0
-          ? formatClockMinutes(parseClockMinutes(depart) + legDuration)
-          : '';
+    if (departMins != null &&
+        (arrive.trim().isEmpty || arrive.trim() == '--:--' || oakDelta != 0)) {
+      arrive = duration > 0 ? formatClockMinutes(departMins + duration) : '';
     }
     return TransitJourney(
       from: json_value.string(json['from'], 'Origin'),
       to: json_value.string(json['to'], 'Destination'),
       depart: depart,
       arrive: arrive,
-      duration: supplied > 0 ? supplied : legDuration,
+      duration: duration,
       changes: json_value.integer(json['changes']),
       fare: json_value.string(json['fare']),
       crowd: json_value.string(json['crowd']),
@@ -87,8 +96,7 @@ class TransitJourney {
 
   bool get hasUsableTiming =>
       duration > 0 &&
-      depart.isNotEmpty &&
-      depart != '--:--' &&
+      tryParseClockMinutes(depart) != null &&
       legs.any((leg) => leg.minutes > 0);
 
   Map<String, Object?> toJson() => {

@@ -26,9 +26,9 @@ class VersionedJsonStore<T> {
 
   Future<T?> load() async {
     final prefs = await _loadPrefs();
-    final raw = prefs.getString(storageKey);
-    if (raw == null || raw.isEmpty) return null;
     try {
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) {
         await prefs.remove(storageKey);
@@ -52,7 +52,7 @@ class VersionedJsonStore<T> {
       await prefs.remove(storageKey);
       return;
     }
-    final encoded = jsonEncode({'version': version, ...payload});
+    final encoded = jsonEncode({...payload, 'version': version});
     if (maxPayloadChars != null && encoded.length > maxPayloadChars) {
       await prefs.remove(storageKey);
       return;

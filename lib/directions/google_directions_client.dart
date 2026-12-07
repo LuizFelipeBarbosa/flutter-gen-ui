@@ -125,7 +125,7 @@ List<DirectionsRouteStep> _stepsFrom(JsonObject route) {
   var sec = 0.0;
   var pts = <LocationCoordinate>[];
   void flush() {
-    if (pts.length >= 2) {
+    if (sec > 0 || pts.length >= 2) {
       final dm = minutesFromSeconds(sec);
       steps.add(.new(travelMode: m, points: pts, durationMinutes: dm));
     }
@@ -160,10 +160,20 @@ DirectionsRouteStep _transit(JsonObject s, JsonObject td, _Pts pts) {
   final arr = map(stops['arrivalStop']);
   final id = transitLineIdFor(line, map(line['vehicle']));
   final st = regionalLineIds.contains(id) ? transitLineStyleFor(line) : null;
+  final depTime = DateTime.tryParse(trimmedString(stops['departureTime']));
+  final arrTime = DateTime.tryParse(trimmedString(stops['arrivalTime']));
+  final spanMins = depTime != null && arrTime != null
+      ? (arrTime.difference(depTime).inSeconds / 60).round()
+      : 0;
+  final rawMins = spanMins > 0
+      ? spanMins
+      : durationMinutes(s['staticDuration']) > 0
+      ? durationMinutes(s['staticDuration'])
+      : durationMinutes(s['duration']);
   return DirectionsRouteStep(
     travelMode: 'TRANSIT',
     points: pts,
-    durationMinutes: durationMinutes(s['staticDuration']),
+    durationMinutes: math.max(1, rawMins),
     transitLineId: id,
     transitLineColorHex: st?.colorHex ?? '',
     transitLineLabel: st?.label ?? '',

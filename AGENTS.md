@@ -27,7 +27,7 @@ Platform scaffolding is kept in `android/`, `ios/`, `macos/`, and `web/`. Curren
 `lib/model/inception_model_client.dart` also reads these optional build-time overrides:
 
 - `BAYHOP_MODEL_BASE_URL` (default `https://api.inceptionlabs.ai/v1`)
-- `BAYHOP_MODEL_ID` (default `mercury-2`)
+- `BAYHOP_MODEL_ID` (default `mercury-3`)
 - `BAYHOP_MODEL_TEMPERATURE` (default `0.75`)
 - `BAYHOP_MODEL_MAX_TOKENS` (default `8192`)
 - `BAYHOP_MODEL_REASONING_EFFORT` (default `medium`); the sentinel value `none` omits `reasoning_effort` from the request instead of sending the literal value.

@@ -13,6 +13,7 @@ import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/saved_itinerary_transit_planner.dart';
+import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_route_geometry.dart';
 import 'package:bayhop/transit/transit_route_request.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
@@ -76,7 +77,14 @@ class TransitModeController {
   late final JourneyWatchController journeyWatch;
   final routeOverlay = ValueNotifier<MapRouteOverlay?>(null);
   final routePreviewUnavailable = ValueNotifier<bool>(false);
+  final isPlanning = ValueNotifier<bool>(false);
   ValueListenable<GenUiSessionState> get state => session.conversationState;
+
+  void clearRouteOverlay() {
+    if (_disposed) return;
+    routeOverlay.value = null;
+    routePreviewUnavailable.value = true;
+  }
 
   void sendMessage(String text) {
     final q = text.trim();
@@ -148,9 +156,15 @@ class TransitModeController {
         origin: o,
         destination: d,
         mode: DirectionsTravelMode.values.byName(sel.mode.name),
-        departureTime: sel.mode == TransitRouteMode.transit ? _now() : null,
+        departureTime: sel.mode == TransitRouteMode.transit
+            ? _departureTimeFor(sel.journey.depart)
+            : null,
       );
       if (_disposed) return;
+      if (sel.mode == TransitRouteMode.transit &&
+          !_matchesSelectedTransit(sel.journey, route, ov)) {
+        return;
+      }
       final up = buildDirectionsRouteOverlay(
         route,
         origin: o,
@@ -170,6 +184,43 @@ class TransitModeController {
     }
   }
 
+  bool _matchesSelectedTransit(
+    TransitJourney journey,
+    DirectionsRoute route,
+    MapRouteOverlay fallback,
+  ) {
+    final hasDetailed = fallback.segments.any(
+      (s) => !s.dashed && s.points.length > 2,
+    );
+    if (!hasDetailed) return true;
+    final wanted = {
+      for (final l in journey.legs)
+        if (l.type == TransitLegType.ride &&
+            l.line.isNotEmpty &&
+            !regionalLineIds.contains(l.line))
+          l.line,
+    };
+    if (wanted.isEmpty) return true;
+    final got = {
+      for (final s in route.transitSteps)
+        if (s.transitLineId.isNotEmpty) s.transitLineId,
+    };
+    return got.isEmpty || wanted.any(got.contains);
+  }
+
+  DateTime _departureTimeFor(String depart) {
+    final now = _now();
+    final mins = tryParseClockMinutes(depart);
+    if (mins == null) return now;
+    var dt = now.isUtc
+        ? DateTime.utc(now.year, now.month, now.day, mins ~/ 60, mins % 60)
+        : DateTime(now.year, now.month, now.day, mins ~/ 60, mins % 60);
+    if (dt.isBefore(now.subtract(const Duration(minutes: 20)))) {
+      dt = dt.add(const Duration(days: 1));
+    }
+    return dt;
+  }
+
   Future<void> routeSavedItinerary({
     List<ItineraryStop>? stops,
     String? fallbackQuery,
@@ -178,12 +229,17 @@ class TransitModeController {
     final q = fallbackQuery ?? transitRouteRequestFor(list);
     if (_disposed || q == null) return;
     final seq = ++_requestSeq;
-    final p = await _planner.plan(
-      stops: list,
-      currentLocation: _locationListenable.value.fix?.coordinate,
-      departureTime: _now(),
-    );
-    if (!_disposed && seq == _requestSeq) sendMessage(_routePrompt(q, p));
+    isPlanning.value = true;
+    try {
+      final p = await _planner.plan(
+        stops: list,
+        currentLocation: _locationListenable.value.fix?.coordinate,
+        departureTime: _now(),
+      );
+      if (!_disposed && seq == _requestSeq) sendMessage(_routePrompt(q, p));
+    } finally {
+      if (!_disposed && seq == _requestSeq) isPlanning.value = false;
+    }
   }
 
   void dispose() {
@@ -192,6 +248,7 @@ class TransitModeController {
     session.dispose();
     routeOverlay.dispose();
     routePreviewUnavailable.dispose();
+    isPlanning.dispose();
     for (final close in _closers) {
       close();
     }

@@ -86,7 +86,7 @@ class GooglePlacesClient extends JsonHttpClient<PlacesException> {
     String? languageCode,
     String? regionCode,
     bool? openNow,
-  }) {
+  }) async {
     final q = query.trim();
     _req(q.isNotEmpty, 'Text search query is required');
     _validate(maxResultCount, locationBias);
@@ -111,7 +111,7 @@ class GooglePlacesClient extends JsonHttpClient<PlacesException> {
     NearbyRankPreference? rankPreference,
     String? languageCode,
     String? regionCode,
-  }) {
+  }) async {
     final c = PlaceSearchCircle(
       latitude: latitude,
       longitude: longitude,

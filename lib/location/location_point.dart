@@ -24,9 +24,10 @@ double distanceMetersBetween(LocationCoordinate a, LocationCoordinate b) {
   final lat2 = _rad(b.latitude);
   final dLat = _rad(b.latitude - a.latitude);
   final dLon = _rad(b.longitude - a.longitude);
-  final h =
+  final rawH =
       math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1) * math.cos(lat2) * math.sin(dLon / 2) * math.sin(dLon / 2);
+  final h = rawH.clamp(0.0, 1.0);
   return earthRadiusMeters * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h));
 }
 

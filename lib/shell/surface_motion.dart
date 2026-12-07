@@ -49,7 +49,7 @@ class SurfaceMotionController extends ValueNotifier<bool> {
   }
 }
 
-/// Exposes the shell's [SurfaceMotionController] to `BayHopFrostedSurface`
+/// Exposes the shell's [SurfaceMotionController] to `BayHopSurface`
 /// instances anywhere under the shell Stack.
 ///
 /// Surfaces must tolerate a missing scope (widget tests and modal routes

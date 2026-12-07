@@ -120,7 +120,6 @@ class JourneyWatchController extends ChangeNotifier {
         .caltrain511 => _client.fetch511Departures(
           agency: 'CT',
           stopName: target.stationIdentifier,
-          lineFilter: 'caltrain',
         ),
       };
       return matchWatchedDeparture(await board, target, _now());

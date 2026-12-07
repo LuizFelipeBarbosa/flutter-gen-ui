@@ -53,7 +53,7 @@ bart-red|BART|Red Line||ED1C24|FFFFFF
 bart-beige|BART|OAK Airport||C7B299|1A1206
 muni-j|Muni|J Church|J|E68A00|1A0E00
 muni-k|Muni|K Ingleside|K|549BBE|06202B
-muni-l|Muni|L Taraval|L|7C5CBF|FFFFFF
+muni-l|Muni|L Taraval|L|92278F|FFFFFF
 muni-m|Muni|M Ocean View|M|008752|FFFFFF
 muni-n|Muni|N Judah|N|005B9A|FFFFFF
 muni-t|Muni|T Third|T|D31245|FFFFFF
@@ -155,19 +155,38 @@ String transitLineIdFor(
               '${json_util.trimmedString(vehicle['type'])}'
           .toLowerCase();
 
-  if (hay.contains('bart')) {
+  if (hay.contains('bart') || hay.contains('bay area rapid transit')) {
     for (final e in bartColorLineIds.entries) {
       if (hay.contains(e.key.toLowerCase())) return e.value;
     }
+    final shortUpper = shortName.toUpperCase();
+    for (final e in _bartGtfsPrefixes.entries) {
+      if (shortUpper == e.key || shortUpper.startsWith('${e.key}-')) {
+        return e.value;
+      }
+    }
+    final hex = normalizeLineHexColor(
+      json_util.nullableTrimmedString(line['color']),
+    );
+    if (_bartGtfsHexLineIds[hex] case final id?) return id;
     if (hay.contains('oak')) return oakAirportConnectorLineId;
   }
-  if (hay.contains('muni') || hay.contains('sfmta')) {
+  if (hay.contains('muni') ||
+      hay.contains('sfmta') ||
+      hay.contains('san francisco municipal')) {
     if (muniMetroLineIds[shortName.toUpperCase()] case final id?) return id;
   }
   if (hay.contains('caltrain')) return 'caltrain';
   if (hay.contains('ferry')) return regionalFerryLineId;
   if (hay.contains('bus')) return regionalBusLineId;
-  if (hay.contains('rail') || hay.contains('train')) return regionalRailLineId;
+  if (hay.contains('rail') ||
+      hay.contains('train') ||
+      hay.contains('subway') ||
+      hay.contains('metro') ||
+      hay.contains('tram') ||
+      hay.contains('monorail')) {
+    return regionalRailLineId;
+  }
   return regionalTransitLineId;
 }
 
@@ -192,6 +211,31 @@ String transitLineIdFor(
   return (colorHex: colorHex, label: label, operatorName: operatorName);
 }
 
+const Map<String, String> _bartGtfsPrefixes = {
+  'YL': 'bart-yellow',
+  'OR': 'bart-orange',
+  'GN': 'bart-green',
+  'BL': 'bart-blue',
+  'RD': 'bart-red',
+  'BG': oakAirportConnectorLineId,
+  'OAK': oakAirportConnectorLineId,
+};
+
+const Map<String, String> _bartGtfsHexLineIds = {
+  'FFFF33': 'bart-yellow',
+  'FFC72C': 'bart-yellow',
+  'FF9933': 'bart-orange',
+  'F4922A': 'bart-orange',
+  '339933': 'bart-green',
+  '4DB848': 'bart-green',
+  '0099CC': 'bart-blue',
+  '0091D2': 'bart-blue',
+  'FF0000': 'bart-red',
+  'ED1C24': 'bart-red',
+  'D5CFA3': oakAirportConnectorLineId,
+  'C7B299': oakAirportConnectorLineId,
+};
+
 const Map<String, String> bartColorLineIds = {
   'YELLOW': 'bart-yellow',
   'ORANGE': 'bart-orange',
@@ -213,9 +257,9 @@ const Map<String, String> muniMetroLineIds = {
 const _extraBartAliasTable = '''
 montgomery|MONT,powell|POWL,civic|CIVC,16th|16TH,24th|24TH,12th|12TH
 oakland city center|12TH,downtown oakland|12TH,19th|19TH,berkeley|DBRK
-del norte|DELN,pittsburg|PITT,bay point|PITT,bayfair|BAYF,berryessa|BERY
+del norte|DELN,pittsburg center|PCTR,pittsburg|PITT,bay point|PITT,bayfair|BAYF,berryessa|BERY
 north san jose|BERY,west dublin|WDUB,dublin|DUBL,pleasanton|DUBL,balboa|BALB
-daly|DALY,south sf|SSAN,san francisco international|SFIA
+daly|DALY,south sf|SSAN,sf airport|SFIA,san francisco international|SFIA
 san francisco airport|SFIA,oak airport|OAKL,oakland international|OAKL
 ''';
 

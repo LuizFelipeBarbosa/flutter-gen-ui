@@ -92,8 +92,8 @@ void main() {
     for (final s in ['Missing Place', 'Broken Place']) {
       expect(find.text(s), findsOneWidget);
     }
-    expect(find.text('not found on map'), findsNWidgets(2));
-    expect((_op(t, 0), _op(t, 1)), (0.5, 0.5));
+    expect(find.text('Not found on map'), findsNWidgets(2));
+    expect((_op(t, 0), _op(t, 1)), (0.55, 0.55));
 
     final h2 = await pump(
       t,
@@ -118,7 +118,7 @@ void main() {
     ]) {
       expect(find.text(s), findsOneWidget);
     }
-    expect(find.text('not found on map'), findsNWidgets(2));
-    expect((_op(t, 0), _op(t, 1), _op(t, 2)), (1.0, 0.5, 0.5));
+    expect(find.text('Not found on map'), findsNWidgets(2));
+    expect((_op(t, 0), _op(t, 1), _op(t, 2)), (1.0, 0.55, 0.55));
   });
 }

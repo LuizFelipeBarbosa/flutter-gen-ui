@@ -6,22 +6,27 @@ import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
 void main() {
   testWidgets('TransitRoutePreview defaults, grounding, nav', (t) async {
     await _pump(t, _route('def', modes: const ['bus', 'walk']));
-    _has('Home|Ferry|Estimated|Travel time: Unknown|Bus|Walk');
-    _has('Transfers: Unknown|Walking: Unknown|Fare: Unknown');
-    _has('Service alerts: Unknown');
+    _has('Home|Ferry|Estimated|Bus|Walk');
+    expect(find.textContaining('Unknown'), findsNothing);
+    expect(
+      find.text('Tap Start navigation for live timing and fare.'),
+      findsOneWidget,
+    );
 
     final err = FakeTransitRouteClient(
       onFetch: (_, _, _, _, _) async =>
           throw const GoogleRoutesTransitException('down'),
     );
     await _pump(t, _route('err', q: 'Ferry SF', rc: err), pumps: 2);
-    _has('Travel time: Unknown|Transfers: Unknown|Estimated');
+    _has('Estimated');
+    expect(find.textContaining('Unknown'), findsNothing);
 
     String? act;
     Map<String, Object?>? ctx;
@@ -59,13 +64,14 @@ void main() {
       onAction: (n, c) => ev.add((n, c)),
     );
     await _pump(t, tl, pumps: 3);
-    _has('Oakland|1|transit: BART 12 min|transit: Unknown');
-    expect(find.byIcon(Icons.restaurant_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.local_cafe_rounded), findsOneWidget);
+    _has('Oakland|1|transit: BART 12 min');
+    expect(find.text('transit: Unknown'), findsNothing);
+    expect(find.byIcon(PhosphorIconsFill.forkKnife), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsFill.coffee), findsOneWidget);
     final img = t.widget<Image>(find.byType(Image)).image as ResizeImage;
     expect((img.imageProvider as NetworkImage).url, contains('/media'));
 
-    await t.tap(find.byIcon(Icons.add_rounded).first);
+    await t.tap(find.byIcon(PhosphorIconsBold.plus).first);
     await t.tap(find.text('Add all stops'));
     await t.tap(find.text('Start navigation'));
     expect(ev.map((e) => e.$1), [
@@ -91,8 +97,8 @@ void main() {
       onAction: _noop,
     );
     await _pump(t, ItineraryScope(controller: ctrl, child: saved));
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.add_rounded), findsNWidgets(2));
+    expect(find.byIcon(PhosphorIconsBold.check), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsBold.plus), findsNWidgets(2));
   });
 }
 

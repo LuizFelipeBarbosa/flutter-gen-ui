@@ -6,6 +6,18 @@
   FLUTTER_VERSION = "3.44.4"
 
 [[redirects]]
+  from = "/api/bart/*"
+  to = "https://api.bart.gov/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/511/*"
+  to = "https://api.511.org/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

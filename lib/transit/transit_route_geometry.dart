@@ -16,7 +16,8 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
     currentLocation: currentLocation,
   );
 
-  for (final leg in journey.legs) {
+  for (var i = 0; i < journey.legs.length; i++) {
+    final leg = journey.legs[i];
     switch (leg.type) {
       case TransitLegType.ride:
         final from =
@@ -46,9 +47,23 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
           }
         }
       case TransitLegType.change:
+        TransitLeg? nextRide;
+        for (var j = i + 1; j < journey.legs.length; j++) {
+          if (journey.legs[j].type == TransitLegType.ride) {
+            nextRide = journey.legs[j];
+            break;
+          }
+        }
+        TransitLeg? prevRide;
+        for (var j = i - 1; j >= 0; j--) {
+          if (journey.legs[j].type == TransitLegType.ride) {
+            prevRide = journey.legs[j];
+            break;
+          }
+        }
         final pt = _routePoint(
           leg.station,
-          lineId: lastRide?.line ?? firstRide?.line,
+          lineId: prevRide?.line ?? nextRide?.line ?? firstRide?.line,
           currentLocation: currentLocation,
         );
         if (pt != null) {
@@ -58,7 +73,9 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
               coordinate: pt.coordinate,
               label: pt.label,
               kind: MapRouteMarkerKind.transfer,
-              color: BayHopRouteColors.transfer,
+              color: nextRide != null && nextRide.line.isNotEmpty
+                  ? nextRide.resolvedLine.color
+                  : BayHopRouteColors.transfer,
             ),
           );
         }
@@ -104,26 +121,28 @@ MapRouteOverlay? buildTransitJourneyRouteOverlay(
   Color endpointColor(TransitLeg? ride) => ride == null || ride.line.isEmpty
       ? BayHopRouteColors.walk
       : ride.resolvedLine.color;
+  final originCoord = origin?.coordinate ?? segments.first.points.first;
+  final destCoord = dest?.coordinate ?? segments.last.points.last;
 
   return MapRouteOverlay(
     id: transitJourneyOverlayId(journey),
     segments: segments,
     markers: [
-      if (origin != null)
-        MapRouteMarker(
-          coordinate: origin.coordinate,
-          label: origin.isCurrentLocation ? 'Current location' : journey.from,
-          kind: MapRouteMarkerKind.origin,
-          color: endpointColor(firstRide),
-        ),
+      MapRouteMarker(
+        coordinate: originCoord,
+        label: origin?.isCurrentLocation ?? false
+            ? 'Current location'
+            : journey.from,
+        kind: MapRouteMarkerKind.origin,
+        color: endpointColor(firstRide),
+      ),
       ...transfers,
-      if (dest != null)
-        MapRouteMarker(
-          coordinate: dest.coordinate,
-          label: dest.label,
-          kind: MapRouteMarkerKind.destination,
-          color: endpointColor(lastRide),
-        ),
+      MapRouteMarker(
+        coordinate: destCoord,
+        label: dest?.label ?? journey.to,
+        kind: MapRouteMarkerKind.destination,
+        color: endpointColor(lastRide),
+      ),
     ],
   );
 }
@@ -143,19 +162,19 @@ BayAreaTransitStop? resolveTransitRouteStop(String text, {String? lineId}) {
     }
   }
 
-  final candidates = <BayAreaTransitStop>[];
+  final exact = <BayAreaTransitStop>[];
+  final partial = <BayAreaTransitStop>[];
   for (final stop in bayAreaTransitStops) {
     final name = _norm(stop.name);
     final id = _norm(stop.id);
     final abbr = _norm(stop.bartAbbr ?? '');
-    if (query == name ||
-        query == id ||
-        query == abbr ||
-        name.contains(query) ||
-        query.contains(name)) {
-      candidates.add(stop);
+    if (query == name || query == id || query == abbr) {
+      exact.add(stop);
+    } else if (name.contains(query) || query.contains(name)) {
+      partial.add(stop);
     }
   }
+  final candidates = exact.isNotEmpty ? exact : partial;
   if (candidates.isEmpty) return null;
   if (normalizedLine != null && normalizedLine.isNotEmpty) {
     for (final stop in candidates) {
@@ -233,15 +252,50 @@ List<LocationCoordinate> _ridePoints(
   final fi = seq.indexOf(fId);
   final ti = seq.indexOf(tId);
   if (fi < 0 || ti < 0) return [from.coordinate, to.coordinate];
-  final ids = fi <= ti
-      ? seq.sublist(fi, ti + 1)
-      : seq.sublist(ti, fi + 1).reversed;
-  final pts = [
-    for (final id in ids)
-      if (bayAreaTransitStopsById[id] case final s?) s.coordinate,
-  ];
+  final ids =
+      (fi <= ti ? seq.sublist(fi, ti + 1) : seq.sublist(ti, fi + 1).reversed)
+          .toList();
+  final pts = <LocationCoordinate>[];
+  for (var i = 0; i < ids.length; i++) {
+    final stop = bayAreaTransitStopsById[ids[i]];
+    if (stop == null) continue;
+    pts.add(stop.coordinate);
+    if (i + 1 < ids.length) {
+      pts.addAll(_corridorWaypoints(ids[i], ids[i + 1]));
+    }
+  }
   return pts.length > 1 ? pts : [from.coordinate, to.coordinate];
 }
+
+List<LocationCoordinate> _corridorWaypoints(String a, String b) {
+  final forward = _segmentWaypoints['$a>$b'];
+  if (forward != null) return forward;
+  final reverse = _segmentWaypoints['$b>$a'];
+  if (reverse != null) return reverse.reversed.toList();
+  return const [];
+}
+
+const Map<String, List<LocationCoordinate>> _segmentWaypoints = {
+  // Muni N Judah curves along the Embarcadero waterfront instead of cutting
+  // diagonally through Rincon Hill.
+  'muni-4th-king>muni-embarcadero': [
+    LocationCoordinate(latitude: 37.7795, longitude: -122.3885),
+    LocationCoordinate(latitude: 37.7866, longitude: -122.3880),
+    LocationCoordinate(latitude: 37.7924, longitude: -122.3924),
+  ],
+  // BART SFO-Millbrae runs via the San Bruno/Millbrae wye rather than cutting
+  // directly across SFO runways.
+  'bart-sfo>bart-millbrae': [
+    LocationCoordinate(latitude: 37.6245, longitude: -122.4045),
+    LocationCoordinate(latitude: 37.6140, longitude: -122.3988),
+  ],
+  // BART Green/Blue curve smoothly through the Oakland Wye between Lake
+  // Merritt and West Oakland.
+  'bart-lake-merritt>bart-west-oakland': [
+    LocationCoordinate(latitude: 37.7995, longitude: -122.2775),
+    LocationCoordinate(latitude: 37.8035, longitude: -122.2865),
+  ],
+};
 
 String _norm(String value) => value
     .trim()
@@ -333,16 +387,24 @@ const _stopAliasTable = '''
 12th=bart-12th-st-oakland|12th oakland=bart-12th-st-oakland
 19th=bart-19th-st-oakland|19th oakland=bart-19th-st-oakland
 4th and king=sf-caltrain|4th king=sf-caltrain|sf 4th and king=sf-caltrain
-sf caltrain=sf-caltrain|san francisco=sf-caltrain
+sf=sf-caltrain|san francisco=sf-caltrain
 san francisco 4th and king=sf-caltrain
-south san francisco=caltrain-south-san-francisco
-san francisco airport=bart-sfo|san francisco international=bart-sfo
+south sf=caltrain-south-san-francisco|south san francisco=caltrain-south-san-francisco
+sf airport=bart-sfo|san francisco airport=bart-sfo|san francisco international=bart-sfo
 sfo=bart-sfo|oak=bart-oakland-airport|oak airport=bart-oakland-airport
 oakland airport=bart-oakland-airport|oakland international=bart-oakland-airport
+pittsburg center=bart-pittsburg-center|pctr=bart-pittsburg-center
 berryessa=bart-berryessa|north san jose=bart-berryessa
 dublin=bart-dublin-pleasanton|pleasanton=bart-dublin-pleasanton
 west dublin=bart-west-dublin-pleasanton
 west dublin pleasanton=bart-west-dublin-pleasanton
+chinatown=muni-chinatown-rose-pak|chinatown rose pak=muni-chinatown-rose-pak
+union square=muni-union-square-market-st|union square market st=muni-union-square-market-st
+moscone=muni-yerba-buena-moscone|yerba buena=muni-yerba-buena-moscone
+chase center=muni-chase-center|ucsf chase center=muni-chase-center
+dolores park=muni-dolores-park|9th and irving=muni-9th-irving
+golden gate park=muni-9th-irving|ocean beach=muni-ocean-beach
+sfsu=muni-sfsu|sf state=muni-sfsu|stonestown=muni-stonestown|sf zoo=muni-sf-zoo
 ''';
 
 final Map<String, String> _stopAliases = Map.unmodifiable({
@@ -394,8 +456,8 @@ final Map<String, List<String>> lineStopSequences = Map.unmodifiable({
   'bart-yellow': [
     ..._prefixed(
       'bart',
-      'antioch,pittsburg-bay-point,north-concord,concord,pleasant-hill,'
-          'walnut-creek,lafayette,orinda,rockridge',
+      'antioch,pittsburg-center,pittsburg-bay-point,north-concord,concord,'
+          'pleasant-hill,walnut-creek,lafayette,orinda,rockridge',
     ),
     ..._bartOakland,
     ..._bartSf,
@@ -417,18 +479,29 @@ final Map<String, List<String>> lineStopSequences = Map.unmodifiable({
       'bart',
       'dublin-pleasanton,west-dublin-pleasanton,castro-valley',
     ),
-    ..._bartEastSouth.reversed.skip(1),
+    ..._bartEastSouth.reversed,
     ..._bartSf,
   ],
   'bart-beige': const ['bart-coliseum', 'bart-oakland-airport'],
-  'muni-j': _muniSubway,
-  'muni-k': _muniWest,
-  'muni-l': _muniWest,
-  'muni-m': _muniWest,
-  'muni-n': ['muni-4th-king', ..._muniSubway],
+  'muni-j': [
+    ..._muniSubway,
+    ..._prefixed('muni', 'dolores-park,24th-church,balboa-park-muni'),
+  ],
+  'muni-k': [..._muniWest, 'muni-balboa-park-muni'],
+  'muni-l': [..._muniWest, 'muni-sf-zoo'],
+  'muni-m': [
+    ..._muniWest,
+    ..._prefixed('muni', 'stonestown,sfsu,balboa-park-muni'),
+  ],
+  'muni-n': [
+    'muni-4th-king',
+    ..._muniSubway,
+    ..._prefixed('muni', 'duboce-church,9th-irving,ocean-beach'),
+  ],
   'muni-t': _prefixed(
     'muni',
-    '4th-king,embarcadero,montgomery,powell,civic-center',
+    'chinatown-rose-pak,union-square-market-st,yerba-buena-moscone,'
+        '4th-brannan,4th-king,chase-center,sunnydale',
   ),
   'caltrain': [
     for (final s in bayAreaTransitStops)

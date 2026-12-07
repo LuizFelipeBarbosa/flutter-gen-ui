@@ -3,14 +3,14 @@ import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 typedef _C = BayHopColors;
 typedef _T = BayHopText;
-const _inv = 'Trying again usually fixes it.';
+const _inv = 'Try again in a moment.';
 const _timeout =
-    'The model didn’t answer in time. Check your connection and try again.';
-const _noCards =
-    'Cards didn’t render for this answer — try again for the full view.';
+    'This request took too long. Check your connection and try again.';
+const _noCards = 'Full trip details did not load — try again to refresh.';
 
 class GenUiErrorCard extends StatelessWidget {
   const GenUiErrorCard({
@@ -25,25 +25,35 @@ class GenUiErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prose = latestText.trim();
-    final hasProse = prose.isNotEmpty;
+    final hasProse = prose.isNotEmpty && !_looksLikeCodeOrJson(prose);
     final isCfg = error.kind == .config;
     final m = error.message;
     final (t, b) = switch (error.kind) {
-      .config => ('Missing API key', m),
+      .config => ('Configuration required', m),
       .api => ('Couldn’t reach the service', m),
-      .timeout => ('That took too long', _timeout),
-      .invalidResponse => ('Couldn’t build that view', '$m $_inv'),
+      .timeout => ('Request timed out', _timeout),
+      .invalidResponse => ('Couldn’t load that view', '$m $_inv'),
     };
-    final showProse = hasProse && !isCfg;
+    final showProse = hasProse && !isCfg && error.kind != .timeout;
     final i = isCfg
-        ? Icons.key_off_rounded
+        ? PhosphorIconsRegular.key
         : hasProse
-        ? Icons.short_text_rounded
-        : Icons.cloud_off_rounded;
-    final sq = SizedBox.square(dimension: 34, child: exIc(i, 19, _C.warn));
-    final badge = exBox(sq, const Color(0x24E8920B), 11);
-    final title = showProse ? 'Here’s the short answer' : t;
-    final ht = exE(Text(title, style: _T.display(size: 16)));
+        ? PhosphorIconsRegular.article
+        : PhosphorIconsRegular.cloudSlash;
+    final sq = SizedBox.square(
+      dimension: 34,
+      child: exIc(i, 18, _C.warnText),
+    );
+    final badge = Container(
+      decoration: bayHopSquircleDecoration(
+        color: _C.warnSurface,
+        radius: 10,
+        borderColor: const Color(0xFFE7D3AA),
+      ),
+      child: sq,
+    );
+    final title = showProse ? 'Quick summary' : t;
+    final ht = exE(Text(title, style: _T.display(size: 16.5)));
     final hdr = exRowC([badge, ht], 11);
     final full = hasProse || isCfg;
     final ml = full ? null : 4;
@@ -52,12 +62,19 @@ class GenUiErrorCard extends StatelessWidget {
     final body = Text(txt, maxLines: ml, overflow: ov, style: _T.ink2);
     const k = ValueKey('genui-error-retry');
     const l = Text('Try again');
-    final ri = exIc(Icons.refresh_rounded);
+    final ri = exIc(PhosphorIconsRegular.arrowClockwise, 16);
     final r = FilledButton.icon(key: k, onPressed: onRetry, icon: ri, label: l);
     final note = showProse ? Text(_noCards, style: _T.muted) : null;
     final ch = [hdr, body, ?note, if (!isCfg) r];
-    return bayHopCard(radius: 18, child: exCol(ch, 10));
+    return bayHopCard(child: exCol(ch, 10));
   }
+
+  static bool _looksLikeCodeOrJson(String s) =>
+      s.startsWith('```') ||
+      s.startsWith('{') ||
+      s.startsWith('[') ||
+      s.contains('"createSurface"') ||
+      s.contains('"updateComponents"');
 }
 
 class GenUiDegradedBanner extends StatelessWidget {
@@ -65,18 +82,28 @@ class GenUiDegradedBanner extends StatelessWidget {
   final VoidCallback onRegenerate;
   @override
   Widget build(BuildContext context) {
-    final ic = exIc(Icons.info_outline_rounded, 19, _C.warn);
-    final st = exSt(13, _C.warnText);
-    final lb = exE(Text('Some details may not have rendered', style: st));
+    final ic = exIc(PhosphorIconsRegular.info, 18, _C.warnText);
+    final st = exSt(13, _C.warnText, .w600);
+    final lb = exE(Text('Some details couldn’t be loaded', style: st));
     final s = TextButton.styleFrom(
       foregroundColor: _C.warnText,
       visualDensity: .compact,
     );
     const k = ValueKey('genui-degraded-regenerate');
-    const l = Text('Regenerate');
+    const l = Text('Refresh');
     final b = TextButton(key: k, onPressed: onRegenerate, style: s, child: l);
     const dk = ValueKey('genui-degraded-banner');
     final r = exRowC([ic, lb, b], 10);
-    return bayHopCard(key: dk, radius: 16, padding: exHv(14, 10), child: r);
+    return Container(
+      key: dk,
+      width: .infinity,
+      padding: exHv(13, 9),
+      decoration: bayHopSquircleDecoration(
+        color: _C.warnSurface,
+        radius: 12,
+        borderColor: const Color(0xFFE7D3AA),
+      ),
+      child: r,
+    );
   }
 }

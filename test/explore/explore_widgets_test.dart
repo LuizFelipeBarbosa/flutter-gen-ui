@@ -5,6 +5,7 @@ import 'package:bayhop/location/location.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../support/fakes.dart';
 
@@ -47,7 +48,7 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(find.byType(Image), findsNothing);
-    expect(find.byIcon(Icons.explore_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.compass), findsOneWidget);
   });
 
   testWidgets('places layouts, dedupe, photos, cacheWidth', (t) async {
@@ -122,7 +123,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byTooltip('Add to itinerary'), findsNWidgets(2));
     expect(find.byTooltip('In itinerary'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsBold.check), findsOneWidget);
     ctrl.addFromAction({'id': 'coffee', 'title': 'Coffee Stop'});
     await t.pumpAndSettle();
     expect(find.byTooltip('In itinerary'), findsNWidgets(2));
