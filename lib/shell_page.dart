@@ -127,6 +127,7 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     transitPlanner: _w.transitPlanner,
     directionsClient: _w.directionsClient,
     liveDeparturesClient: _live,
+    placesClient: _places,
     currentTime: _w.currentTime,
   );
   late final _explore = ExploreModeController(
@@ -134,6 +135,9 @@ class _BayHopShellPageState extends State<BayHopShellPage>
     itineraryController: _itin,
     placeOverlayController: _o,
     exploreContext: _ctx,
+    placesClient: _places,
+    directionsClient: _w.directionsClient,
+    liveDeparturesClient: _live,
     currentTime: _w.currentTime,
     modelClientBuilder: _w.exploreModelClientBuilder,
     sessionStore: _w.exploreSessionStore,

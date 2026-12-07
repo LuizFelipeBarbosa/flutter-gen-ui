@@ -2,14 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bayhop/conversation.dart';
+import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/explore_catalog.dart';
 import 'package:bayhop/explore/explore_context.dart';
 import 'package:bayhop/explore/explore_prompt.dart';
 import 'package:bayhop/explore/explore_session_store.dart';
 import 'package:bayhop/explore/itinerary.dart';
+import 'package:bayhop/genui_tools.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/inception_model_client.dart';
 import 'package:bayhop/model/model_client.dart';
+import 'package:bayhop/places/places.dart';
+import 'package:bayhop/transit/google_routes_transit_client.dart';
+import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:genui/genui.dart';
 
@@ -19,6 +24,10 @@ class ExploreModeController extends ChangeNotifier {
     required this.itineraryController,
     this.placeOverlayController,
     this.exploreContext,
+    GooglePlacesClient? placesClient,
+    TransitRouteClient? routeClient,
+    DirectionsClient? directionsClient,
+    LiveDeparturesClient? liveDeparturesClient,
     DateTime Function()? currentTime,
     ModelClient Function({required String systemPrompt})? modelClientBuilder,
     ExploreSessionStore? sessionStore,
@@ -27,6 +36,13 @@ class ExploreModeController extends ChangeNotifier {
       catalogBuilder: () => _catalog,
       systemPrompt: exploreSystemPrompt,
       contextProvider: _contextForModel,
+      tools: buildBayHopGenUiTools(
+        placesClient: placesClient,
+        routeClient: routeClient,
+        directionsClient: directionsClient,
+        liveDeparturesClient: liveDeparturesClient,
+        now: currentTime,
+      ),
       currentTime: currentTime,
       modelClientBuilder: ({required systemPrompt}) =>
           _model = (modelClientBuilder ?? InceptionModelClient.new)(
@@ -231,11 +247,23 @@ class ExploreModeController extends ChangeNotifier {
     final def = live.definition.value;
     if (def == null || !def.components.containsKey('root')) return;
     final defJson = def.toJson();
-    final sig = jsonEncode(defJson);
+    final rawData = live.dataModel.getValue<Object?>(DataPath.root);
+    final dataJson = rawData == null ? '{}' : jsonEncode(rawData);
+    final sig = '${jsonEncode(defJson)}|$dataJson';
     final isNew = _history.lastOrNull?.signature != sig;
     if (isNew) {
       _dropForward();
-      _history.add(._(_latestRequest, sig, live, .fromJson(defJson), this));
+      final snapModel = InMemoryDataModel();
+      if (rawData != null) {
+        try {
+          snapModel.update(DataPath.root, jsonDecode(dataJson));
+        } on Object {
+          // Leave empty if not JSON-serializable.
+        }
+      }
+      _history.add(
+        ._(_latestRequest, sig, live, .fromJson(defJson), snapModel, this),
+      );
       if (_history.length > 20) _history.removeAt(0).dispose();
     }
     if (isNew || _index != _history.length - 1) {
@@ -275,19 +303,21 @@ class ExploreSurfaceSnapshot implements SurfaceContext {
     this.signature,
     this._live,
     SurfaceDefinition def,
+    this._dataModel,
     this._owner,
   ) : _def = ValueNotifier(def);
   final String request;
   final String signature;
   final SurfaceContext _live;
   final ValueNotifier<SurfaceDefinition?> _def;
+  final InMemoryDataModel _dataModel;
   final ExploreModeController _owner;
   @override
   Catalog? get catalog => _owner._catalog;
   @override
   String get surfaceId => _live.surfaceId;
   @override
-  DataModel get dataModel => _live.dataModel;
+  DataModel get dataModel => _dataModel;
   @override
   ValueListenable<SurfaceDefinition?> get definition => _def;
   SurfaceContext get surfaceContext => this;
@@ -295,5 +325,8 @@ class ExploreSurfaceSnapshot implements SurfaceContext {
   void handleUiEvent(UiEvent e) => _owner.session.handleUiEvent(e);
   @override
   void reportError(Object e, StackTrace? st) => _live.reportError(e, st);
-  void dispose() => _def.dispose();
+  void dispose() {
+    _def.dispose();
+    _dataModel.dispose();
+  }
 }

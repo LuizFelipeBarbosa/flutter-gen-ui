@@ -94,7 +94,6 @@ class TransitSheetContent extends StatelessWidget {
   Widget _resultArea(GenUiSessionState st) {
     final (c, s) = (controller, controller.session);
     final lr = s.liveResponse;
-    if (st.isWaiting) return TransitGeneratingResult(liveResponse: lr);
     final del = TransitActionDelegate(
       onOpenExplore: onOpenExplore,
       onSuggestion: onSuggestion,
@@ -111,6 +110,21 @@ class TransitSheetContent extends StatelessWidget {
               actionDelegate: del,
             ),
           );
+    if (st.isWaiting) {
+      if (st.isStreamingSurface && surf != null) {
+        return exColS([
+          surf,
+          StreamingSurfaceBanner(
+            liveResponse: lr,
+            statusMessage: st.statusMessage,
+          ),
+        ], 10);
+      }
+      return TransitGeneratingResult(
+        liveResponse: lr,
+        statusMessage: st.statusMessage,
+      );
+    }
     final (lt, r) = (st.latestText, s.retryLast);
     if (st.error case final e?) {
       final card = GenUiErrorCard(error: e, latestText: lt, onRetry: r);
@@ -157,7 +171,7 @@ class TransitActionDelegate implements ActionDelegate {
     if (event is! UserActionEvent) return false;
     String? s(String k) => ju.nullableTrimmedString(event.context[k]);
     switch (event.name) {
-      case 'open_explore' || 'follow_up':
+      case 'open_explore' || 'follow_up' || 'build_custom_plan':
         final q = s('query');
         if (q == null) return false;
         event.name == 'open_explore' ? onOpenExplore?.call(q) : onSuggestion(q);
@@ -385,8 +399,13 @@ class TransitIdleResult extends StatelessWidget {
 }
 
 class TransitGeneratingResult extends StatelessWidget {
-  const TransitGeneratingResult({required this.liveResponse, super.key});
+  const TransitGeneratingResult({
+    required this.liveResponse,
+    this.statusMessage,
+    super.key,
+  });
   final ValueListenable<String> liveResponse;
+  final String? statusMessage;
   @override
   Widget build(BuildContext context) {
     Widget bar(double f, double h, [double r = 7]) => FractionallySizedBox(
@@ -396,7 +415,11 @@ class TransitGeneratingResult extends StatelessWidget {
     );
     final b = [bar(0.34, 13), bar(0.6, 42, 11), bar(1, 9, 5), bar(0.78, 9, 5)];
     final card = bayHopCard(child: exCol(b, 12));
-    return GenerationProgress(liveResponse: liveResponse, child: card);
+    return GenerationProgress(
+      liveResponse: liveResponse,
+      statusMessage: statusMessage,
+      child: card,
+    );
   }
 }
 

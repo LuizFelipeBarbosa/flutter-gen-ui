@@ -19,6 +19,8 @@ final _fenceOpen = RegExp(
   caseSensitive: false,
 );
 final _fenceLineClose = RegExp(r'(?:^|\r?\n)[ \t]*```[ \t]*(?=\r?\n|$)');
+final _surfaceIdField = RegExp(r'"surfaceId"\s*:\s*"([^"]+)"');
+final _componentsField = RegExp(r'"components"\s*:\s*\[');
 
 /// Synchronously extracts A2UI messages from a complete model response.
 /// Handles fenced ```json blocks (arrays or objects) and bare JSON objects/arrays.
@@ -121,6 +123,218 @@ A2uiParseResult parseA2uiResponse(String response) {
     text: text.toString(),
     firstError: firstError,
   );
+}
+
+/// Incrementally extracts A2UI messages from a streaming model response.
+///
+/// Works with both multi-message JSONL streams and single-array responses:
+/// emits complete top-level messages (`createSurface`, `updateComponents`,
+/// `updateDataModel`) as soon as each JSON object balances, AND peeks inside
+/// an in-progress `updateComponents` array to emit render-safe partial updates
+/// as individual component objects finish streaming.
+class IncrementalA2uiParser {
+  final StringBuffer _buf = StringBuffer();
+  int _cursor = 0;
+  String? _lastSurfaceId;
+
+  // Partial state while an `updateComponents` object is still streaming.
+  int _partialAnchor = -1;
+  int _partialCompScan = 0;
+  final Map<String, Map<String, Object?>> _partialRaw = {};
+  int _lastEmittedReadyCount = 0;
+
+  List<A2uiMessage> addChunk(String chunk) {
+    if (chunk.isEmpty) return const [];
+    _buf.write(chunk);
+    final raw = _buf.toString();
+    final out = <A2uiMessage>[];
+
+    while (_cursor < raw.length) {
+      _skipDelimiters(raw);
+      if (_cursor >= raw.length) break;
+
+      if (raw[_cursor] != '{') {
+        final next = raw.indexOf('{', _cursor);
+        if (next == -1) break;
+        _cursor = next;
+      }
+
+      final slice = raw.substring(_cursor);
+      final end = _balancedJsonEnd(slice);
+      if (end == null) {
+        final partial = _extractPartialUpdate(slice);
+        if (partial != null) out.add(partial);
+        break;
+      }
+
+      final block = slice.substring(0, end);
+      _cursor += end;
+      _resetPartial();
+
+      try {
+        final decoded = jsonDecode(block);
+        if (decoded is Map) {
+          final m = <String, Object?>{
+            for (final e in decoded.entries) '${e.key}': e.value,
+          };
+          final msg = A2uiMessage.fromJson(m);
+          if (msg case CreateSurface(:final surfaceId)) {
+            _lastSurfaceId = surfaceId;
+          } else if (msg case UpdateComponents(:final surfaceId)) {
+            _lastSurfaceId = surfaceId;
+          }
+          out.add(msg);
+        }
+      } on Object {
+        // Ignore malformed incremental objects; final parse handles errors.
+      }
+    }
+
+    return out;
+  }
+
+  void _skipDelimiters(String raw) {
+    while (_cursor < raw.length) {
+      final ch = raw[_cursor];
+      if (ch == ' ' ||
+          ch == '\n' ||
+          ch == '\r' ||
+          ch == '\t' ||
+          ch == ',' ||
+          ch == '[' ||
+          ch == ']') {
+        _cursor++;
+        continue;
+      }
+      if (raw.startsWith('```', _cursor)) {
+        final nl = raw.indexOf('\n', _cursor + 3);
+        _cursor = nl == -1 ? raw.length : nl + 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  void _resetPartial() {
+    _partialAnchor = -1;
+    _partialCompScan = 0;
+    _partialRaw.clear();
+    _lastEmittedReadyCount = 0;
+  }
+
+  UpdateComponents? _extractPartialUpdate(String slice) {
+    if (!slice.contains('"updateComponents"')) return null;
+    final compMatch = _componentsField.firstMatch(slice);
+    if (compMatch == null) return null;
+    final sid = _surfaceIdField.firstMatch(slice)?.group(1) ?? _lastSurfaceId;
+    if (sid == null || sid.isEmpty) return null;
+
+    if (_partialAnchor != _cursor) {
+      _partialAnchor = _cursor;
+      _partialCompScan = compMatch.end;
+      _partialRaw.clear();
+      _lastEmittedReadyCount = 0;
+    }
+
+    var added = false;
+    while (_partialCompScan < slice.length) {
+      final nextBrace = slice.indexOf('{', _partialCompScan);
+      if (nextBrace == -1) break;
+      final compSlice = slice.substring(nextBrace);
+      final compEnd = _balancedJsonEnd(compSlice);
+      if (compEnd == null) break;
+      _partialCompScan = nextBrace + compEnd;
+      try {
+        final decoded = jsonDecode(compSlice.substring(0, compEnd));
+        if (decoded is Map) {
+          final map = <String, Object?>{
+            for (final e in decoded.entries) '${e.key}': e.value,
+          };
+          final id = map['id'];
+          final comp = map['component'];
+          if (id is String &&
+              id.isNotEmpty &&
+              comp is String &&
+              comp.isNotEmpty) {
+            _partialRaw[id] = map;
+            added = true;
+          }
+        }
+      } on Object {
+        // Skip incomplete/non-component object.
+      }
+    }
+
+    if (!added || !_partialRaw.containsKey('root')) return null;
+    final ready = _prunePartialComponents(_partialRaw);
+    if (!ready.containsKey('root') || ready.length <= _lastEmittedReadyCount) {
+      return null;
+    }
+    final comps = <Component>[];
+    for (final entry in ready.values) {
+      try {
+        comps.add(Component.fromJson(entry));
+      } on Object {
+        return null;
+      }
+    }
+    _lastEmittedReadyCount = ready.length;
+    return UpdateComponents(surfaceId: sid, components: comps);
+  }
+
+  static Map<String, Map<String, Object?>> _prunePartialComponents(
+    Map<String, Map<String, Object?>> raw,
+  ) {
+    final ids = raw.keys.toSet();
+    final pruned = <String, Map<String, Object?>>{};
+    for (final e in raw.entries) {
+      final copy = Map<String, Object?>.of(e.value);
+      final child = copy['child'];
+      if (child is String && !ids.contains(child)) continue;
+
+      final children = copy['children'];
+      if (children is List) {
+        final available = [
+          for (final c in children)
+            if (c is String && ids.contains(c)) c,
+        ];
+        if (available.isEmpty) continue;
+        copy['children'] = available;
+      }
+
+      final tabs = copy['tabs'];
+      if (tabs is List) {
+        final readyTabs = [
+          for (final t in tabs)
+            if (t is Map && t['child'] is String && ids.contains(t['child'])) t,
+        ];
+        if (readyTabs.isEmpty) continue;
+        copy['tabs'] = readyTabs;
+      }
+
+      pruned[e.key] = copy;
+    }
+
+    // Second pass: ensure containers only point at IDs that survived pruning.
+    final validIds = pruned.keys.toSet();
+    final clean = <String, Map<String, Object?>>{};
+    for (final e in pruned.entries) {
+      final copy = Map<String, Object?>.of(e.value);
+      final child = copy['child'];
+      if (child is String && !validIds.contains(child)) continue;
+      final children = copy['children'];
+      if (children is List) {
+        final available = [
+          for (final c in children)
+            if (c is String && validIds.contains(c)) c,
+        ];
+        if (available.isEmpty) continue;
+        copy['children'] = available;
+      }
+      clean[e.key] = copy;
+    }
+    return clean;
+  }
 }
 
 int? _balancedJsonEnd(String input) {

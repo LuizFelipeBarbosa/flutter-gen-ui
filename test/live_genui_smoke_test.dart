@@ -8,7 +8,7 @@ import 'package:bayhop/explore/explore_prompt.dart';
 import 'package:bayhop/model/inception_model_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Live smoke test against the real Inception Mercury 2 API.
+/// Live smoke test against the real Inception Mercury 3 API.
 ///
 /// Skipped by default (no network calls in CI). Run manually to verify the
 /// prompt ↔ parser contract holds against the live model:

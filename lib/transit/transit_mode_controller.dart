@@ -6,9 +6,11 @@ import 'package:bayhop/directions/directions_models.dart';
 import 'package:bayhop/directions/directions_route_overlay.dart';
 import 'package:bayhop/directions/google_directions_client.dart';
 import 'package:bayhop/explore/itinerary.dart';
+import 'package:bayhop/genui_tools.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/model/inception_model_client.dart';
 import 'package:bayhop/model/model_client.dart';
+import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
@@ -34,13 +36,19 @@ class TransitModeController {
     SavedItineraryTransitPlanner? transitPlanner,
     DirectionsClient? directionsClient,
     LiveDeparturesClient? liveDeparturesClient,
+    GooglePlacesClient? placesClient,
+    TransitRouteClient? routeClient,
     DateTime Function()? currentTime,
   }) : _directions = directionsClient ?? GoogleDirectionsClient(),
        _now = currentTime ?? DateTime.now {
+    final ownedRouteClient = routeClient == null && transitPlanner == null
+        ? GoogleRoutesTransitClient()
+        : null;
+    final activeRouteClient = routeClient ?? ownedRouteClient;
     _planner =
         transitPlanner ??
         SavedItineraryTransitPlanner(
-          client: GoogleRoutesTransitClient(),
+          client: activeRouteClient ?? GoogleRoutesTransitClient(),
           directionsClient: _directions,
         );
     final live = liveDeparturesClient ?? LiveDeparturesClient();
@@ -49,6 +57,13 @@ class TransitModeController {
     if (liveDeparturesClient == null) _closers.add(live.close);
     session = GenUiSession(
       modelClientBuilder: modelClientBuilder ?? InceptionModelClient.new,
+      tools: buildBayHopGenUiTools(
+        placesClient: placesClient,
+        routeClient: activeRouteClient,
+        directionsClient: _directions,
+        liveDeparturesClient: live,
+        now: currentTime,
+      ),
       contextProvider: () =>
           '${_locationListenable.value.promptContext ?? _noLocation} '
           '${itineraryController?.toTransitPromptContext() ?? _noItinerary}',

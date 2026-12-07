@@ -14,6 +14,8 @@ const _envEffort = String.fromEnvironment('BAYHOP_MODEL_REASONING_EFFORT');
 const _envTemp = String.fromEnvironment('BAYHOP_MODEL_TEMPERATURE');
 const _envMaxTok = String.fromEnvironment('BAYHOP_MODEL_MAX_TOKENS');
 
+const String defaultInceptionModelId = 'mercury-3';
+
 enum InceptionReasoningEffort {
   instant,
   low,
@@ -56,6 +58,16 @@ class InceptionModelClient extends ModelClient {
 
   @override
   Stream<String> generateResponse() async* {
+    await for (final event in generateTurn()) {
+      if (event case ModelTextDelta(:final text)) yield text;
+    }
+  }
+
+  @override
+  Stream<ModelStreamEvent> generateTurn({
+    List<ModelToolDefinition> tools = const [],
+    List<ModelToolRound> toolRounds = const [],
+  }) async* {
     final key = (_apiKey ?? _envKey).trim();
     if (key.isEmpty) {
       throw const InceptionConfigurationException(
@@ -72,25 +84,36 @@ class InceptionModelClient extends ModelClient {
         : _reasoningEffort ?? parseReasoningEffort(_envEffort);
     final c = _connectTimeout ?? const Duration(seconds: 12);
     final id = _idleTimeout ?? const Duration(seconds: 20);
-    final msgs = [
+    final msgs = <Map<String, Object?>>[
       {'role': 'system', 'content': systemPrompt},
       for (final m in windowedHistory(history, historyWindowMaxMessages))
         {'role': m.role == .user ? 'user' : 'assistant', 'content': m.text},
+      for (final round in toolRounds) ...[
+        {
+          'role': 'assistant',
+          'content': null,
+          'tool_calls': [for (final tc in round.calls) tc.toOpenAiJson()],
+        },
+        for (final r in round.results) r.toOpenAiJson(),
+      ],
     ];
+    final body = <String, Object?>{
+      'model':
+          _model ?? (_envModel.isEmpty ? defaultInceptionModelId : _envModel),
+      'messages': msgs,
+      'max_tokens': _maxTokens ?? parseMaxTokens(_envMaxTok),
+      'reasoning_effort': ?effort?.value,
+      'stream': true,
+      'temperature': _temperature ?? parseTemperature(_envTemp),
+      if (tools.isNotEmpty) 'tools': [for (final t in tools) t.toOpenAiJson()],
+    };
     final req = http.Request('POST', resolveApiPath(url, '/chat/completions'))
       ..headers.addAll({
         'Accept': 'text/event-stream',
         'Authorization': 'Bearer $key',
         'Content-Type': 'application/json',
       })
-      ..body = jsonEncode({
-        'model': _model ?? (_envModel.isEmpty ? 'mercury-2' : _envModel),
-        'messages': msgs,
-        'max_tokens': _maxTokens ?? parseMaxTokens(_envMaxTok),
-        'reasoning_effort': ?effort?.value,
-        'stream': true,
-        'temperature': _temperature ?? parseTemperature(_envTemp),
-      });
+      ..body = jsonEncode(body);
     final res = await _http
         .send(req)
         .timeout(
@@ -111,6 +134,7 @@ class InceptionModelClient extends ModelClient {
     }
     String? finish;
     final lines = <String>[];
+    final pendingTools = <int, _ToolCallAccumulator>{};
     final stream = res.stream
         .timeout(
           id,
@@ -122,16 +146,31 @@ class InceptionModelClient extends ModelClient {
         .transform(const LineSplitter());
     await for (final line in stream) {
       if (line.isEmpty) {
-        if (_flush(lines, (r) => finish = r) case final delta?) yield delta;
+        if (_flush(lines, (r) => finish = r, pendingTools) case final delta?) {
+          yield ModelTextDelta(delta);
+        }
       } else if (line.startsWith('data:')) {
         lines.add(line.substring(5).trimLeft());
       }
     }
-    if (_flush(lines, (r) => finish = r) case final tail?) yield tail;
+    if (_flush(lines, (r) => finish = r, pendingTools) case final tail?) {
+      yield ModelTextDelta(tail);
+    }
     if (finish == 'length') throw const ModelResponseTruncatedException();
+    if (pendingTools.isNotEmpty) {
+      final indices = pendingTools.keys.toList()..sort();
+      final calls = [
+        for (final idx in indices) ?pendingTools[idx]!.toCall(idx),
+      ];
+      if (calls.isNotEmpty) yield ModelToolCallsRequested(calls);
+    }
   }
 
-  String? _flush(List<String> lines, void Function(String) onFinish) {
+  String? _flush(
+    List<String> lines,
+    void Function(String) onFinish,
+    Map<int, _ToolCallAccumulator> pendingTools,
+  ) {
     if (lines.isEmpty) return null;
     final data = lines.join('\n');
     lines.clear();
@@ -147,7 +186,18 @@ class InceptionModelClient extends ModelClient {
     }
     if (strictMapList(d['choices']) case [final c, ...]) {
       if (nullableString(c['finish_reason']) case final r?) onFinish(r);
-      return nullableString(map(c['delta'])['content']);
+      final delta = map(c['delta']);
+      for (final rawCall in strictMapList(delta['tool_calls'])) {
+        final idx = integer(rawCall['index']);
+        final acc = pendingTools.putIfAbsent(idx, _ToolCallAccumulator.new);
+        if (nullableString(rawCall['id']) case final id?) acc.id = id;
+        final fn = map(rawCall['function']);
+        if (nullableString(fn['name']) case final name?) acc.name.write(name);
+        if (fn['arguments'] case final String args when args.isNotEmpty) {
+          acc.arguments.write(args);
+        }
+      }
+      return nullableString(delta['content']);
     }
     return null;
   }
@@ -181,6 +231,22 @@ class InceptionModelClient extends ModelClient {
   void dispose() {
     super.dispose();
     if (_ownsHttp) _http.close();
+  }
+}
+
+class _ToolCallAccumulator {
+  String? id;
+  final StringBuffer name = StringBuffer();
+  final StringBuffer arguments = StringBuffer();
+
+  ModelToolCall? toCall(int index) {
+    final n = name.toString().trim();
+    if (n.isEmpty) return null;
+    return ModelToolCall(
+      id: (id != null && id!.isNotEmpty) ? id! : 'call_$index',
+      name: n,
+      arguments: arguments.toString(),
+    );
   }
 }
 

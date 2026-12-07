@@ -68,7 +68,7 @@ void main() {
 
     expect(await client.sendMessage('Say hello.').join(), 'Hello Mercury');
     expect(jsonDecode(body), {
-      'model': 'mercury-2',
+      'model': 'mercury-3',
       'messages': [
         {'role': 'system', 'content': 'System prompt'},
         {'role': 'user', 'content': 'Say hello.'},
@@ -78,6 +78,119 @@ void main() {
       'stream': true,
       'temperature': 0.75,
     });
+  });
+
+  test('streams tool_calls deltas and serializes tool rounds', () async {
+    late Map<String, dynamic> req1;
+    late Map<String, dynamic> req2;
+    var calls = 0;
+    final client = makeClient(
+      MockClient((req) async {
+        calls++;
+        final decoded = jsonDecode(req.body) as Map<String, dynamic>;
+        if (calls == 1) {
+          req1 = decoded;
+          return http.Response(
+            sse([
+              {
+                'choices': [
+                  {
+                    'delta': {
+                      'tool_calls': [
+                        {
+                          'index': 0,
+                          'id': 'call_abc',
+                          'type': 'function',
+                          'function': {
+                            'name': 'search_places',
+                            'arguments': '{"query":',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+              {
+                'choices': [
+                  {
+                    'delta': {
+                      'tool_calls': [
+                        {
+                          'index': 0,
+                          'function': {
+                            'arguments': '"coffee Lisbon"}',
+                          },
+                        },
+                      ],
+                    },
+                    'finish_reason': 'tool_calls',
+                  },
+                ],
+              },
+            ]),
+            200,
+          );
+        }
+        req2 = decoded;
+        return http.Response(sse([delta('Done', finish: 'stop')]), 200);
+      }),
+    );
+
+    const tools = [
+      ModelToolDefinition(
+        name: 'search_places',
+        description: 'Search real venues.',
+        parameters: {
+          'type': 'object',
+          'properties': {
+            'query': {'type': 'string'},
+          },
+          'required': ['query'],
+        },
+      ),
+    ];
+
+    final events1 = await client
+        .sendTurn('Find coffee', tools: tools, appendModelToHistory: false)
+        .toList();
+    expect(req1['tools'], isList);
+    expect(events1, hasLength(1));
+    final requested = events1.single as ModelToolCallsRequested;
+    expect(requested.calls, hasLength(1));
+    expect(requested.calls.single.id, 'call_abc');
+    expect(requested.calls.single.name, 'search_places');
+    expect(requested.calls.single.parsedArguments(), {
+      'query': 'coffee Lisbon',
+    });
+
+    final events2 = await client
+        .sendTurn(
+          'Find coffee',
+          tools: tools,
+          appendUserToHistory: false,
+          toolRounds: [
+            ModelToolRound(
+              calls: requested.calls,
+              results: const [
+                ModelToolResult(
+                  toolCallId: 'call_abc',
+                  name: 'search_places',
+                  content: '{"places":[{"name":"Fabrica Coffee"}]}',
+                ),
+              ],
+            ),
+          ],
+        )
+        .toList();
+    expect(
+      events2.whereType<ModelTextDelta>().map((e) => e.text).join(),
+      'Done',
+    );
+    final sentMsgs = req2['messages'] as List<dynamic>;
+    expect(sentMsgs[sentMsgs.length - 2], containsPair('role', 'assistant'));
+    expect(sentMsgs.last, containsPair('role', 'tool'));
+    expect(client.history, hasLength(2));
   });
 
   test(
