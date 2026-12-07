@@ -1,6 +1,7 @@
 import 'package:bayhop/catalog.dart';
 import 'package:bayhop/explore/explore_catalog.dart';
 import 'package:bayhop/explore/explore_prompt.dart';
+import 'package:bayhop/genui/creative_catalog_widgets.dart';
 import 'package:bayhop/genui_system_prompt.dart';
 import 'package:bayhop/prompt.dart' as transit;
 import 'package:flutter_test/flutter_test.dart';
@@ -20,10 +21,16 @@ void main() {
         'ExploreHeroCard|ContextChipRow|GeneratedExperienceCard|PlaceStoryCard|'
                 'TransitRoutePreview|GeneratedItineraryTimeline|'
                 'ItineraryEditProposal|InteractiveGameCard|ContextInfoPanel|'
-                'RegenerationActions|ExplorePlaceSearch|MapSpotlight'
+                'RegenerationActions|ExplorePlaceSearch|MapSpotlight|'
+                'SectionCard|ComparisonMatrix|StatStrip|QuickBuilderCard'
             .split('|'),
       ),
     );
+    // Pruned basic widgets should not bloat the catalog schema.
+    for (final removed in const ['AudioPlayer', 'Image', 'Video', 'Icon']) {
+      expect(explore, isNot(contains(removed)));
+      expect(transitNames, isNot(contains(removed)));
+    }
     for (final n in const ['TransitExploreBranch', 'TransitPlaceSearch']) {
       expect(explore, isNot(contains(n)));
       expect(transitNames, contains(n));
@@ -85,10 +92,10 @@ void main() {
       catalog: buildCatalog(),
       appPrompt: transit.systemPrompt,
     ).length;
-    expect(expLen, allOf(lessThan(125000), lessThan(trLen * 1.2)));
+    expect(expLen, allOf(lessThan(60000), lessThan(trLen * 1.3)));
   });
 
-  testWidgets('all 12 catalog examples render cleanly', (t) async {
+  testWidgets('all 16 catalog examples render cleanly', (t) async {
     final deps = GenUiTestDependencies();
     addTearDown(deps.dispose);
     final catalog = buildExploreCatalog();
@@ -106,6 +113,10 @@ void main() {
       (regenerationActionsItem, 'Make it cheaper'),
       (explorePlaceSearchItem, 'Coffee nearby'),
       (exploreMapSpotlightItem, 'Waterfront stops worth a look'),
+      (sectionCardItem, 'Rainy backup plan'),
+      (comparisonMatrixItem, 'Mission vs. North Beach tonight'),
+      (statStripItem, '2h 30m'),
+      (quickBuilderCardItem, 'Dial in your afternoon'),
     ]) {
       final resp = canonicalA2uiEnvelope(
         surfaceId: 'explore-${item.name}',

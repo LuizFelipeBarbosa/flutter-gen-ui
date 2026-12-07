@@ -157,12 +157,27 @@ class ExploreSheetContent extends StatelessWidget {
   Widget _body(GenUiSessionState st, ActionDelegate del) {
     final r = controller.session.retryLast;
     if (st.isWaiting) {
+      final lr = controller.session.liveResponse;
+      if (st.isStreamingSurface && st.surfaces.isNotEmpty) {
+        final liveCtx = controller.session.contextFor(st.surfaces.last);
+        return exColS([
+          Surface(surfaceContext: liveCtx, actionDelegate: del),
+          StreamingSurfaceBanner(
+            liveResponse: lr,
+            statusMessage: st.statusMessage,
+          ),
+        ], 10);
+      }
       const b = BayHopSkeletonBar(width: .infinity, height: 64, radius: 12);
       const t = BayHopSkeletonBar(width: 170, height: 15);
       const g = SizedBox(height: 6);
       final sk = bayHopCard(child: exCol(const [t, g, b, b], 10));
-      final lr = controller.session.liveResponse;
-      return GenerationProgress(liveResponse: lr, explore: true, child: sk);
+      return GenerationProgress(
+        liveResponse: lr,
+        explore: true,
+        statusMessage: st.statusMessage,
+        child: sk,
+      );
     }
     final res = _result(st, del);
     if (st.error case final e?) {

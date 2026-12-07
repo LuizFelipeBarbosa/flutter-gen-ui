@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/location/map_focus_controller.dart';
 import 'package:bayhop/location/map_place_overlay.dart';
@@ -21,7 +22,8 @@ MapSpotlight rules:
 final CatalogItem mapSpotlightCatalogItem = CatalogItem(
   name: 'MapSpotlight',
   dataSchema: S.object(
-    description: 'Curated map legend resolved through Google Places.',
+    description:
+        'Interactive curated map legend resolved through Google Places.',
     properties: {
       'title': S.string(description: 'Card heading.'),
       'focusZoom': S.number(description: 'Optional camera zoom.'),
@@ -74,6 +76,7 @@ class MapSpotlight extends StatefulWidget {
     required this.pins,
     this.focusZoom,
     this.client,
+    this.onAction,
     super.key,
   });
   factory MapSpotlight.fromContext(CatalogItemContext ctx) {
@@ -82,19 +85,22 @@ class MapSpotlight extends StatefulWidget {
       title: trimmedString(j['title'], 'Map highlights'),
       pins: [for (final p in strictMapList(j['pins'])) .fromJson(p)],
       focusZoom: nullableDouble(j['focusZoom']),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
   final String title;
   final List<MapSpotlightPin> pins;
   final double? focusZoom;
   final GooglePlacesClient? client;
+  final void Function(String actionName, JsonMap context)? onAction;
   @override
   State<MapSpotlight> createState() => _MapSpotlightState();
 }
 
 class _MapSpotlightState extends State<MapSpotlight>
     with PlacesClientResolver<MapSpotlight> {
-  Set<int> _resolved = const {};
+  Map<int, LocationCoordinate> _coords = const {};
+  int? _selectedIndex;
   bool _loading = true;
   int _resolveToken = 0;
   @override
@@ -106,7 +112,8 @@ class _MapSpotlightState extends State<MapSpotlight>
     super.didUpdateWidget(old);
     if (_sig(old.pins) != _sig(widget.pins) || old.client != widget.client) {
       _loading = true;
-      _resolved = const {};
+      _coords = const {};
+      _selectedIndex = null;
       unawaited(_resolvePins());
     }
   }
@@ -137,7 +144,7 @@ class _MapSpotlightState extends State<MapSpotlight>
     }
     if (!mounted || token != _resolveToken) return;
     final markers = <MapPlaceMarker>[];
-    final idxs = <int>{};
+    final coords = <int, LocationCoordinate>{};
     var lat = 0.0;
     var lng = 0.0;
     for (final (i, place) in resolved.indexed) {
@@ -146,7 +153,7 @@ class _MapSpotlightState extends State<MapSpotlight>
         if (!c.isValid) continue;
         lat += latitude;
         lng += longitude;
-        idxs.add(i);
+        coords[i] = c;
         markers.add(
           .new(
             id: 'map-spotlight-$i-${place.id}',
@@ -160,7 +167,7 @@ class _MapSpotlightState extends State<MapSpotlight>
       }
     }
     setState(() {
-      _resolved = .unmodifiable(idxs);
+      _coords = .unmodifiable(coords);
       _loading = false;
     });
     if (markers.isEmpty) return;
@@ -174,6 +181,13 @@ class _MapSpotlightState extends State<MapSpotlight>
     } on Object catch (e) {
       debugPrint('MapSpotlight map update failed: $e');
     }
+  }
+
+  void _focusPin(int i) {
+    final coord = _coords[i];
+    if (coord == null) return;
+    setState(() => _selectedIndex = i);
+    MapFocusScope.maybeOf(context)?.focus(coord, zoom: 15.5);
   }
 
   @override
@@ -196,56 +210,80 @@ class _MapSpotlightState extends State<MapSpotlight>
             for (final (i, pin) in widget.pins.indexed) ...[
               if (i > 0)
                 const Divider(
-                  height: 16,
+                  height: 12,
                   thickness: 1,
                   color: BayHopColors.hairline,
                 ),
-              _pin(pin, i, _resolved.contains(i)),
+              _pin(pin, i, _coords.containsKey(i)),
             ],
           ],
         ),
     ], 10),
   );
-  Widget _pin(MapSpotlightPin pin, int i, bool ok) => KeyedSubtree(
-    key: ValueKey('map-spotlight-pin-$i'),
-    child: Opacity(
-      opacity: ok ? 1 : 0.55,
-      child: _row(
-        [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: ok ? BayHopColors.ink : BayHopColors.chipBg,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Center(
-              child: Text(
-                '${i + 1}',
-                style: BayHopText.mono(
-                  size: 11.5,
-                  weight: .w700,
-                  color: ok ? Colors.white : BayHopColors.muted,
-                ),
+
+  Widget _pin(MapSpotlightPin pin, int i, bool ok) {
+    final selected = _selectedIndex == i;
+    final inner = _row(
+      [
+        Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: selected
+                ? BayHopColors.accent
+                : (ok ? BayHopColors.ink : BayHopColors.chipBg),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Center(
+            child: Text(
+              '${i + 1}',
+              style: BayHopText.mono(
+                size: 11.5,
+                weight: .w700,
+                color: ok ? Colors.white : BayHopColors.muted,
               ),
             ),
           ),
-          Expanded(
-            child: _col([
-              Text(pin.label, style: BayHopText.bold),
-              if (pin.subtitle case final sub?)
-                Text(sub, style: BayHopText.muted),
-              if (!ok) Text('Not found on map', style: BayHopText.faint),
-              if (pin.confidence == 'estimated')
-                const BayHopConfidenceBadge(confidence: .estimated, pill: true),
-            ], 3),
+        ),
+        Expanded(
+          child: _col([
+            Text(pin.label, style: BayHopText.bold),
+            if (pin.subtitle case final sub?)
+              Text(sub, style: BayHopText.muted),
+            if (!ok) Text('Not found on map', style: BayHopText.faint),
+            if (pin.confidence == 'estimated')
+              const BayHopConfidenceBadge(confidence: .estimated, pill: true),
+          ], 3),
+        ),
+        if (ok)
+          _ic(
+            PhosphorIconsRegular.crosshair,
+            16,
+            selected ? BayHopColors.accent : BayHopColors.faint,
           ),
-        ],
-        10,
-        .start,
+      ],
+      10,
+      .start,
+    );
+    final decorated = Container(
+      padding: const .symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: selected ? BayHopColors.accentSoft : Colors.transparent,
+        borderRadius: .circular(10),
+        border: selected
+            ? Border.all(color: BayHopColors.accent.withValues(alpha: 0.35))
+            : null,
       ),
-    ),
-  );
+      child: inner,
+    );
+    return KeyedSubtree(
+      key: ValueKey('map-spotlight-pin-$i'),
+      child: Opacity(
+        opacity: ok ? 1 : 0.55,
+        child: ok ? exTap(decorated, () => _focusPin(i), 10) : decorated,
+      ),
+    );
+  }
 }
 
 Widget _col(List<Widget> c, double s) =>

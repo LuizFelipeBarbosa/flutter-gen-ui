@@ -4,6 +4,8 @@ import 'package:bayhop/explore/explore_game_widgets.dart';
 import 'package:bayhop/explore/explore_itinerary_edit_widgets.dart';
 import 'package:bayhop/explore/explore_transit_widgets.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
+import 'package:bayhop/genui/creative_catalog_widgets.dart';
+import 'package:bayhop/genui_basic_catalog.dart';
 import 'package:bayhop/genui_system_prompt.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/location/map_spotlight_widget.dart';
@@ -13,17 +15,19 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 typedef _M = Map<String, Schema>;
 Catalog buildExploreCatalog({
   LocationCoordinate? Function()? routeOriginProvider,
-}) => BasicCatalogItems.asCatalog().copyWith(
-  newItems: [
+}) => buildBayHopBaseCatalog(
+  customItems: [
     ..._items.take(4),
     transitRoutePreviewItem(originProvider: routeOriginProvider),
     ..._items.skip(4),
     exploreMapSpotlightItem,
+    ...creativeCatalogItems,
   ],
   systemPromptFragments: const [
     bayhopCatalogRules,
     _rules,
     mapSpotlightPromptRules,
+    creativeCatalogRules,
   ],
 );
 
@@ -32,10 +36,14 @@ Explore catalog rules:
 - ExploreHeroCard opens overview responses; contextLine is overwritten with live weather and local time.
 - GeneratedExperienceCard branches via query (open_experience for plans, open_place for one place). Always fill whyRecommended from the supplied context.
 - PlaceStoryCard tells one destination's story; placeQuery grounds photo, rating, price, hours, and accessibility via Google Places.
-- TransitRoutePreview states one hop; leave transfers, travelTimeLabel, walkingTimeLabel, fareLabel, and serviceAlerts as "unknown" (app fills from Google Routes). Include fallbackNote.
+- TransitRoutePreview states one hop; leave transfers, travelTimeLabel, walkingTimeLabel, fareLabel, and serviceAlerts as "unknown" (app fills from Google Routes) unless supplied by a tool call. Include fallbackNote.
 - GeneratedItineraryTimeline previews ordered stops; keep per-stop transitLegLabel "unknown" unless supplied. kind food/rest marks snack/break stops. Never auto-save.
 - ItineraryEditProposal may reference only stop titles that appear literally in the itinerary context; never invent target stops. Emit at most one ItineraryEditProposal per response; state why in summary; nothing is applied until the user taps Apply.
-- InteractiveGameCard checkpoints should be transit-reachable with placeQuery for real places.
+- InteractiveGameCard supports format-native gameplay:
+  * transit_bingo: pass exactly 9 checkpoints for a live 3x3 bingo grid (or 4 for 2x2).
+  * trivia: pass 3-5 questions (question, 2-4 choices, correctIndex, explanation) for instant client-side quiz scoring.
+  * mystery_station / route_roulette: pass 3-4 progressive clues plus optional answer for tap-to-reveal clues.
+  * Checkpoints should be transit-reachable with placeQuery for real places.
 - ContextInfoPanel: unknown facts stay "unknown"; sources lists data origins.
 - RegenerationActions instructions must be concrete rewrites of THIS result.
 - ExplorePlaceSearch is for grounded venue browsing; coordinate-bearing results also appear as map markers.
@@ -81,7 +89,7 @@ PlaceStoryCard|title! placeQuery! story! whatToNotice whoWouldLikeIt nearestStop
 TransitRoutePreview|originLabel! destinationLabel! destinationQuery modes[..4] transfers travelTimeLabel walkingTimeLabel fareLabel serviceAlerts accessibilityNote fallbackNote confidence@|One transit hop preview; app fills live route facts.|[{"id":"root","component":"TransitRoutePreview","originLabel":"Rossio","destinationLabel":"LX Factory","destinationQuery":"LX Factory Lisbon","modes":["tram","walk"],"transfers":"unknown","travelTimeLabel":"unknown","fareLabel":"unknown","serviceAlerts":"unknown","fallbackNote":"Bus 714 runs the same corridor.","confidence":"unknown"}]
 GeneratedItineraryTimeline|title! summary durationLabel budgetLabel transitHint addAllLabel stops!|Ordered multi-stop plan with legs and save actions.|[{"id":"root","component":"GeneratedItineraryTimeline","title":"Rainy Alfama afternoon","summary":"Tiles and pastries.","durationLabel":"3h","budgetLabel":"$-$$","transitHint":"Tram 28 + walking","stops":[{"title":"Museu do Aljube","placeQuery":"Museu do Aljube Lisbon","category":"Museum","durationMinutes":60,"transitLegLabel":"unknown","kind":"stop"},{"title":"Pastelaria Santo Antonio","placeQuery":"Pastelaria Santo Antonio Lisbon","category":"Bakery","durationMinutes":30,"transitLegLabel":"unknown","kind":"food"}]}]
 ItineraryEditProposal|summary! operations!|User-confirmed proposal to edit the saved itinerary.|[{"id":"root","component":"ItineraryEditProposal","summary":"Cuts backtracking between Alfama and Baixa.","operations":[{"op":"move","targetTitle":"LX Factory","newIndex":0},{"op":"remove","targetTitle":"Time Out Market"},{"op":"replace","targetTitle":"Elevador de Santa Justa","replacement":{"title":"Museu do Carmo","placeQuery":"Museu do Carmo Lisbon","category":"Museum","durationMinutes":60}}]}]
-InteractiveGameCard|gameType(transit_bingo,mystery_station,route_roulette,neighborhood_quest,line_crawl,trivia,passport_challenge)! title! description rules[..5] checkpoints! reward estDurationLabel|Playable transit game with checkpoints and reward.|[{"id":"root","component":"InteractiveGameCard","gameType":"line_crawl","title":"Tram 28 Line Crawl","description":"Ride the classic line and collect landmarks.","rules":["Board at Martim Moniz.","Check off stops as you pass."],"checkpoints":[{"label":"Graca viewpoint","placeQuery":"Miradouro da Graca"},{"label":"Se Cathedral","placeQuery":"Lisbon Cathedral"}],"reward":"Tram Tamer badge","estDurationLabel":"90 min"}]
+InteractiveGameCard|gameType(transit_bingo,mystery_station,route_roulette,neighborhood_quest,line_crawl,trivia,passport_challenge)! title! description rules[..5] clues[..5] answer checkpoints! reward estDurationLabel|Playable transit game (3x3 bingo grid, instant-scoring trivia, progressive clue revealer, or checkpoint crawl).|[{"id":"root","component":"InteractiveGameCard","gameType":"line_crawl","title":"Tram 28 Line Crawl","description":"Ride the classic line and collect landmarks.","rules":["Board at Martim Moniz.","Check off stops as you pass."],"checkpoints":[{"label":"Graca viewpoint","placeQuery":"Miradouro da Graca"},{"label":"Se Cathedral","placeQuery":"Lisbon Cathedral"}],"reward":"Tram Tamer badge","estDurationLabel":"90 min"}]
 ContextInfoPanel|weatherLabel localTimeLabel dayNote crowdNote safetyNote accessibilityNote sources(google_places,google_routes,open_meteo,model_estimate)[..4] tone(info,warning) text|Trust panel: live conditions, caveats, data sources.|[{"id":"root","component":"ContextInfoPanel","dayNote":"Sunday: many small shops close early.","crowdNote":"unknown","safetyNote":"unknown","sources":["open_meteo","model_estimate"],"tone":"info"}]
 RegenerationActions|actions!|Refinement chips regenerating the current result.|[{"id":"root","component":"RegenerationActions","actions":[{"label":"Make it cheaper","instruction":"Prefer free stops."},{"label":"Less walking","instruction":"Cut walking distance."}]}]
 ExplorePlaceSearch|title! query includedType latitude# longitude# radiusMeters# layout(list,carousel,mosaic) maxResultCount%|Google Places-backed card list; coordinate-bearing results also appear as Google Map markers.|[{"id":"root","component":"ExplorePlaceSearch","title":"Coffee nearby","query":"coffee shops in the Mission San Francisco","includedType":"cafe","layout":"carousel","maxResultCount":4}]'''
@@ -104,7 +112,14 @@ final Schema _repS = _obj('title! placeQuery category durationMinutes%');
 final _M _ops = {
   'operations': _lo(_opSpec, 6, 1, {'replacement': _repS}),
 };
-final _M _cps = {'checkpoints': _lo('label! hint placeQuery', 8)};
+final _M _gameExtra = {
+  'checkpoints': _lo('label! hint placeQuery', 9, 1),
+  'questions': _lo(
+    'question! choices[2..4]! correctIndex%! explanation',
+    5,
+    1,
+  ),
+};
 final _M _acts = {'actions': _lo('label! instruction!', 8)};
 final List<CatalogItem> _items = [
   _ci(ExploreHeroCard.fromContext, 0),
@@ -113,7 +128,7 @@ final List<CatalogItem> _items = [
   _ci(PlaceStoryCard.fromContext, 3),
   _ci(GeneratedItineraryTimeline.fromContext, 5, {'stops': _lo(_stopSpec, 6)}),
   _ci(ItineraryEditProposal.fromContext, 6, _ops),
-  _ci(InteractiveGameCard.fromContext, 7, _cps),
+  _ci(InteractiveGameCard.fromContext, 7, _gameExtra),
   _ci(ContextInfoPanel.fromContext, 8),
   _ci(RegenerationActions.fromContext, 9, _acts),
   _ci(ExplorePlaceSearch.fromContext, 10),
