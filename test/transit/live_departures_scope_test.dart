@@ -1,6 +1,4 @@
 import 'package:bayhop/explore/explore_widgets.dart';
-import 'package:bayhop/places/google_places_client.dart';
-import 'package:bayhop/places/place_result.dart';
 import 'package:bayhop/places/places_scope.dart';
 import 'package:bayhop/transit/live_departures_board.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
@@ -8,148 +6,64 @@ import 'package:bayhop/transit/live_departures_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/fakes.dart';
+
 void main() {
-  group('LiveDeparturesScope', () {
-    testWidgets('boards use the scope client and never close it', (
-      tester,
-    ) async {
-      final client = _RecordingDeparturesClient();
+  const embr = LiveDeparturesRequest.bart(stationAbbr: 'EMBR');
+  Future<void> pump(WidgetTester t, Widget w) async {
+    await pumpApp(t, SingleChildScrollView(child: w));
+    await t.pump();
+  }
 
-      await tester.pumpWidget(
-        _TestApp(
-          child: LiveDeparturesScope(
-            client: client,
-            child: const LiveTransitDeparturesBoard(
-              request: LiveDeparturesRequest.bart(stationAbbr: 'EMBR'),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
+  testWidgets('LiveDeparturesScope shares client; override wins', (t) async {
+    final s1 = _DepClient();
+    const b1 = LiveTransitDeparturesBoard(request: embr);
+    await pump(t, LiveDeparturesScope(client: s1, child: b1));
+    expect(s1.calls, 1);
+    await t.pumpWidget(const SizedBox.shrink());
+    expect(s1.closed, isFalse);
 
-      expect(client.fetchCount, 1, reason: 'board fetched via the scope');
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      expect(
-        client.closed,
-        isFalse,
-        reason: 'the shared client outlives the board',
-      );
-    });
-
-    testWidgets('a widget-injected client wins over the scope', (tester) async {
-      final scopeClient = _RecordingDeparturesClient();
-      final injected = _RecordingDeparturesClient();
-
-      await tester.pumpWidget(
-        _TestApp(
-          child: LiveDeparturesScope(
-            client: scopeClient,
-            child: LiveTransitDeparturesBoard(
-              request: const LiveDeparturesRequest.bart(stationAbbr: 'EMBR'),
-              client: injected,
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(injected.fetchCount, 1);
-      expect(scopeClient.fetchCount, 0);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      expect(injected.closed, isFalse, reason: 'injected clients stay open');
-    });
+    final s2 = _DepClient();
+    final inj = _DepClient();
+    final b2 = LiveTransitDeparturesBoard(request: embr, client: inj);
+    await pump(t, LiveDeparturesScope(client: s2, child: b2));
+    expect(inj.calls, 1);
+    expect(s2.calls, 0);
+    await t.pumpWidget(const SizedBox.shrink());
+    expect(inj.closed, isFalse);
   });
 
-  group('PlacesScope', () {
-    testWidgets('cards use the scope client and never close it', (
-      tester,
-    ) async {
-      final client = _RecordingPlacesClient();
-
-      await tester.pumpWidget(
-        _TestApp(
-          child: PlacesScope(
-            client: client,
-            child: ExplorerOptionCard(
-              title: 'Ferry Building',
-              query: 'ferry building',
-              actionName: 'openOption',
-              placeQuery: 'Ferry Building San Francisco',
-              onAction: (_, _) {},
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(client.searchCount, 1, reason: 'card searched via the scope');
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      expect(
-        client.closed,
-        isFalse,
-        reason: 'the shared client outlives the card',
-      );
-    });
+  testWidgets('PlacesScope shares client and never closes it', (t) async {
+    final c = _PlaceClient();
+    final card = ExplorerOptionCard(
+      title: 'Ferry Building',
+      query: 'ferry building',
+      actionName: 'openOption',
+      placeQuery: 'Ferry Building San Francisco',
+      onAction: (_, _) {},
+    );
+    await pump(t, PlacesScope(client: c, child: card));
+    expect(c.queries, hasLength(1));
+    await t.pumpWidget(const SizedBox.shrink());
+    expect(c.closed, isFalse);
   });
 }
 
-class _TestApp extends StatelessWidget {
-  const _TestApp({required this.child});
-
-  final Widget child;
+class _DepClient extends FakeLiveDeparturesClient {
+  int calls = 0;
+  bool closed = false;
+  @override
+  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest r) {
+    calls++;
+    return super.fetch(r);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(child: child)),
-    );
-  }
+  void close() => closed = true;
 }
 
-class _RecordingDeparturesClient extends LiveDeparturesClient {
-  int fetchCount = 0;
+class _PlaceClient extends FakePlacesClient {
   bool closed = false;
-
   @override
-  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
-    fetchCount += 1;
-    return const LiveDepartureBoard(
-      station: 'Embarcadero',
-      departures: [
-        LiveDeparture(line: 'bart-red', destination: 'Richmond', minutes: 4),
-      ],
-    );
-  }
-
-  @override
-  void close() {
-    closed = true;
-  }
-}
-
-class _RecordingPlacesClient extends GooglePlacesClient {
-  int searchCount = 0;
-  bool closed = false;
-
-  @override
-  Future<List<PlaceResult>> searchText({
-    required String query,
-    int maxResultCount = 10,
-    PlaceSearchCircle? locationBias,
-    String? includedType,
-    String? languageCode,
-    String? regionCode,
-    bool? openNow,
-  }) async {
-    searchCount += 1;
-    return const [];
-  }
-
-  @override
-  void close() {
-    closed = true;
-  }
+  void close() => closed = true;
 }

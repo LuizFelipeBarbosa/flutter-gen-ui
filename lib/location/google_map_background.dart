@@ -26,581 +26,362 @@ class GoogleMapBackground extends StatefulWidget {
     this.onCameraActivity,
     super.key,
   });
-
   final ValueListenable<LocationSnapshot> location;
   final Future<void> Function()? onRequestLocation;
   final ValueListenable<MapRouteOverlay?>? routeOverlayListenable;
   final ValueListenable<List<MapPlaceMarker>>? placeOverlayListenable;
-
-  /// One-shot camera requests (itinerary stop taps, the recenter button).
   final ValueListenable<MapFocusRequest?>? focusListenable;
-
-  /// While true (and a fix exists), the camera tracks the user's live fix,
-  /// overriding route/place auto-framing.
   final ValueListenable<bool>? followListenable;
-
-  /// Fired when a user gesture moves the camera, so the owner can turn
-  /// follow mode off.
   final VoidCallback? onFollowInterrupted;
-
-  /// Fired when a place pin (search result or saved itinerary stop) is
-  /// tapped; enables the directions flow.
   final void Function(MapPlaceMarker marker)? onPlaceMarkerTap;
-
-  /// Fired when the camera starts and stops moving — including programmatic
-  /// animations, which repaint the backdrop just like gestures do — so the
-  /// shell can drop expensive chrome effects while the map is in motion.
   final void Function({required bool moving})? onCameraActivity;
-
   @override
   State<GoogleMapBackground> createState() => _GoogleMapBackgroundState();
 }
 
 class _GoogleMapBackgroundState extends State<GoogleMapBackground> {
-  static const _bayAreaCenter = LatLng(37.789, -122.315);
-  static const _mapsApiKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
-
-  /// Camera padding keeps the focus above the bottom sheet; it tightens on
-  /// narrow phones so the map is not over-cropped. See [BayHopResponsive].
-  EdgeInsets get _mapPadding => BayHopResponsive.mapCameraPaddingFor(context);
-  static const _appPinsOnlyMapStyle = '''
-[
-  {
-    "featureType": "poi",
-    "elementType": "labels",
-    "stylers": [
-      {
-        "visibility": "off"
-      }
-    ]
-  },
-  {
-    "featureType": "transit.station",
-    "elementType": "labels",
-    "stylers": [
-      {
-        "visibility": "off"
-      }
-    ]
-  }
-]
-''';
-
-  final MapPinIconCache _iconCache = MapPinIconCache();
+  static const _bay = LatLng(37.789, -122.315);
+  static const _key = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
+  static const _style =
+      '[{"featureType":"poi","elementType":"labels",'
+      '"stylers":[{"visibility":"off"}]},'
+      '{"featureType":"transit.station","elementType":"labels",'
+      '"stylers":[{"visibility":"off"}]}]';
+  static const _gestures = {
+    Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+  };
+  static const _scrim = IgnorePointer(
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: .topCenter,
+          end: .bottomCenter,
+          colors: [Color(0x33FFFFFF), Color(0x0DFFFFFF), Color(0x55FFFFFF)],
+          stops: [0, 0.48, 1],
+        ),
+      ),
+    ),
+  );
+  static const _bannerDec = BoxDecoration(
+    color: Color(0xEAFFFFFF),
+    borderRadius: .all(.circular(16)),
+    boxShadow: [
+      BoxShadow(color: Color(0x26121C26), blurRadius: 20, offset: Offset(0, 8)),
+    ],
+  );
+  final _iconCache = MapPinIconCache();
   GoogleMapController? _controller;
-  Future<String?>? _mapsJavaScriptLoadFuture;
-  String? _mapsJavaScriptLoadError;
-  MapCameraTarget? _pendingCameraTarget;
-  String? _lastScheduledCameraSignature;
-  String? _lastAppliedCameraSignature;
-  int _lastConsumedFocusId = 0;
-
-  /// The plugin fires onCameraMoveStarted for programmatic animations too;
-  /// this flag (cleared on idle) is how a user gesture is told apart.
-  bool _isProgrammaticCameraMove = false;
-
-  // Scene slices, each recomputed only when its source listenable changes.
-  // A GPS fix no longer re-derives route polylines (O(points) LatLng
-  // allocations) or place pins; unchanged slices pass identical Set/List
-  // instances to GoogleMap so the plugin's diffs are trivially empty.
-  List<MapPin> _locationPins = const [];
+  Future<String?>? _jsFuture;
+  String? _jsError;
+  String? _scheduledSig;
+  String? _appliedSig;
+  int _lastFocusId = 0;
+  bool _programmaticMove = false;
+  List<MapPin> _locPins = const [];
   Set<Circle> _circles = const {};
-  Set<Polyline> _routePolylines = const {};
+  Set<Polyline> _polylines = const {};
   List<MapPin> _routePins = const [];
   List<MapPin> _placePins = const [];
-  MapCameraTarget _cameraTarget = const MapCameraTarget(
-    center: _bayAreaCenter,
-    zoom: 10,
-    signature: 'bay-area',
-  );
-
+  late MapCameraTarget _cam;
   @override
   void initState() {
     super.initState();
-    _iconCache.addListener(_onIconsReady);
-    _subscribeSources(widget);
-    _recomputeAllSlices();
+    _iconCache.addListener(_rebuild);
+    _bind(widget, true);
+    _recompute(true, true, true, false);
   }
 
   @override
-  void didUpdateWidget(covariant GoogleMapBackground oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _unsubscribeSources(oldWidget);
-    _subscribeSources(widget);
-    _recomputeAllSlices();
+  void didUpdateWidget(covariant GoogleMapBackground old) {
+    super.didUpdateWidget(old);
+    final w = widget;
+    final loc = old.location != w.location;
+    final route = old.routeOverlayListenable != w.routeOverlayListenable;
+    final places =
+        old.placeOverlayListenable != w.placeOverlayListenable ||
+        old.onPlaceMarkerTap != w.onPlaceMarkerTap;
+    final cam =
+        old.followListenable != w.followListenable ||
+        old.focusListenable != w.focusListenable;
+    if (!loc && !route && !places && !cam) return;
+    _bind(old, false);
+    _bind(w, true);
+    _recompute(loc, route, places, false);
   }
 
   @override
   void dispose() {
-    _unsubscribeSources(widget);
+    _bind(widget, false);
     _iconCache
-      ..removeListener(_onIconsReady)
+      ..removeListener(_rebuild)
       ..dispose();
     _controller?.dispose();
     super.dispose();
   }
 
-  void _subscribeSources(GoogleMapBackground target) {
-    target.location.addListener(_onLocationChanged);
-    target.followListenable?.addListener(_onCameraInputChanged);
-    target.focusListenable?.addListener(_onCameraInputChanged);
-    target.routeOverlayListenable?.addListener(_onRouteChanged);
-    target.placeOverlayListenable?.addListener(_onPlacesChanged);
+  void _bind(GoogleMapBackground t, bool add) {
+    void f(Listenable? l, VoidCallback cb) =>
+        add ? l?.addListener(cb) : l?.removeListener(cb);
+    f(t.location, _onLoc);
+    f(t.followListenable, _onCam);
+    f(t.focusListenable, _onCam);
+    f(t.routeOverlayListenable, _onRoute);
+    f(t.placeOverlayListenable, _onPlaces);
   }
 
-  void _unsubscribeSources(GoogleMapBackground target) {
-    target.location.removeListener(_onLocationChanged);
-    target.followListenable?.removeListener(_onCameraInputChanged);
-    target.focusListenable?.removeListener(_onCameraInputChanged);
-    target.routeOverlayListenable?.removeListener(_onRouteChanged);
-    target.placeOverlayListenable?.removeListener(_onPlacesChanged);
-  }
-
-  void _onIconsReady() {
+  void _rebuild() {
     if (mounted) setState(() {});
   }
 
-  MapRouteOverlay? get _activeOverlay {
-    final overlay = widget.routeOverlayListenable?.value;
-    return overlay == null || overlay.isEmpty ? null : overlay;
-  }
-
-  void _recomputeAllSlices() {
-    _recomputeLocationSlice();
-    _recomputeRouteSlice();
-    _recomputePlacesSlice();
-    _recomputeCamera();
-  }
-
-  void _recomputeLocationSlice() {
-    final snapshot = widget.location.value;
-    _locationPins = mapLocationPinsFor(snapshot);
-    _circles = mapCirclesFor(snapshot);
-  }
-
-  void _recomputeRouteSlice() {
-    final overlay = _activeOverlay;
-    _routePolylines = mapPolylinesFor(overlay);
-    _routePins = overlay == null ? const [] : mapRoutePinsFor(overlay);
-  }
-
-  void _recomputePlacesSlice() {
-    _placePins = mapPlacePinsFor(
-      widget.placeOverlayListenable?.value ?? const [],
-      onPlaceMarkerTap: widget.onPlaceMarkerTap,
-    );
-  }
-
-  void _recomputeCamera() {
-    final decision = mapCameraTargetFor(
-      snapshot: widget.location.value,
-      placeMarkers: widget.placeOverlayListenable?.value ?? const [],
-      overlay: _activeOverlay,
+  void _onLoc() => _recompute(true, false, false);
+  void _onRoute() => _recompute(false, true, false);
+  void _onPlaces() => _recompute(false, false, true);
+  void _onCam() => _recompute(false, false, false);
+  void _recompute(bool loc, bool route, bool places, [bool ui = true]) {
+    final snap = widget.location.value;
+    final raw = widget.routeOverlayListenable?.value;
+    final ov = raw == null || raw.isEmpty ? null : raw;
+    final pm = widget.placeOverlayListenable?.value ?? const [];
+    if (loc) {
+      _locPins = mapLocationPinsFor(snap);
+      _circles = mapCirclesFor(snap);
+    }
+    if (route) {
+      _polylines = mapPolylinesFor(ov);
+      _routePins = ov == null ? const [] : mapRoutePinsFor(ov);
+    }
+    if (places) {
+      _placePins = mapPlacePinsFor(
+        pm,
+        onPlaceMarkerTap: widget.onPlaceMarkerTap,
+      );
+    }
+    final d = mapCameraTargetFor(
+      snapshot: snap,
+      placeMarkers: pm,
+      overlay: ov,
       focus: widget.focusListenable?.value,
       isFollowing: widget.followListenable?.value ?? false,
-      lastConsumedFocusId: _lastConsumedFocusId,
-      fallbackCenter: _bayAreaCenter,
+      lastConsumedFocusId: _lastFocusId,
+      fallbackCenter: _bay,
     );
-    if (decision.consumedFocusId case final id?) {
-      _lastConsumedFocusId = id;
+    if (d.consumedFocusId case final id?) _lastFocusId = id;
+    final t = _cam = d.target;
+    if (_scheduledSig != t.signature) {
+      _scheduledSig = t.signature;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _cam.signature == t.signature) {
+          unawaited(_applyCamera(t));
+        }
+      });
     }
-    _cameraTarget = decision.target;
-    // Scheduling before the map exists is safe: the pending target is
-    // applied in _handleMapCreated.
-    _scheduleCameraUpdate(decision.target);
-  }
-
-  void _onLocationChanged() {
-    _recomputeLocationSlice();
-    _recomputeCamera();
-    // setState also schedules the frame whose end runs the camera's
-    // post-frame callback.
-    if (mounted) setState(() {});
-  }
-
-  void _onRouteChanged() {
-    _recomputeRouteSlice();
-    _recomputeCamera();
-    if (mounted) setState(() {});
-  }
-
-  void _onPlacesChanged() {
-    _recomputePlacesSlice();
-    _recomputeCamera();
-    if (mounted) setState(() {});
-  }
-
-  void _onCameraInputChanged() {
-    _recomputeCamera();
-    if (mounted) setState(() {});
+    if (ui) _rebuild();
   }
 
   @override
   Widget build(BuildContext context) {
-    final snapshot = widget.location.value;
-    final fallback = _blockingFallbackFor(snapshot);
-    final cameraTarget = _cameraTarget;
-
+    final blocking = _blockingBanner();
+    final banner = blocking ?? _locationBanner(widget.location.value);
     return Stack(
-      fit: StackFit.expand,
+      fit: .expand,
       children: [
-        if (fallback == null)
-          GoogleMap(
-            initialCameraPosition: CameraPosition(
-              target: cameraTarget.center,
-              zoom: cameraTarget.zoom,
-            ),
-            onMapCreated: _handleMapCreated,
-            onCameraMoveStarted: _handleCameraMoveStarted,
-            onCameraIdle: _handleCameraIdle,
-            markers: _markersFor([
-              ..._locationPins,
-              ..._routePins,
-              ..._placePins,
-            ]),
-            polylines: _routePolylines,
-            circles: _circles,
-            padding: _mapPadding,
-            style: _appPinsOnlyMapStyle,
-            minMaxZoomPreference: const MinMaxZoomPreference(9, 18),
-            mapToolbarEnabled: false,
-            myLocationButtonEnabled: false,
-            webGestureHandling: WebGestureHandling.greedy,
-            gestureRecognizers: const {
-              Factory<OneSequenceGestureRecognizer>(
-                EagerGestureRecognizer.new,
-              ),
-            },
-            zoomControlsEnabled: false,
-            compassEnabled: false,
-            rotateGesturesEnabled: false,
-            tiltGesturesEnabled: false,
-          )
+        if (blocking == null)
+          _map(context)
         else
-          const _MapBackdrop(),
-        const IgnorePointer(child: _MapScrim()),
-        if (fallback ?? _locationFallbackFor(snapshot) case final banner?)
+          const ColoredBox(color: Color(0xFFE7EDF0)),
+        _scrim,
+        if (banner != null)
           Positioned(
             top: MediaQuery.paddingOf(context).top + 78,
             left: 16,
             right: 16,
-            child: banner,
+            child: _buildBanner(banner),
           ),
       ],
     );
   }
 
-  void _handleMapCreated(GoogleMapController controller) {
-    _controller = controller;
-
-    final target = _pendingCameraTarget;
-    if (target != null) {
-      unawaited(_applyCameraTarget(target));
+  Widget _map(BuildContext context) => GoogleMap(
+    initialCameraPosition: .new(target: _cam.center, zoom: _cam.zoom),
+    onMapCreated: (c) {
+      _controller = c;
+      unawaited(_applyCamera(_cam));
+    },
+    onCameraMoveStarted: () {
+      widget.onCameraActivity?.call(moving: true);
+      if (!_programmaticMove) widget.onFollowInterrupted?.call();
+    },
+    onCameraIdle: () {
+      _programmaticMove = false;
+      widget.onCameraActivity?.call(moving: false);
+    },
+    markers: _markers(MediaQuery.devicePixelRatioOf(context)),
+    polylines: _polylines,
+    circles: _circles,
+    padding: BayHopResponsive.mapCameraPaddingFor(context),
+    style: _style,
+    minMaxZoomPreference: const .new(2, 18),
+    mapToolbarEnabled: false,
+    myLocationButtonEnabled: false,
+    webGestureHandling: .greedy,
+    gestureRecognizers: _gestures,
+    zoomControlsEnabled: false,
+    compassEnabled: false,
+    rotateGesturesEnabled: false,
+    tiltGesturesEnabled: false,
+  );
+  Set<Marker> _markers(double dpr) => {
+    for (final p in [..._locPins, ..._routePins, ..._placePins])
+      if (_iconCache.iconFor(p.spec, dpr) case final icon?)
+        Marker(
+          markerId: .new(p.id),
+          position: p.position,
+          infoWindow: .new(title: p.title, snippet: p.subtitle),
+          icon: icon,
+          anchor: p.spec.anchor,
+          zIndexInt: p.zIndexInt,
+          onTap: p.onTap,
+          consumeTapEvents: p.onTap != null,
+        ),
+  };
+  Future<void> _applyCamera(MapCameraTarget t) async {
+    final c = _controller;
+    if (c == null || _appliedSig == t.signature) return;
+    _appliedSig = t.signature;
+    _programmaticMove = true;
+    try {
+      await c.animateCamera(
+        t.latLngOnly
+            ? .newLatLng(t.center)
+            : t.bounds == null
+            ? .newLatLngZoom(t.center, t.zoom)
+            : .newLatLngBounds(t.bounds!, 52),
+      );
+    } on Object {
+      _programmaticMove = false;
     }
   }
 
-  void _handleCameraMoveStarted() {
-    widget.onCameraActivity?.call(moving: true);
-    if (_isProgrammaticCameraMove) return;
-    widget.onFollowInterrupted?.call();
-  }
-
-  void _handleCameraIdle() {
-    _isProgrammaticCameraMove = false;
-    widget.onCameraActivity?.call(moving: false);
-  }
-
-  void _scheduleCameraUpdate(MapCameraTarget target) {
-    _pendingCameraTarget = target;
-    if (_lastScheduledCameraSignature == target.signature) return;
-    _lastScheduledCameraSignature = target.signature;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _pendingCameraTarget?.signature != target.signature) {
-        return;
-      }
-      unawaited(_applyCameraTarget(target));
-    });
-  }
-
-  Future<void> _applyCameraTarget(MapCameraTarget target) async {
-    final controller = _controller;
-    if (controller == null || _lastAppliedCameraSignature == target.signature) {
-      return;
-    }
-
-    _lastAppliedCameraSignature = target.signature;
-    final update = target.latLngOnly
-        ? CameraUpdate.newLatLng(target.center)
-        : target.bounds == null
-        ? CameraUpdate.newLatLngZoom(target.center, target.zoom)
-        : CameraUpdate.newLatLngBounds(target.bounds!, 52);
-    _isProgrammaticCameraMove = true;
-    await controller.animateCamera(update);
-  }
-
-  Set<Marker> _markersFor(List<MapPin> pins) {
-    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
-
-    return {
-      for (final pin in pins)
-        // Omit markers whose icon has not rasterized yet; the cache notifies
-        // and the map rebuilds within a frame or two.
-        if (_iconCache.iconFor(pin.spec, devicePixelRatio) case final icon?)
-          Marker(
-            markerId: MarkerId(pin.id),
-            position: pin.position,
-            infoWindow: InfoWindow(title: pin.title, snippet: pin.subtitle),
-            icon: icon,
-            anchor: pin.spec.anchor,
-            zIndexInt: pin.zIndexInt,
-            onTap: pin.onTap,
-            consumeTapEvents: pin.onTap != null,
-          ),
-    };
-  }
-
-  Widget? _blockingFallbackFor(LocationSnapshot snapshot) {
-    if (!_isSupportedPlatform) {
-      return const _MapFallbackBanner(
-        title: 'Google Maps unsupported',
-        message:
-            'Interactive Google Maps are available on Android, iOS, and web.',
+  _B? _blockingBanner() {
+    final p = defaultTargetPlatform;
+    if (!kIsWeb && p != .android && p != .iOS) {
+      return _b(
+        'Google Maps unsupported',
+        'Interactive Google Maps are available on Android, iOS, and web.',
       );
     }
-
-    if (_mapsApiKey.trim().isEmpty) {
-      return const _MapFallbackBanner(
-        title: 'Google Maps API key missing',
-        message:
-            'Add GOOGLE_MAPS_API_KEY to your local run config to enable '
-            'the map.',
+    if (_key.trim().isEmpty) {
+      return _b(
+        'Google Maps API key missing',
+        'Add GOOGLE_MAPS_API_KEY to your local run config to enable the map.',
       );
     }
-
     if (googleMapsJavaScriptSdkRequired) {
-      if (_mapsJavaScriptLoadError case final error?) {
-        return _MapFallbackBanner(
-          title: 'Google Maps unavailable',
-          message: error,
-        );
+      if (_jsError case final e?) {
+        return ('Google Maps unavailable', e, false, 'Retry', _retryMapsJs);
       }
-
       if (!isGoogleMapsJavaScriptSdkReady) {
-        _startMapsJavaScriptLoad();
-        return const _MapFallbackBanner(
-          title: 'Loading Google Maps',
-          message: 'Preparing the interactive map.',
-          isBusy: true,
+        _startMapsJs();
+        return _b(
+          'Loading Google Maps',
+          'Preparing the interactive map.',
+          true,
         );
       }
     }
-
-    if (_isWidgetTest) {
-      return const _MapFallbackBanner(
-        title: 'Google Maps disabled in tests',
-        message: 'Map markers are still available through the overlay state.',
-      );
-    }
-
-    return null;
+    return _isWidgetTest
+        ? _b(
+            'Google Maps disabled in tests',
+            'Map markers are still available through the overlay state.',
+          )
+        : null;
   }
 
-  void _startMapsJavaScriptLoad() {
-    if (_mapsJavaScriptLoadFuture != null || _isWidgetTest) return;
-
-    _mapsJavaScriptLoadFuture = ensureGoogleMapsJavaScriptSdkLoaded(
-      apiKey: _mapsApiKey,
-    );
+  Future<void> _retryMapsJs() async => _startMapsJs(reset: true);
+  void _startMapsJs({bool reset = false}) {
+    if (reset) setState(() => _jsError = _jsFuture = null);
+    if (_jsFuture != null || _isWidgetTest) return;
     unawaited(
-      _mapsJavaScriptLoadFuture!.then((error) {
+      (_jsFuture = ensureGoogleMapsJavaScriptSdkLoaded(apiKey: _key)).then((e) {
         if (!mounted) return;
         setState(() {
-          _mapsJavaScriptLoadError = error;
+          _jsError = e;
+          if (e != null) _jsFuture = null;
         });
       }),
     );
   }
 
-  Widget? _locationFallbackFor(LocationSnapshot snapshot) {
-    switch (snapshot.status) {
-      case LocationSnapshotStatus.idle:
-        return _MapFallbackBanner(
-          title: 'Location not shared',
-          message: 'Use current location to find nearby Bay Area transit.',
-          onPressed: widget.onRequestLocation,
-        );
-      case LocationSnapshotStatus.locating:
-        return const _MapFallbackBanner(
-          title: 'Locating',
-          message: 'Finding the nearest transit stop.',
-          isBusy: true,
-        );
-      case LocationSnapshotStatus.available:
-        return null;
-      case LocationSnapshotStatus.serviceDisabled:
-        return const _MapFallbackBanner(
-          title: 'Location services are off',
-          message: 'Turn on location services or search by station name.',
-        );
-      case LocationSnapshotStatus.permissionDenied:
-      case LocationSnapshotStatus.permissionDeniedForever:
-        return const _MapFallbackBanner(
-          title: 'Location permission denied',
-          message: 'Search by station name or update location permissions.',
-        );
-      case LocationSnapshotStatus.unavailable:
-        return _MapFallbackBanner(
-          title: 'Location unavailable',
-          message: snapshot.message ?? 'Search by station name instead.',
-          onPressed: widget.onRequestLocation,
-        );
-    }
-  }
-
-  bool get _isSupportedPlatform {
-    if (kIsWeb) return true;
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.android || TargetPlatform.iOS => true,
-      TargetPlatform.fuchsia ||
-      TargetPlatform.linux ||
-      TargetPlatform.macOS ||
-      TargetPlatform.windows => false,
-    };
+  _B _use(String t, String m) => (t, m, false, 'Use', widget.onRequestLocation);
+  _B? _locationBanner(LocationSnapshot s) => switch (s.status) {
+    .available => null,
+    .idle => _use(
+      'Location not shared',
+      'Use current location to find nearby Bay Area transit.',
+    ),
+    .locating => _b('Locating', 'Finding the nearest transit stop.', true),
+    .serviceDisabled => _b(
+      'Location services are off',
+      'Turn on location services or search by station name.',
+    ),
+    .permissionDenied || .permissionDeniedForever => _b(
+      'Location permission denied',
+      'Search by station name or update location permissions.',
+    ),
+    .unavailable => _use(
+      'Location unavailable',
+      s.message ?? 'Search by station name instead.',
+    ),
+  };
+  Widget _buildBanner(_B b) {
+    final (t, m, busy, act, fn) = b;
+    final lead = busy
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2),
+          )
+        : const Icon(Icons.map_rounded, size: 20);
+    final body = Column(
+      crossAxisAlignment: .start,
+      mainAxisSize: .min,
+      spacing: 2,
+      children: [
+        Text(t, style: BayHopText.bold),
+        Text(m, maxLines: 2, overflow: .ellipsis, style: BayHopText.muted),
+      ],
+    );
+    return Material(
+      type: .transparency,
+      child: Container(
+        decoration: _bannerDec,
+        padding: const .symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          spacing: 11,
+          children: [
+            lead,
+            Expanded(child: body),
+            if (fn != null)
+              TextButton(
+                onPressed: () => fn().ignore(),
+                child: Text(act ?? 'Use'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   bool get _isWidgetTest {
-    var isWidgetTest = false;
-    assert(
-      () {
-        isWidgetTest = WidgetsBinding.instance.runtimeType.toString().contains(
-          'TestWidgetsFlutterBinding',
-        );
-        return true;
-      }(),
-      'Widget tests should use the static map fallback.',
-    );
-    return isWidgetTest;
+    var result = false;
+    assert(() {
+      result = '${WidgetsBinding.instance.runtimeType}'.contains(
+        'TestWidgetsFlutterBinding',
+      );
+      return true;
+    }(), 'Widget tests use static map fallback.');
+    return result;
   }
 }
 
-class _MapBackdrop extends StatelessWidget {
-  const _MapBackdrop();
-
-  @override
-  Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        color: Color(0xFFE7EDF0),
-      ),
-      child: SizedBox.expand(),
-    );
-  }
-}
-
-class _MapScrim extends StatelessWidget {
-  const _MapScrim();
-
-  @override
-  Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0x33FFFFFF),
-            Color(0x0DFFFFFF),
-            Color(0x55FFFFFF),
-          ],
-          stops: [0, 0.48, 1],
-        ),
-      ),
-    );
-  }
-}
-
-class _MapFallbackBanner extends StatelessWidget {
-  const _MapFallbackBanner({
-    required this.title,
-    required this.message,
-    this.onPressed,
-    this.isBusy = false,
-  });
-
-  final String title;
-  final String message;
-  final Future<void> Function()? onPressed;
-  final bool isBusy;
-
-  @override
-  Widget build(BuildContext context) {
-    final action = onPressed;
-
-    return Material(
-      color: Colors.transparent,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xEAFFFFFF),
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x26121C26),
-              blurRadius: 20,
-              offset: Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Row(
-            children: [
-              if (isBusy)
-                const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2.2),
-                )
-              else
-                const Icon(Icons.map_rounded, size: 20),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF151A20),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      message,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        height: 1.25,
-                        color: Color(0xFF5E6872),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (action != null) ...[
-                const SizedBox(width: 10),
-                TextButton(
-                  onPressed: () => action().ignore(),
-                  child: const Text('Use'),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+typedef _B = (String, String, bool, String?, Future<void> Function()?);
+_B _b(String t, String m, [bool busy = false]) => (t, m, busy, null, null);

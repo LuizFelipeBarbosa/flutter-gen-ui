@@ -6,298 +6,122 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
 
+import '../support/fakes.dart';
+
 void main() {
-  group('ExploreActionDelegate', () {
-    testWidgets('save_experience adds the stop to the itinerary', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      final handled = harness.dispatch('save_experience', {
-        'title': 'LX Factory',
-        'formattedAddress': 'R. Rodrigues de Faria 103, Lisbon',
-        'latitude': 38.7037,
-        'longitude': -9.1782,
+  testWidgets('handles save, share, nav, game, edits, fall-through', (t) async {
+    final clip = <String>[];
+    final m = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(SystemChannels.platform, (c) async {
+        if (c.method == 'Clipboard.setData') {
+          clip.add((c.arguments as Map<Object?, Object?>)['text']! as String);
+        }
+        return null;
       });
+    addTearDown(
+      () => m.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
 
-      expect(handled, isTrue);
-      expect(harness.itinerary.value, hasLength(1));
-      expect(harness.itinerary.value.single.title, 'LX Factory');
-      await tester.pump();
-      expect(find.text('Added to itinerary'), findsOneWidget);
+    final it = ItineraryController();
+    final games = GameProgressController(now: testNow);
+    final nav = <List<ItineraryStop>>[];
+    addTearDown(() {
+      it.dispose();
+      games.dispose();
     });
+    await pumpApp(t, const SizedBox());
+    final ctx = t.element(find.byType(SizedBox));
+    final d = ExploreActionDelegate(
+      it,
+      onStartNavigation: nav.add,
+      gameProgress: games,
+    );
+    List<String> titles() => [for (final s in it.value) s.title];
+    bool send(String n, Map<String, Object?> c) => d.handleEvent(
+      ctx,
+      UserActionEvent(name: n, sourceComponentId: 'root', context: c),
+      FakeSurfaceContext(),
+      (_, _, _, _) => const SizedBox(),
+    );
+    void ok(String n, Map<String, Object?> c) => expect(send(n, c), isTrue);
+    Future<void> go(String n, Map<String, Object?> c, String msg) async {
+      ok(n, c);
+      await t.pump();
+      expect(find.text(msg), findsOneWidget);
+      ScaffoldMessenger.of(ctx).clearSnackBars();
+    }
 
-    testWidgets('share copies formatted text to the clipboard', (
-      tester,
-    ) async {
-      final clipboardLog = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            final args = call.arguments as Map<Object?, Object?>;
-            clipboardLog.add(args['text']! as String);
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+    Future<void> edits(List<Map<String, Object?>> o, String msg) =>
+        go('apply_itinerary_edits', {'operations': o}, msg);
 
-      final harness = await _DelegateHarness.pump(tester);
-      final handled = harness.dispatch('share', {
-        'title': 'LX Factory',
-        'story': 'A fabric works reborn as studios and cafes.',
-      });
-      await tester.pump();
+    await go('save_experience', _lx, 'Added to itinerary');
+    expect(titles(), ['LX']);
+    await go('share', {'title': 'LX', 'story': 'S.'}, 'Copied to clipboard');
+    expect(clip.single, allOf(contains('LX'), contains('BayHop Explore')));
+    expect(send('open_experience', {'query': 'go'}), isFalse);
+    expect(send('regenerate', {'instruction': 'cheaper'}), isFalse);
 
-      expect(handled, isTrue);
-      expect(clipboardLog, hasLength(1));
-      expect(clipboardLog.single, contains('LX Factory'));
-      expect(clipboardLog.single, contains('BayHop Explore'));
-      expect(find.text('Copied to clipboard'), findsOneWidget);
+    it.clear();
+    const stops = [
+      {'title': 'Museu', 'latitude': 38.7, 'longitude': -9.13},
+      {'title': 'Cafe'},
+    ];
+    ok('start_navigation', {'title': 'Alfama', 'stops': stops});
+    expect(nav.single.map((s) => s.title), ['Museu', 'Cafe']);
+    expect(it.value, isEmpty);
+    ok('start_navigation', {..._lx, 'destinationLabel': 'LX'});
+    expect(nav.last.single.title, 'LX');
+    await go('start_navigation', {
+      'originLabel': 'R',
+    }, 'Nothing to navigate to yet');
+    expect(nav, hasLength(2));
+    await go('game_check', {'index': 0, 'title': 'M'}, 'Tap Start game first');
+    ok('game_start', const {
+      'gameType': 'line_crawl',
+      'title': 'T28',
+      'reward': 'Tamer',
+      'checkpoints': [
+        {'label': 'Graca'},
+        {'label': 'Se'},
+      ],
     });
-
-    testWidgets('start_navigation converts timeline stops in order', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      final handled = harness.dispatch('start_navigation', {
-        'title': 'Rainy Alfama afternoon',
-        'stops': [
-          {'title': 'Museu do Aljube', 'latitude': 38.7, 'longitude': -9.13},
-          {'title': 'Pastelaria Santo Antonio'},
-        ],
-      });
-
-      expect(handled, isTrue);
-      expect(harness.navigatedStops, hasLength(1));
-      final stops = harness.navigatedStops.single;
-      expect(stops.map((stop) => stop.title), [
-        'Museu do Aljube',
-        'Pastelaria Santo Antonio',
-      ]);
-      // Navigation must not mutate the saved itinerary.
-      expect(harness.itinerary.value, isEmpty);
-    });
-
-    testWidgets('start_navigation routes a single grounded destination', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      harness.dispatch('start_navigation', {
-        'originLabel': 'Rossio',
-        'destinationLabel': 'LX Factory',
-        'latitude': 38.7037,
-        'longitude': -9.1782,
-      });
-
-      expect(harness.navigatedStops, hasLength(1));
-      expect(harness.navigatedStops.single.single.title, 'LX Factory');
-    });
-
-    testWidgets('start_navigation with nothing usable shows a snackbar', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      harness.dispatch('start_navigation', {'originLabel': 'Rossio'});
-      await tester.pump();
-
-      expect(harness.navigatedStops, isEmpty);
-      expect(find.text('Nothing to navigate to yet'), findsOneWidget);
-    });
-
-    testWidgets('game_start then game_check awards the badge', (tester) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      harness.dispatch('game_start', {
-        'gameType': 'line_crawl',
-        'title': 'Tram 28 Line Crawl',
-        'reward': 'Tram Tamer badge',
-        'checkpoints': [
-          {'label': 'Graca viewpoint'},
-          {'label': 'Se Cathedral'},
-        ],
-      });
-      expect(harness.games.value.active?.title, 'Tram 28 Line Crawl');
-
-      harness.dispatch('game_check', {
-        'index': 0,
-        'title': 'Tram 28 Line Crawl',
-      });
-      expect(harness.games.value.active?.completedCount, 1);
-      expect(harness.games.value.badges, isEmpty);
-
-      harness.dispatch('game_check', {
-        'index': 1,
-        'title': 'Tram 28 Line Crawl',
-      });
-      expect(harness.games.value.badges, hasLength(1));
-
-      // The badge snackbar is queued behind the earlier "Game on!" one;
-      // pump in steps so both snackbar animations can run through.
-      final badgeText = find.text('Badge earned: Tram Tamer badge');
-      for (var i = 0; i < 12 && badgeText.evaluate().isEmpty; i++) {
-        await tester.pump(const Duration(milliseconds: 500));
-      }
-      expect(badgeText, findsOneWidget);
-    });
-
-    testWidgets('game_check without a matching active game prompts start', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      harness.dispatch('game_check', {'index': 0, 'title': 'Mystery'});
-      await tester.pump();
-
-      expect(find.text('Tap Start game first'), findsOneWidget);
-    });
-
-    testWidgets('applies a move, remove, and replace batch on approval', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-      harness.itinerary.replaceAll(const [
-        ItineraryStop(localId: 'museum', title: 'Museum'),
-        ItineraryStop(localId: 'cafe', title: 'Cafe'),
-        ItineraryStop(localId: 'park', title: 'Park'),
-      ]);
-
-      final handled = harness.dispatch('apply_itinerary_edits', {
-        'operations': [
-          {'op': 'move', 'targetTitle': '  PARK  ', 'newIndex': 0},
-          {'op': 'remove', 'targetTitle': 'Cafe'},
-          {
-            'op': 'replace',
-            'targetTitle': 'Museum',
-            'replacement': {
-              'title': 'Gallery',
-              'placeQuery': 'Gallery Oakland',
-              'category': 'Art',
-              'durationMinutes': 45,
-            },
-          },
-        ],
-      });
-      await tester.pump();
-
-      expect(handled, isTrue);
-      expect(
-        harness.itinerary.value.map((stop) => stop.title),
-        ['Park', 'Gallery'],
-      );
-      expect(harness.itinerary.value.last.category, 'Art');
-      expect(harness.itinerary.value.last.durationMinutes, 45);
-      expect(find.text('Applied 3 of 3 changes'), findsOneWidget);
-    });
-
-    testWidgets('skips unmatched edits and reports the applied count', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-      harness.itinerary.replaceAll(const [
-        ItineraryStop(localId: 'museum', title: 'Museum'),
-        ItineraryStop(localId: 'cafe', title: 'Cafe'),
-        ItineraryStop(localId: 'park', title: 'Park'),
-      ]);
-
-      final handled = harness.dispatch('apply_itinerary_edits', {
-        'operations': [
-          {'op': 'move', 'targetTitle': 'Park', 'newIndex': 0},
-          {'op': 'remove', 'targetTitle': 'Missing stop'},
-          {
-            'op': 'replace',
-            'targetTitle': 'Museum',
-            'replacement': {'title': 'Gallery'},
-          },
-        ],
-      });
-      await tester.pump();
-
-      expect(handled, isTrue);
-      expect(
-        harness.itinerary.value.map((stop) => stop.title),
-        ['Park', 'Gallery', 'Cafe'],
-      );
-      expect(find.text('Applied 2 of 3 changes'), findsOneWidget);
-    });
-
-    testWidgets('branch actions fall through to the model turn', (
-      tester,
-    ) async {
-      final harness = await _DelegateHarness.pump(tester);
-
-      expect(
-        harness.dispatch('open_experience', {'query': 'continue'}),
-        isFalse,
-      );
-      expect(
-        harness.dispatch('regenerate', {'instruction': 'cheaper'}),
-        isFalse,
-      );
-    });
+    expect(games.value.active?.title, 'T28');
+    ScaffoldMessenger.of(ctx).clearSnackBars();
+    ok('game_check', {'index': 0, 'title': 'T28'});
+    expect(games.value.active?.completedCount, 1);
+    expect(games.value.badges, isEmpty);
+    await go('game_check', {'index': 1, 'title': 'T28'}, 'Badge earned: Tamer');
+    expect(games.value.badges, hasLength(1));
+    final seed = [
+      for (final s in ['Museum', 'Cafe', 'Park'])
+        ItineraryStop(localId: s, title: s),
+    ];
+    it.replaceAll(seed);
+    final ops1 = [_mv('  PARK  '), _rm('Cafe'), _rep('Museum', 'Art', 45)];
+    await edits(ops1, 'Applied 3 of 3 changes');
+    expect(titles(), ['Park', 'Gallery']);
+    final last = it.value.last;
+    expect((last.category, last.durationMinutes), ('Art', 45));
+    it.replaceAll(seed);
+    final ops2 = [_mv('Park'), _rm('Missing'), _rep('Museum')];
+    await edits(ops2, 'Applied 2 of 3 changes');
+    expect(titles(), ['Park', 'Gallery', 'Cafe']);
   });
 }
 
-class _DelegateHarness {
-  _DelegateHarness._(this.context);
-
-  static Future<_DelegateHarness> pump(WidgetTester tester) async {
-    late BuildContext capturedContext;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              capturedContext = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      ),
-    );
-    final harness = _DelegateHarness._(capturedContext);
-    addTearDown(harness.itinerary.dispose);
-    addTearDown(harness.games.dispose);
-    return harness;
-  }
-
-  final BuildContext context;
-  final itinerary = ItineraryController();
-  final games = GameProgressController(now: () => DateTime(2026, 7, 4, 10));
-  final navigatedStops = <List<ItineraryStop>>[];
-
-  late final ExploreActionDelegate delegate = ExploreActionDelegate(
-    itinerary,
-    onStartNavigation: navigatedStops.add,
-    gameProgress: games,
-  );
-
-  bool dispatch(String name, Map<String, Object?> actionContext) {
-    return delegate.handleEvent(
-      context,
-      UserActionEvent(
-        name: name,
-        sourceComponentId: 'root',
-        context: actionContext,
-      ),
-      _FakeSurfaceContext(),
-      (_, _, _, _) => const SizedBox.shrink(),
-    );
-  }
-}
-
-/// The delegate never touches the surface context; any access throws.
-class _FakeSurfaceContext implements SurfaceContext {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('SurfaceContext should not be used');
-}
+const Map<String, Object?> _lx = {
+  'title': 'LX',
+  'latitude': 38.7,
+  'longitude': -9.17,
+};
+Map<String, Object?> _mv(String t) => {
+  'op': 'move',
+  'targetTitle': t,
+  'newIndex': 0,
+};
+Map<String, Object?> _rm(String t) => {'op': 'remove', 'targetTitle': t};
+Map<String, Object?> _rep(String t, [String? c, int? m]) => {
+  'op': 'replace',
+  'targetTitle': t,
+  'replacement': {'title': 'Gallery', 'category': ?c, 'durationMinutes': ?m},
+};

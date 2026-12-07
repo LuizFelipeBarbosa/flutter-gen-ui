@@ -1,72 +1,41 @@
+import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:flutter/material.dart';
 
-/// Shows a clean prose-only model answer when no A2UI surface was returned.
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+const _r11 = BorderRadius.all(.circular(11));
+const _dec = BoxDecoration(gradient: _C.aiGradient, borderRadius: _r11);
+
 class GenUiPlainAnswerCard extends StatelessWidget {
   const GenUiPlainAnswerCard({
     required this.text,
     required this.onShowAsCards,
     super.key,
   });
-
   final String text;
   final VoidCallback onShowAsCards;
-
   @override
   Widget build(BuildContext context) {
-    return Container(
-      key: const ValueKey('genui-plain-answer-card'),
-      padding: const EdgeInsets.all(16),
-      decoration: bayHopCardDecoration(radius: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  gradient: BayHopColors.aiGradient,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(
-                  Icons.chat_bubble_outline_rounded,
-                  size: 18,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Text(
-                  'Here’s the answer',
-                  style: BayHopText.display(size: 16),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            text,
-            style: BayHopText.body(
-              size: 13.5,
-              color: BayHopColors.ink2,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextButton(
-            key: const ValueKey('genui-plain-answer-retry'),
-            onPressed: onShowAsCards,
-            style: TextButton.styleFrom(
-              foregroundColor: BayHopColors.aiBlue,
-              visualDensity: VisualDensity.compact,
-            ),
-            child: const Text('Show as cards'),
-          ),
-        ],
-      ),
+    final ic = exIc(Icons.chat_bubble_outline_rounded, 18, Colors.white);
+    final b = Container(width: 34, height: 34, decoration: _dec, child: ic);
+    final h = exE(Text('Here’s the answer', style: _T.display(size: 16)));
+    final s = TextButton.styleFrom(
+      foregroundColor: _C.aiBlue,
+      visualDensity: .compact,
     );
+    const rk = ValueKey('genui-plain-answer-retry');
+    const rl = Text('Show as cards');
+    final btn = TextButton(
+      key: rk,
+      onPressed: onShowAsCards,
+      style: s,
+      child: rl,
+    );
+    final hdr = exRowC([b, h], 11);
+    final col = exCol([hdr, Text(text, style: _T.ink2), btn], 10);
+    const k = ValueKey('genui-plain-answer-card');
+    return bayHopCard(key: k, radius: 18, child: col);
   }
 }

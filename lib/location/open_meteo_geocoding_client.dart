@@ -1,24 +1,16 @@
-import 'dart:async';
-
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
-/// Error thrown when an Open-Meteo geocoding request fails.
 class GeocodingException implements Exception {
-  /// Creates a [GeocodingException] with a human-readable [message].
   const GeocodingException(this.message);
-
-  /// Describes what went wrong.
   final String message;
 
   @override
   String toString() => 'GeocodingException: $message';
 }
 
-/// A city returned by the Open-Meteo geocoding search API.
 class GeocodedCity {
-  /// Creates a [GeocodedCity].
   const GeocodedCity({
     required this.name,
     required this.latitude,
@@ -30,18 +22,15 @@ class GeocodedCity {
     this.population,
   });
 
-  /// Parses a single geocoding result, or returns null when [json] is
-  /// missing a required `name`, `latitude`, or `longitude` field.
   static GeocodedCity? tryParse(Map<String, Object?> json) {
     final name = json_util.nullableTrimmedString(json['name']);
-    final latitude = json_util.nullableDouble(json['latitude']);
-    final longitude = json_util.nullableDouble(json['longitude']);
-    if (name == null || latitude == null || longitude == null) return null;
-
+    final lat = json_util.nullableDouble(json['latitude']);
+    final lng = json_util.nullableDouble(json['longitude']);
+    if (name == null || lat == null || lng == null) return null;
     return GeocodedCity(
       name: name,
-      latitude: latitude,
-      longitude: longitude,
+      latitude: lat,
+      longitude: lng,
       admin1: json_util.nullableTrimmedString(json['admin1']),
       country: json_util.nullableTrimmedString(json['country']),
       countryCode: json_util.nullableTrimmedString(json['country_code']),
@@ -50,129 +39,68 @@ class GeocodedCity {
     );
   }
 
-  /// City name.
   final String name;
-
-  /// First-level administrative division (e.g. state or province), when
-  /// available.
   final String? admin1;
-
-  /// Country name, when available.
   final String? country;
-
-  /// ISO country code, when available.
   final String? countryCode;
-
-  /// Latitude in decimal degrees.
   final double latitude;
-
-  /// Longitude in decimal degrees.
   final double longitude;
-
-  /// IANA timezone identifier, when available.
   final String? timezone;
-
-  /// Population, when available.
   final int? population;
 
-  /// A human-readable label such as `'Oakland, California, United States'`,
-  /// skipping any missing or duplicate components.
   String get displayLabel {
     final parts = <String>[name];
-
-    final admin = admin1;
-    if (admin != null && admin.isNotEmpty && !parts.contains(admin)) {
-      parts.add(admin);
+    for (final part in [admin1, country]) {
+      if (part != null && part.isNotEmpty && !parts.contains(part)) {
+        parts.add(part);
+      }
     }
-
-    final countryName = country;
-    if (countryName != null &&
-        countryName.isNotEmpty &&
-        !parts.contains(countryName)) {
-      parts.add(countryName);
-    }
-
     return parts.join(', ');
   }
 }
 
-/// Keyless client for the Open-Meteo geocoding search API.
-class OpenMeteoGeocodingClient {
-  /// Creates an [OpenMeteoGeocodingClient].
+class OpenMeteoGeocodingClient
+    extends http_json.JsonHttpClient<GeocodingException> {
   OpenMeteoGeocodingClient({
-    http.Client? httpClient,
+    super.httpClient,
     this.baseUrl = 'https://geocoding-api.open-meteo.com',
-    this.timeout = const Duration(seconds: 8),
-  }) : _httpClient = httpClient ?? http.Client(),
-       _ownsHttpClient = httpClient == null;
+    super.timeout = const Duration(seconds: 8),
+  });
 
-  final http.Client _httpClient;
-  final bool _ownsHttpClient;
-
-  /// Base URL for the Open-Meteo geocoding API.
   final String baseUrl;
 
-  /// Timeout applied to each geocoding request.
-  final Duration timeout;
+  @override
+  GeocodingException buildException(String message, {int? statusCode}) =>
+      GeocodingException(message);
 
-  /// Searches for cities matching [query].
-  ///
-  /// Returns an empty list without making an HTTP request when [query] is
-  /// empty or whitespace-only.
+  @override
+  GeocodingException errorForResponse(http.Response response) =>
+      GeocodingException('Open-Meteo geocoding HTTP ${response.statusCode}');
+
   Future<List<GeocodedCity>> searchCities(
     String query, {
     int count = 8,
     String language = 'en',
   }) async {
-    final trimmedQuery = query.trim();
-    if (trimmedQuery.isEmpty) return const [];
-
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
     final uri = http_json
         .resolveApiPath(baseUrl, '/v1/search')
         .replace(
           queryParameters: {
-            'name': trimmedQuery,
+            'name': trimmed,
             'count': '$count',
             'language': language,
             'format': 'json',
           },
         );
-
-    try {
-      final decoded = await http_json.fetchJson(
-        send: () => _httpClient.get(uri),
-        timeout: timeout,
-        onErrorResponse: (response) => GeocodingException(
-          'Open-Meteo geocoding HTTP ${response.statusCode}',
-        ),
-      );
-      final results = json_util.strictMapList(
-        json_util.map(decoded)['results'],
-      );
-
-      final cities = <GeocodedCity>[];
-      for (final result in results) {
-        final city = GeocodedCity.tryParse(result);
-        if (city != null) cities.add(city);
-      }
-      return cities;
-    } on GeocodingException {
-      rethrow;
-    } on TimeoutException {
-      throw const GeocodingException(
-        'Open-Meteo geocoding request timed out',
-      );
-    } on FormatException {
-      throw const GeocodingException(
-        'Open-Meteo geocoding returned invalid JSON',
-      );
-    } on Object catch (error) {
-      throw GeocodingException('Open-Meteo geocoding request failed: $error');
-    }
-  }
-
-  /// Closes the underlying HTTP client if this client created it.
-  void close() {
-    if (_ownsHttpClient) _httpClient.close();
+    final decoded = await requestJson(
+      () => httpClient.get(uri),
+      timeoutMessage: 'Open-Meteo geocoding request timed out',
+      formatMessage: 'Open-Meteo geocoding returned invalid JSON',
+      networkPrefix: 'Open-Meteo geocoding request failed',
+    );
+    final results = json_util.strictMapList(json_util.map(decoded)['results']);
+    return [for (final item in results) ?GeocodedCity.tryParse(item)];
   }
 }

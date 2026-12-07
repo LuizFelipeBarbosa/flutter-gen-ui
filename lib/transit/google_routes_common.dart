@@ -1,72 +1,98 @@
 import 'dart:convert';
 
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/fare_format.dart';
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
-/// The computeRoutes waypoint JSON for [coordinate].
-Map<String, Object?> waypoint(LocationCoordinate coordinate) {
-  return {
-    'location': {
-      'latLng': {
-        'latitude': coordinate.latitude,
-        'longitude': coordinate.longitude,
-      },
-    },
-  };
+const Map<String, String> fareCurrencySymbols = {
+  'USD': r'$',
+  'GBP': '£',
+  'EUR': '€',
+  'JPY': '¥',
+  'CNY': '¥',
+  'KRW': '₩',
+  'INR': '₹',
+  'BRL': r'R$',
+  'CAD': r'CA$',
+  'AUD': r'A$',
+  'NZD': r'NZ$',
+  'HKD': r'HK$',
+  'SGD': r'S$',
+  'TWD': r'NT$',
+  'MXN': r'MX$',
+};
+
+const Set<String> _zeroDecimalCurrencies = {'JPY', 'KRW', 'VND'};
+
+String formatFareAmount(double amount, {String currencyCode = ''}) {
+  final code = currencyCode.trim().toUpperCase();
+  final text = _zeroDecimalCurrencies.contains(code)
+      ? amount.round().toString()
+      : amount.toStringAsFixed(2);
+  if (fareCurrencySymbols[code] case final symbol?) return '$symbol$text';
+  return code.isEmpty ? '\$$text' : '$text $code';
 }
 
-/// Seconds from a Routes API duration string like `123s`; 0 when the value
-/// is missing, malformed, or non-positive.
+String googleRoutesApiKey({
+  String? explicit,
+  String routesKey = const String.fromEnvironment('GOOGLE_ROUTES_API_KEY'),
+  String mapsKey = const String.fromEnvironment('GOOGLE_MAPS_API_KEY'),
+}) {
+  final explicitKey = explicit?.trim();
+  if (explicitKey != null && explicitKey.isNotEmpty) return explicitKey;
+  return routesKey.isNotEmpty ? routesKey : mapsKey;
+}
+
+Map<String, Object?> waypoint(LocationCoordinate coordinate) => {
+  'location': {
+    'latLng': {
+      'latitude': coordinate.latitude,
+      'longitude': coordinate.longitude,
+    },
+  },
+};
+
 double durationSeconds(Object? value) {
-  final text = json_util.trimmedString(value);
-  final match = RegExp(r'^(-?\d+(?:\.\d+)?)s$').firstMatch(text);
+  final match = RegExp(
+    r'^(-?\d+(?:\.\d+)?)s$',
+  ).firstMatch(json_util.trimmedString(value));
   if (match == null) return 0;
   final seconds = double.tryParse(match.group(1) ?? '') ?? 0;
   return seconds <= 0 ? 0 : seconds;
 }
 
-/// Ceiling minutes from a Routes API duration string like `123s`; 0 when
-/// the value is missing, malformed, or non-positive.
 int durationMinutes(Object? value) =>
     minutesFromSeconds(durationSeconds(value));
 
-/// Ceiling display minutes for an accumulated duration in seconds.
 int minutesFromSeconds(double seconds) =>
     seconds <= 0 ? 0 : (seconds / 60).ceil();
 
-/// The route's localized transit fare text, or a formatted units+nanos
-/// amount; empty when the route carries no fare.
 String fareText(Map<String, Object?> route) {
   final fare = json_util.map(
     json_util.map(route['travelAdvisory'])['transitFare'],
   );
-  final localizedText = json_util.trimmedString(
+  final localized = json_util.trimmedString(
     json_util.map(fare['localizedText'])['text'],
   );
-  if (localizedText.isNotEmpty) return localizedText;
+  if (localized.isNotEmpty) return localized;
 
   final units = int.tryParse(json_util.trimmedString(fare['units']));
   final nanos = json_util.integer(fare['nanos']);
   if (units == null && nanos == 0) return '';
-
-  final value = (units ?? 0) + nanos / 1000000000;
   return formatFareAmount(
-    value,
+    (units ?? 0) + nanos / 1000000000,
     currencyCode: json_util.trimmedString(fare['currencyCode']),
   );
 }
 
-/// The `error.message` from a Routes API error body, falling back to the
-/// HTTP status code.
 String routesErrorMessage(http.Response response) {
   try {
-    final error = json_util.map(
-      json_util.map(jsonDecode(response.body))['error'],
+    final msg = json_util.trimmedString(
+      json_util.map(
+        json_util.map(jsonDecode(response.body))['error'],
+      )['message'],
     );
-    final message = json_util.trimmedString(error['message']);
-    if (message.isNotEmpty) return message;
+    if (msg.isNotEmpty) return msg;
   } on Object {
     // Fall through to status code.
   }

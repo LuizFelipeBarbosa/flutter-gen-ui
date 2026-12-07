@@ -1,51 +1,24 @@
-import 'dart:convert';
-
 import 'package:bayhop/explore/itinerary.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:bayhop/util/versioned_json_store.dart';
 
 class ItineraryStore {
   ItineraryStore({
-    Future<SharedPreferences> Function()? preferencesLoader,
+    SharedPreferencesLoader? preferencesLoader,
     this.key = defaultKey,
-  }) : _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance;
+  }) : _store = VersionedJsonStore(
+         storageKey: key,
+         preferencesLoader: preferencesLoader,
+         decode: (payload) => itineraryStopsFromJson(payload['stops']),
+         encode: (stops) => {
+           'stops': [for (final s in stops) s.toJson()],
+         },
+       );
 
   static const defaultKey = 'bayhop.saved_itinerary.v1';
-  static const _version = 1;
-
-  final Future<SharedPreferences> Function() _preferencesLoader;
   final String key;
+  final VersionedJsonStore<List<ItineraryStop>> _store;
 
-  Future<List<ItineraryStop>> load() async {
-    final preferences = await _preferencesLoader();
-    final raw = preferences.getString(key);
-    if (raw == null || raw.trim().isEmpty) return const [];
-
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return const [];
-
-      final payload = decoded.map(
-        (key, value) => MapEntry(key.toString(), value),
-      );
-      if (payload['version'] != _version) return const [];
-
-      return itineraryStopsFromJson(payload['stops']);
-    } on FormatException {
-      return const [];
-    }
-  }
-
-  Future<void> save(List<ItineraryStop> stops) async {
-    final preferences = await _preferencesLoader();
-    final payload = {
-      'version': _version,
-      'stops': [for (final stop in stops) stop.toJson()],
-    };
-    await preferences.setString(key, jsonEncode(payload));
-  }
-
-  Future<void> clear() async {
-    final preferences = await _preferencesLoader();
-    await preferences.remove(key);
-  }
+  Future<List<ItineraryStop>> load() async => await _store.load() ?? const [];
+  Future<void> save(List<ItineraryStop> stops) => _store.save(stops);
+  Future<void> clear() => _store.clear();
 }

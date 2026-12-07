@@ -1,11 +1,27 @@
+import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/location/location_point.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_widgets.dart';
-import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/json.dart' as jv;
 import 'package:flutter/material.dart';
 
-/// A data-backed walk or drive time for a hop with no usable transit route.
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+typedef _M = TransitRouteMode;
+typedef _Opt = TransitModeOption;
+typedef _Seg = TransitItinerarySegment;
+typedef _Sel = TransitRouteSelection;
+typedef _Hero = TransitJourneyHero;
+const _d180 = Duration(milliseconds: 180);
+const _jk = ['from', 'to', 'depart', 'arrive', 'duration', 'legs'];
+const _eMsg =
+    'No saved-itinerary segments were supplied, so there is no trip '
+    'to page through.';
+
+Widget _tap(VoidCallback f, Widget c, [Key? k]) =>
+    GestureDetector(key: k, behavior: .opaque, onTap: f, child: c);
+
 class TransitModeOption {
   const TransitModeOption({
     required this.minutes,
@@ -13,18 +29,15 @@ class TransitModeOption {
     required this.depart,
     required this.arrive,
   });
-
   static TransitModeOption? fromJson(Object? json) {
     if (json is! Map) return null;
-    final value = json_value.map(json);
-    final minutes = json_value.integer(value['mins']);
-    if (minutes <= 0) return null;
-    return TransitModeOption(
-      minutes: minutes,
-      distanceMeters: json_value.integer(value['distanceMeters']),
-      depart: json_value.string(value['depart'], '--:--'),
-      arrive: json_value.string(value['arrive'], '--:--'),
-    );
+    final v = jv.map(json);
+    final m = jv.integer(v['mins']);
+    if (m <= 0) return null;
+    String s(String k) => jv.string(v[k], '--:--');
+    final dm = jv.integer(v['distanceMeters']);
+    final (d, a) = (s('depart'), s('arrive'));
+    return _Opt(minutes: m, distanceMeters: dm, depart: d, arrive: a);
   }
 
   final int minutes;
@@ -33,9 +46,6 @@ class TransitModeOption {
   final String arrive;
 }
 
-/// One stop-to-stop hop of a saved itinerary: real place names plus either a
-/// planner-backed journey, walk/drive options when transit doesn't route, or
-/// a note explaining why the hop is un-routable.
 class TransitItinerarySegment {
   const TransitItinerarySegment({
     required this.from,
@@ -47,32 +57,25 @@ class TransitItinerarySegment {
     this.destination,
     this.note,
   });
-
-  factory TransitItinerarySegment.fromJson(Map<String, Object?> json) {
-    final journeyJson = json['journey'];
-    TransitJourney? journey;
-    if (journeyJson is Map) {
-      journey = TransitJourney.fromJson(json_value.map(journeyJson));
-    }
-    return TransitItinerarySegment(
-      from: json_value.string(json['from'], 'Origin'),
-      to: json_value.string(json['to'], 'Destination'),
-      journey: (journey?.hasUsableTiming ?? false) ? journey : null,
-      walkOption: TransitModeOption.fromJson(json['walk']),
-      driveOption: TransitModeOption.fromJson(json['drive']),
-      origin: _coordinateFrom(json['fromLat'], json['fromLng']),
-      destination: _coordinateFrom(json['toLat'], json['toLng']),
-      note: json_value.nullableString(json['note']),
+  factory TransitItinerarySegment.fromJson(Map<String, Object?> j) {
+    final jr = j['journey'];
+    final raw = jr is Map ? TransitJourney.fromJson(jv.map(jr)) : null;
+    LocationCoordinate? pt(String a, String b) =>
+        switch ((jv.nullableDouble(j[a]), jv.nullableDouble(j[b]))) {
+          (final x?, final y?) => LocationCoordinate(latitude: x, longitude: y),
+          _ => null,
+        };
+    return _Seg(
+      from: jv.string(j['from'], 'Origin'),
+      to: jv.string(j['to'], 'Destination'),
+      journey: (raw?.hasUsableTiming ?? false) ? raw : null,
+      walkOption: _Opt.fromJson(j['walk']),
+      driveOption: _Opt.fromJson(j['drive']),
+      origin: pt('fromLat', 'fromLng'),
+      destination: pt('toLat', 'toLng'),
+      note: jv.nullableString(j['note']),
     );
   }
-
-  static LocationCoordinate? _coordinateFrom(Object? lat, Object? lng) {
-    final latitude = json_value.nullableDouble(lat);
-    final longitude = json_value.nullableDouble(lng);
-    if (latitude == null || longitude == null) return null;
-    return LocationCoordinate(latitude: latitude, longitude: longitude);
-  }
-
   final String from;
   final String to;
   final TransitJourney? journey;
@@ -81,611 +84,213 @@ class TransitItinerarySegment {
   final LocationCoordinate? origin;
   final LocationCoordinate? destination;
   final String? note;
-
-  /// Whether this hop has a data-backed transit journey to show and select.
   bool get routable => journey != null;
-
-  /// Walk/drive fallback presence is judged by the options themselves, not
-  /// the status field — the model occasionally "corrects" unknown enums.
   bool get hasModeOptions => walkOption != null || driveOption != null;
-
-  /// Whether tapping/swiping to this hop can select a route on the map.
   bool get selectable => routable || hasModeOptions;
-
-  TransitModeOption? optionFor(TransitRouteMode mode) {
-    return switch (mode) {
-      TransitRouteMode.walk => walkOption,
-      TransitRouteMode.drive => driveOption,
-      TransitRouteMode.transit => null,
-    };
-  }
+  TransitModeOption? optionFor(TransitRouteMode m) =>
+      m == .walk ? walkOption : (m == .drive ? driveOption : null);
 }
 
-/// The saved-itinerary trip card: one horizontally swipeable page per hop,
-/// with a "Leg N of M" header, page dots, and a shared step-by-step expander
-/// for the visible hop. Swiping to a page selects its journey on the map via
-/// the enclosing [TransitRouteSelectionScope], the same path as tapping a
-/// [TransitJourneyCard].
 class TransitItineraryPager extends StatefulWidget {
   const TransitItineraryPager({required this.segments, super.key});
-
-  factory TransitItineraryPager.fromJson(Map<String, Object?> json) {
-    return TransitItineraryPager(
-      segments: json_value
-          .mapList(json['segments'])
-          .map(TransitItinerarySegment.fromJson)
-          .toList(),
-    );
-  }
-
+  factory TransitItineraryPager.fromJson(Map<String, Object?> j) => .new(
+    segments: [for (final s in jv.mapList(j['segments'])) _Seg.fromJson(s)],
+  );
   final List<TransitItinerarySegment> segments;
-
   @override
   State<TransitItineraryPager> createState() => _TransitItineraryPagerState();
 }
 
 class _TransitItineraryPagerState extends State<TransitItineraryPager> {
-  static const double _pageHeight = 172;
-
-  late PageController _controller;
-  late int _page = _initialPage();
+  late final _ctrl = PageController(initialPage: _page);
+  late int _page = _initPage();
   bool _stepsOpen = false;
-  String? _lastAutoSelectedKey;
-
-  /// The walk/drive choice per option page; defaults to walk when present.
-  final _modeByPage = <int, TransitRouteMode>{};
-
+  String? _lastKey;
+  final _modeByPage = <int, _M>{};
   @override
   void initState() {
     super.initState();
-    _controller = PageController(initialPage: _page);
-    _scheduleInitialSelection();
+    _sync();
   }
 
   @override
-  void didUpdateWidget(covariant TransitItineraryPager oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_segmentsKey(oldWidget.segments) == _segmentsKey(widget.segments)) {
-      return;
-    }
+  void didUpdateWidget(covariant TransitItineraryPager old) {
+    super.didUpdateWidget(old);
+    if (_segKey(old.segments) == _segKey(widget.segments)) return;
     _modeByPage.clear();
-    _page = _initialPage();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_controller.hasClients) return;
-      _controller.jumpToPage(_page);
-    });
-    _scheduleInitialSelection();
+    _page = _initPage();
+    _sync(jump: true);
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
-  int _initialPage() {
-    final segments = widget.segments;
-    final recommended = segments.indexWhere(
-      (segment) => segment.journey?.recommended ?? false,
-    );
-    if (recommended >= 0) return recommended;
-    final selectable = segments.indexWhere((segment) => segment.selectable);
-    return selectable >= 0 ? selectable : 0;
+  int _initPage() {
+    final s = widget.segments;
+    final r = s.indexWhere((x) => x.journey?.recommended ?? false);
+    return r >= 0 ? r : s.indexWhere((x) => x.selectable).clamp(0, s.length);
   }
 
-  void _scheduleInitialSelection() {
-    final key = _segmentsKey(widget.segments);
-    if (_lastAutoSelectedKey == key) return;
-    _lastAutoSelectedKey = key;
-
+  void _sync({bool jump = false}) {
+    final jumped = jump && _ctrl.hasClients;
+    if (jumped) _ctrl.jumpToPage(_page);
+    final k = _segKey(widget.segments);
+    if (_lastKey == k && !jump) return;
+    _lastKey = k;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (jump && !jumped && _ctrl.hasClients) _ctrl.jumpToPage(_page);
       _selectPage(_page);
     });
   }
 
-  void _selectPage(int index) {
-    if (index < 0 || index >= widget.segments.length) return;
-    final scope = TransitRouteSelectionScope.maybeOf(context);
-    if (scope == null) return;
+  _M? _modeFor(int i, _Seg s) =>
+      (s.optionFor(_modeByPage[i] ?? .transit) != null
+          ? _modeByPage[i]
+          : null) ??
+      (s.walkOption != null ? .walk : (s.driveOption != null ? .drive : null));
 
-    final segment = widget.segments[index];
-    final journey = segment.journey;
-    if (journey != null) {
-      scope.selectRoute(
-        TransitRouteSelection(
-          journey: journey,
-          origin: segment.origin,
-          destination: segment.destination,
-        ),
-      );
-      return;
+  void _selectPage(int i) {
+    final sc = TransitRouteSelectionScope.maybeOf(context);
+    if (sc == null || i < 0 || i >= widget.segments.length) return;
+    final s = widget.segments[i];
+    final m = s.journey != null ? _M.transit : _modeFor(i, s);
+    final o = m == null ? null : s.optionFor(m);
+    if (m == null || (s.journey == null && o == null)) return;
+    final j = s.journey ?? _walkJ(s, o!);
+    final (a, b) = (s.origin, s.destination);
+    sc.selectRoute(_Sel(journey: j, mode: m, origin: a, destination: b));
+  }
+
+  void _flipSteps() => setState(() => _stepsOpen = !_stepsOpen);
+
+  @override
+  Widget build(BuildContext context) {
+    final segs = widget.segments;
+    const e = TransitNoteCard(tone: .warning, text: _eMsg);
+    if (segs.isEmpty) return e;
+    final j = segs[_page.clamp(0, segs.length - 1)].journey;
+    final multi = segs.length > 1;
+    const p = NeverScrollableScrollPhysics();
+    Widget item(BuildContext _, int i) => _tap(
+      () => _selectPage(i),
+      SingleChildScrollView(physics: p, child: _pageBody(segs[i], i)),
+    );
+    final pager = PageView.builder(
+      key: const ValueKey('itinerary-pager'),
+      controller: _ctrl,
+      itemCount: segs.length,
+      onPageChanged: (i) {
+        setState(() => _page = i);
+        _selectPage(i);
+      },
+      itemBuilder: item,
+    );
+    const badge = TransitBadgePill(label: 'Saved itinerary');
+    final ln = 'Leg ${_page + 1} of ${segs.length}';
+    final leg = multi ? Text(ln, style: _T.monoBold) : null;
+    final hdr = Row(children: [badge, const Spacer(), ?leg]);
+    final ds = [for (var i = 0; i < segs.length; i++) _dot(i)];
+    final dots = multi ? Row(mainAxisAlignment: .center, children: ds) : null;
+    final h = exPadE(exHv(0, 5), TransitStepsToggleHint(open: _stepsOpen));
+    final iw = j == null ? null : exTap(h, _flipSteps, 10);
+    final tl = _stepsOpen ? j?.timeline : null;
+    final st = tl == null ? null : TransitJourneySteps(timeline: tl);
+    final pg = SizedBox(height: 176, child: pager);
+    const pad = EdgeInsets.fromLTRB(16, 14, 16, 15);
+    final col = exColS([hdr, pg, ?dots, ?iw, ?st], 8);
+    return bayHopCard(padding: pad, child: col);
+  }
+
+  Widget _dot(int i) {
+    final on = i == _page;
+    final c = on ? _C.ink : _C.faintLine;
+    final d = BoxDecoration(color: c, borderRadius: .circular(999));
+    final box = AnimatedContainer(
+      duration: _d180,
+      margin: exHv(3, 4),
+      width: on ? 18 : 7,
+      height: 7,
+      decoration: d,
+    );
+    void go() => _ctrl.animateToPage(i, duration: _d180, curve: Curves.easeOut);
+    return _tap(go, box, ValueKey('itinerary-dot-$i'));
+  }
+
+  Widget _pageBody(_Seg seg, int i) {
+    final j = seg.journey;
+    final sel = _modeFor(i, seg) ?? .walk;
+    final o = seg.optionFor(sel) ?? seg.walkOption ?? seg.driveOption;
+    final (fl, dm) = (j?.fareLabel ?? '', o?.distanceMeters ?? 0);
+    final t = exE(exTxt('${seg.from} → ${seg.to}', _T.bold15));
+    final ms = _T.mono(size: 14, color: _C.ink);
+    final f = fl.isEmpty ? null : Text(fl, style: ms);
+    final d = dm > 0 ? formatDistanceMeters(dm.toDouble()) : '';
+    final wc = _chip(i, .walk, seg.walkOption, sel);
+    final dc = _chip(i, .drive, seg.driveOption, sel);
+    const noT = 'No data-backed transit time is available for this leg.';
+    Widget? sum;
+    if (o != null) {
+      final (m, dp, ar) = (o.minutes, o.depart, o.arrive);
+      sum = _Hero.summary(duration: m, depart: dp, arrive: ar, rightTitle: d);
+    }
+    final kids = [
+      exRowC([t, ?f], 8),
+      if (j != null) ...[
+        _Hero(journey: j, arrive: j.timeline.arrive),
+        TransitLegChips(legs: j.legs),
+      ] else if (sum != null) ...[
+        sum,
+        Wrap(spacing: 8, children: [?wc, ?dc]),
+      ] else
+        TransitNoteCard(tone: .warning, maxLines: 4, text: seg.note ?? noT),
+    ];
+    return exCol(kids, 12);
+  }
+
+  Widget? _chip(int i, _M m, _Opt? o, _M sel) {
+    if (o == null) return null;
+    final (w, on) = (m == .walk, sel == m);
+    final fg = on ? Colors.white : _C.ink2;
+    final ic = w ? Icons.directions_walk_rounded : Icons.directions_car_rounded;
+    final st = _T.bold.copyWith(fontSize: 12.5, color: fg);
+    final lbl = Text('${w ? 'Walk' : 'Drive'} · ${o.minutes} min', style: st);
+    final k = [exIc(ic, 14, fg), lbl];
+    final r = Row(mainAxisSize: .min, spacing: 6, children: k);
+    final box = exBox(r, on ? _C.ink : _C.chipBg, 999, p: exHv(11, 7));
+    void tap() {
+      if (on) return;
+      setState(() => _modeByPage[i] = m);
+      _selectPage(i);
     }
 
-    final mode = _modeFor(index, segment);
-    final option = mode == null ? null : segment.optionFor(mode);
-    if (mode == null || option == null) return;
-    scope.selectRoute(
-      TransitRouteSelection(
-        journey: _syntheticJourney(segment, option),
-        mode: mode,
-        origin: segment.origin,
-        destination: segment.destination,
-      ),
-    );
-  }
-
-  TransitRouteMode? _modeFor(int index, TransitItinerarySegment segment) {
-    final chosen = _modeByPage[index];
-    if (chosen != null && segment.optionFor(chosen) != null) return chosen;
-    if (segment.walkOption != null) return TransitRouteMode.walk;
-    if (segment.driveOption != null) return TransitRouteMode.drive;
-    return null;
-  }
-
-  void _handleModeSelected(int index, TransitRouteMode mode) {
-    if (_modeByPage[index] == mode) return;
-    setState(() => _modeByPage[index] = mode);
-    _selectPage(index);
-  }
-
-  /// A minimal journey for a walk/drive option: labels, clocks, and one leg
-  /// so the map overlay id is stable. Never rendered as leg chips.
-  TransitJourney _syntheticJourney(
-    TransitItinerarySegment segment,
-    TransitModeOption option,
-  ) {
-    return TransitJourney(
-      from: segment.from,
-      to: segment.to,
-      depart: option.depart,
-      arrive: option.arrive,
-      duration: option.minutes,
-      changes: 0,
-      fare: '',
-      crowd: '',
-      legs: [
-        TransitLeg(
-          type: TransitLegType.walk,
-          minutes: option.minutes,
-          to: segment.to,
-        ),
-      ],
-      recommended: false,
-      tag: '',
-    );
-  }
-
-  void _handlePageChanged(int index) {
-    setState(() => _page = index);
-    _selectPage(index);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final segments = widget.segments;
-    if (segments.isEmpty) {
-      return const TransitNoteCard(
-        tone: TransitNoteTone.warning,
-        text:
-            'No saved-itinerary segments were supplied, so there is no trip '
-            'to page through.',
-      );
-    }
-
-    final current = segments[_page.clamp(0, segments.length - 1)];
-    final journey = current.journey;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
-      decoration: bayHopCardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const TransitBadgePill(label: 'Saved itinerary'),
-              const Spacer(),
-              if (segments.length > 1)
-                Text(
-                  'Leg ${_page + 1} of ${segments.length}',
-                  style: BayHopText.mono(color: BayHopColors.ink2),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: _pageHeight,
-            child: PageView.builder(
-              key: const ValueKey('itinerary-pager'),
-              controller: _controller,
-              onPageChanged: _handlePageChanged,
-              itemCount: segments.length,
-              itemBuilder: (context, index) {
-                final segment = segments[index];
-                final Widget page;
-                if (segment.routable) {
-                  page = _JourneyPage(segment: segment);
-                } else if (segment.hasModeOptions) {
-                  page = _ModeOptionsPage(
-                    segment: segment,
-                    index: index,
-                    selectedMode:
-                        _modeFor(index, segment) ?? TransitRouteMode.walk,
-                    onModeSelected: (mode) => _handleModeSelected(index, mode),
-                  );
-                } else {
-                  page = _NotePage(segment: segment);
-                }
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _selectPage(index),
-                  child: ClipRect(child: page),
-                );
-              },
-            ),
-          ),
-          if (segments.length > 1) ...[
-            const SizedBox(height: 4),
-            _PageDots(
-              count: segments.length,
-              active: _page,
-              onDotTap: (index) => _controller.animateToPage(
-                index,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOut,
-              ),
-            ),
-          ],
-          if (journey != null) ...[
-            const SizedBox(height: 2),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => _stepsOpen = !_stepsOpen),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                  child: TransitStepsToggleHint(open: _stepsOpen),
-                ),
-              ),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              alignment: Alignment.topCenter,
-              child: _stepsOpen
-                  ? TransitJourneySteps(timeline: journey.timeline)
-                  : const SizedBox(width: double.infinity),
-            ),
-          ],
-        ],
-      ),
-    );
+    return _tap(tap, box, ValueKey('mode-chip-${w ? 'walk' : 'drive'}-$i'));
   }
 }
 
-String _segmentsKey(List<TransitItinerarySegment> segments) {
-  return segments
-      .map((segment) {
-        final journey = segment.journey;
-        final journeyKey = journey == null
-            ? 'none'
-            : transitJourneyStateKey(journey);
-        return '${segment.from}>${segment.to}>${segment.note}>$journeyKey>'
-            '${_optionKey(segment.walkOption)}>'
-            '${_optionKey(segment.driveOption)}>'
-            '${_coordinateKey(segment.origin)}>'
-            '${_coordinateKey(segment.destination)}';
-      })
-      .join('||');
+TransitJourney _walkJ(_Seg s, _Opt o) {
+  final w = {'type': 'walk', 'to': s.to, 'mins': o.minutes};
+  final v = [
+    s.from,
+    s.to,
+    o.depart,
+    o.arrive,
+    o.minutes,
+    [w],
+  ];
+  return .fromJson(.fromIterables(_jk, v));
 }
 
-String _optionKey(TransitModeOption? option) {
-  if (option == null) return 'none';
-  return '${option.minutes}:${option.depart}:${option.arrive}';
-}
-
-String _coordinateKey(LocationCoordinate? coordinate) {
-  if (coordinate == null) return 'none';
-  return '${coordinate.latitude},${coordinate.longitude}';
-}
-
-/// A routable hop: place names + fare, the journey hero, and leg chips.
-class _JourneyPage extends StatelessWidget {
-  const _JourneyPage({required this.segment});
-
-  final TransitItinerarySegment segment;
-
-  @override
-  Widget build(BuildContext context) {
-    final journey = segment.journey!;
-    final timeline = journey.timeline;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SegmentTitle(segment: segment, trailing: journey.fareLabel),
-        const SizedBox(height: 11),
-        TransitJourneyHero(journey: journey, arrive: timeline.arrive),
-        const SizedBox(height: 13),
-        TransitLegChips(legs: journey.legs),
-      ],
-    );
-  }
-}
-
-/// A hop with no transit route: the chosen option's duration hero plus
-/// walk/drive chips, in the same layout rhythm as [_JourneyPage].
-class _ModeOptionsPage extends StatelessWidget {
-  const _ModeOptionsPage({
-    required this.segment,
-    required this.index,
-    required this.selectedMode,
-    required this.onModeSelected,
-  });
-
-  final TransitItinerarySegment segment;
-  final int index;
-  final TransitRouteMode selectedMode;
-  final ValueChanged<TransitRouteMode> onModeSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final option =
-        segment.optionFor(selectedMode) ??
-        segment.walkOption ??
-        segment.driveOption!;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SegmentTitle(segment: segment),
-        const SizedBox(height: 11),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              '${option.minutes}',
-              style: BayHopText.display(
-                size: 48,
-                height: 0.85,
-                letterSpacing: -1.5,
-              ),
-            ),
-            const SizedBox(width: 11),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 5),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'min',
-                    style: BayHopText.body(size: 13, weight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${option.depart} → ${option.arrive}',
-                    style: BayHopText.mono(),
-                  ),
-                ],
-              ),
-            ),
-            const Spacer(),
-            if (option.distanceMeters > 0)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 3),
-                child: Text(
-                  formatDistanceMeters(option.distanceMeters.toDouble()),
-                  style: BayHopText.body(
-                    size: 12.5,
-                    weight: FontWeight.w600,
-                    color: BayHopColors.ink2,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 13),
-        Row(
-          children: [
-            if (segment.walkOption case final walk?) ...[
-              _ModeChip(
-                key: ValueKey('mode-chip-walk-$index'),
-                icon: Icons.directions_walk_rounded,
-                label: 'Walk · ${walk.minutes} min',
-                selected: selectedMode == TransitRouteMode.walk,
-                onTap: () => onModeSelected(TransitRouteMode.walk),
-              ),
-              const SizedBox(width: 8),
-            ],
-            if (segment.driveOption case final drive?)
-              _ModeChip(
-                key: ValueKey('mode-chip-drive-$index'),
-                icon: Icons.directions_car_rounded,
-                label: 'Drive · ${drive.minutes} min',
-                selected: selectedMode == TransitRouteMode.drive,
-                onTap: () => onModeSelected(TransitRouteMode.drive),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    super.key,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final foreground = selected ? Colors.white : BayHopColors.ink2;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? BayHopColors.ink : BayHopColors.chipBg,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: foreground),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: BayHopText.body(
-                size: 12.5,
-                weight: FontWeight.w700,
-                color: foreground,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// An un-routable hop: place names + a warning body in the note style.
-class _NotePage extends StatelessWidget {
-  const _NotePage({required this.segment});
-
-  final TransitItinerarySegment segment;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _SegmentTitle(segment: segment),
-        const SizedBox(height: 12),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: BayHopColors.warn.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: BayHopColors.warn.withValues(alpha: 0.28),
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                Icons.warning_amber_rounded,
-                color: BayHopColors.warn,
-                size: 18,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  segment.note ??
-                      'No data-backed transit time is available for this leg.',
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: BayHopText.body(
-                    weight: FontWeight.w600,
-                    color: BayHopColors.warnText,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SegmentTitle extends StatelessWidget {
-  const _SegmentTitle({required this.segment, this.trailing = ''});
-
-  final TransitItinerarySegment segment;
-  final String trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            '${segment.from} → ${segment.to}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: BayHopText.body(size: 14.5, weight: FontWeight.w800),
-          ),
-        ),
-        if (trailing.isNotEmpty) ...[
-          const SizedBox(width: 8),
-          Text(
-            trailing,
-            style: BayHopText.mono(size: 14, color: BayHopColors.ink),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _PageDots extends StatelessWidget {
-  const _PageDots({
-    required this.count,
-    required this.active,
-    required this.onDotTap,
-  });
-
-  final int count;
-  final int active;
-  final ValueChanged<int> onDotTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < count; i++)
-          GestureDetector(
-            key: ValueKey('itinerary-dot-$i'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onDotTap(i),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                width: i == active ? 18 : 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: i == active
-                      ? BayHopColors.ink
-                      : BayHopColors.faintLine,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
+String _segKey(List<_Seg> segs) => segs
+    .map((s) {
+      final j = s.journey == null ? '' : transitJourneyStateKey(s.journey!);
+      final (w, d) = (s.walkOption, s.driveOption);
+      final (o, t) = (s.origin, s.destination);
+      return '${s.from}>${s.to}>${s.note}>$j>${w?.minutes}:${w?.depart}>'
+          '${d?.minutes}:${d?.depart}>${o?.latitude},${o?.longitude}>'
+          '${t?.latitude},${t?.longitude}';
+    })
+    .join('||');

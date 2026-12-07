@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_route_geometry.dart';
@@ -5,438 +7,162 @@ import 'package:bayhop/transit/transit_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('resolveTransitRouteStop', () {
-    test('matches station names case-insensitively', () {
-      final stop = resolveTransitRouteStop('downtown berkeley');
+  const db = 'Downtown Berkeley';
+  const emb = 'Embarcadero';
+  const fb = 'Ferry Building';
+  void eq(Object? a, Object? b) => expect(a, b);
 
-      expect(stop, isNotNull);
-      expect(stop!.id, 'bart-downtown-berkeley');
-    });
-
-    test('matches BART abbreviations', () {
-      final stop = resolveTransitRouteStop('DBRK');
-
-      expect(stop, isNotNull);
-      expect(stop!.name, 'Downtown Berkeley');
-    });
-
-    test('prefers stops served by the requested line', () {
-      final muniStop = resolveTransitRouteStop(
-        'Powell',
-        lineId: 'muni-n',
-      );
-      final bartStop = resolveTransitRouteStop(
-        'Powell',
-        lineId: 'bart-red',
-      );
-
-      expect(muniStop?.id, 'muni-powell');
-      expect(bartStop?.id, 'bart-powell');
-    });
-
-    test('returns null for unresolved endpoints', () {
-      expect(resolveTransitRouteStop('Atlantis Terminal'), isNull);
-    });
+  test('resolveTransitRouteStop handles names, abbrs, hints, unknown', () {
+    eq(
+      resolveTransitRouteStop('downtown berkeley')?.id,
+      'bart-downtown-berkeley',
+    );
+    eq(resolveTransitRouteStop('DBRK')?.name, db);
+    eq(resolveTransitRouteStop('Powell', lineId: 'muni-n')?.id, 'muni-powell');
+    eq(
+      resolveTransitRouteStop('Powell', lineId: 'bart-red')?.id,
+      'bart-powell',
+    );
+    eq(resolveTransitRouteStop('Atlantis Terminal'), null);
   });
 
-  group('buildTransitJourneyRouteOverlay', () {
-    test('builds direct Downtown Berkeley to SFO geometry', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Downtown Berkeley',
-          to: 'SFO',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'SFO',
-              'mins': 58,
-              'stops': 18,
-            },
-          ],
-        ),
-      );
+  test('direct, OAK connector, transfer, and current-location legs', () {
+    final sfo = _ov(db, 'SFO', [_r('bart-red', db, 'SFO', 58, 18)])!;
+    eq([sfo.segments.length, sfo.segments.single.points.length > 2], [1, true]);
+    expect(_labels(sfo), contains('SFO'));
 
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(1));
-      expect(overlay.segments.single.points.length, greaterThan(2));
-      expect(overlay.markers.map((marker) => marker.label), contains('SFO'));
-    });
+    final oak = _ov('Coliseum', 'Oakland Airport', [
+      _r('bart-beige', 'Coliseum', 'Oakland Airport', 9, 1),
+    ])!;
+    eq(oak.segments.single.points.length, 2);
+    expect(_labels(oak), contains('Oakland Airport'));
 
-    test('builds OAK connector geometry', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Coliseum',
-          to: 'Oakland Airport',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-beige',
-              'from': 'Coliseum',
-              'to': 'Oakland Airport',
-              'mins': 9,
-              'stops': 1,
-            },
-          ],
-        ),
-      );
+    final xfer = _ov('Walnut Creek', 'Berryessa/North San Jose', [
+      _r('bart-yellow', 'Walnut Creek', 'MacArthur', 18, 4),
+      _c('MacArthur', 4),
+      _r('bart-orange', 'MacArthur', 'Berryessa/North San Jose', 54, 16),
+    ], chg: 1)!;
+    eq(xfer.segments.length, 2);
+    expect(_transfers(xfer), contains('MacArthur'));
 
-      expect(overlay, isNotNull);
-      expect(overlay!.segments.single.points, hasLength(2));
-      expect(
-        overlay.markers.map((marker) => marker.label),
-        contains('Oakland Airport'),
-      );
-    });
+    const c1 = LocationCoordinate(latitude: 37.7858, longitude: -122.4064);
+    final wr = _ov('Current location', 'SFO', [
+      _w('Powell St', 4),
+      _r('bart-yellow', 'Powell St', 'SFO', 34, 9),
+    ], cur: c1)!;
+    eq([wr.segments.first.dashed, wr.segments.first.points.first], [true, c1]);
+    expect(_labels(wr), contains('Current location'));
 
-    test('builds transfer route geometry', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Walnut Creek',
-          to: 'Berryessa/North San Jose',
-          changes: 1,
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-yellow',
-              'from': 'Walnut Creek',
-              'to': 'MacArthur',
-              'mins': 18,
-              'stops': 4,
-            },
-            {'type': 'change', 'station': 'MacArthur', 'mins': 4},
-            {
-              'type': 'ride',
-              'line': 'bart-orange',
-              'from': 'MacArthur',
-              'to': 'Berryessa/North San Jose',
-              'mins': 54,
-              'stops': 16,
-            },
-          ],
-        ),
-      );
+    const c2 = LocationCoordinate(latitude: 37.792, longitude: -122.397);
+    final foot = _ov('Current location', fb, [_w(fb, 8)], cur: c2)!;
+    eq(
+      [
+        foot.segments.length,
+        foot.segments.single.dashed,
+        foot.segments.single.points.first,
+      ],
+      [1, true, c2],
+    );
+    expect(_labels(foot), containsAll(['Current location', fb]));
+  });
 
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(2));
-      expect(
-        overlay.markers
-            .where((marker) => marker.kind == MapRouteMarkerKind.transfer)
-            .map((marker) => marker.label),
-        contains('MacArthur'),
-      );
-    });
+  test('regional bus, trailing walk, mixed/Petaluma, and unresolved', () {
+    final bus = _ov(db, 'MacArthur', [
+      _r(regionalBusLineId, db, 'MacArthur', 18, 8),
+    ])!;
+    final s = bus.segments.single;
+    eq(
+      [bus.segments.length, s.label, s.color, s.dashed, s.points.length],
+      [1, 'Bus', lineFor(regionalBusLineId).color, false, 2],
+    );
 
-    test('uses current location for from-here walk legs', () {
-      const currentLocation = LocationCoordinate(
-        latitude: 37.7858,
-        longitude: -122.4064,
-      );
+    final ucb = _ov(db, 'UC Berkeley', [
+      _r(regionalBusLineId, db, 'UC Berkeley', 7, 3),
+    ])!;
+    final end = ucb.segments.single.points.last;
+    expect(end.latitude, closeTo(37.8719, 1e-4));
+    expect(end.longitude, closeTo(-122.2585, 1e-4));
+    expect(_labels(ucb), contains('UC Berkeley'));
 
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Current location',
-          to: 'SFO',
-          legs: const [
-            {'type': 'walk', 'to': 'Powell St', 'mins': 4},
-            {
-              'type': 'ride',
-              'line': 'bart-yellow',
-              'from': 'Powell St',
-              'to': 'SFO',
-              'mins': 34,
-              'stops': 9,
-            },
-          ],
-        ),
-        currentLocation: currentLocation,
-      );
+    final walk = _ov('MacArthur', 'UC Berkeley', [
+      _r('bart-red', 'MacArthur', db, 8, 2),
+      _w('UC Berkeley', 9),
+    ])!;
+    eq(
+      [
+        walk.segments.length,
+        walk.segments.last.label,
+        walk.segments.last.dashed,
+      ],
+      [2, 'Walk', true],
+    );
+    expect(walk.segments.last.points.last.latitude, closeTo(37.8719, 1e-4));
 
-      expect(overlay, isNotNull);
-      expect(overlay!.segments.first.dashed, isTrue);
-      expect(overlay.segments.first.points.first, currentLocation);
-      expect(
-        overlay.markers.map((marker) => marker.label),
-        contains('Current location'),
-      );
-    });
+    final mixed = _ov(db, fb, [
+      _r('bart-red', db, emb, 27, 8),
+      _c(emb, 4),
+      _r(regionalBusLineId, emb, 'Salesforce Transit Center', 5, 1),
+      _w(fb, 7),
+    ], chg: 1)!;
+    eq(_segLabels(mixed), ['Red Line', 'Bus', 'Walk']);
+    eq(mixed.segments.last.dashed, true);
+    expect(_transfers(mixed), contains(emb));
 
-    test('builds regional bus geometry between known transit stops', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Downtown Berkeley',
-          to: 'MacArthur',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': regionalBusLineId,
-              'from': 'Downtown Berkeley',
-              'to': 'MacArthur',
-              'mins': 18,
-              'stops': 8,
-            },
-          ],
-        ),
-      );
+    final pet = _ov('Berkeley (BART)', 'Petaluma', [
+      _r('bart-red', 'Berkeley (BART)', emb, 22, 10),
+      _w(fb, 5),
+      _r(regionalBusLineId, fb, 'Petaluma', 45),
+    ], chg: 1)!;
+    eq(_segLabels(pet), ['Red Line', 'Walk', 'Bus']);
+    expect(pet.segments.last.points.last.latitude, closeTo(38.2324, 1e-4));
+    expect(_labels(pet), contains('Petaluma'));
 
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(1));
-      expect(overlay.segments.single.label, 'Bus');
-      expect(overlay.segments.single.color, lineFor(regionalBusLineId).color);
-      expect(overlay.segments.single.dashed, isFalse);
-      expect(overlay.segments.single.points, hasLength(2));
-    });
-
-    test('builds regional bus geometry to a local route anchor', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Downtown Berkeley',
-          to: 'UC Berkeley',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': regionalBusLineId,
-              'from': 'Downtown Berkeley',
-              'to': 'UC Berkeley',
-              'mins': 7,
-              'stops': 3,
-            },
-          ],
-        ),
-      );
-
-      expect(overlay, isNotNull);
-      final endpoint = overlay!.segments.single.points.last;
-      expect(endpoint.latitude, closeTo(37.8719, 0.0001));
-      expect(endpoint.longitude, closeTo(-122.2585, 0.0001));
-      expect(
-        overlay.markers.map((marker) => marker.label),
-        contains('UC Berkeley'),
-      );
-    });
-
-    test('builds trailing walk geometry to a local route anchor', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'MacArthur',
-          to: 'UC Berkeley',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'MacArthur',
-              'to': 'Downtown Berkeley',
-              'mins': 8,
-              'stops': 2,
-            },
-            {'type': 'walk', 'to': 'UC Berkeley', 'mins': 9},
-          ],
-        ),
-      );
-
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(2));
-      expect(overlay.segments.last.label, 'Walk');
-      expect(overlay.segments.last.dashed, isTrue);
-      expect(
-        overlay.segments.last.points.last.latitude,
-        closeTo(37.8719, 0.0001),
-      );
-    });
-
-    test('builds foot-only geometry from current location to an anchor', () {
-      const currentLocation = LocationCoordinate(
-        latitude: 37.792,
-        longitude: -122.397,
-      );
-
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Current location',
-          to: 'Ferry Building',
-          legs: const [
-            {'type': 'walk', 'to': 'Ferry Building', 'mins': 8},
-          ],
-        ),
-        currentLocation: currentLocation,
-      );
-
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(1));
-      expect(overlay.segments.single.dashed, isTrue);
-      expect(overlay.segments.single.points.first, currentLocation);
-      expect(
-        overlay.markers.map((marker) => marker.label),
-        containsAll(['Current location', 'Ferry Building']),
-      );
-    });
-
-    test('builds mixed rail, bus, and walk geometry', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Downtown Berkeley',
-          to: 'Ferry Building',
-          changes: 1,
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'Embarcadero',
-              'mins': 27,
-              'stops': 8,
-            },
-            {'type': 'change', 'station': 'Embarcadero', 'mins': 4},
-            {
-              'type': 'ride',
-              'line': regionalBusLineId,
-              'from': 'Embarcadero',
-              'to': 'Salesforce Transit Center',
-              'mins': 5,
-              'stops': 1,
-            },
-            {'type': 'walk', 'to': 'Ferry Building', 'mins': 7},
-          ],
-        ),
-      );
-
-      expect(overlay, isNotNull);
-      expect(overlay!.segments.map((segment) => segment.label), [
-        'Red Line',
-        'Bus',
-        'Walk',
-      ]);
-      expect(overlay.segments.last.dashed, isTrue);
-      expect(
-        overlay.markers
-            .where((marker) => marker.kind == MapRouteMarkerKind.transfer)
-            .map((marker) => marker.label),
-        contains('Embarcadero'),
-      );
-    });
-
-    test('builds generated Berkeley to Petaluma bus route geometry', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Berkeley (BART)',
-          to: 'Petaluma',
-          changes: 1,
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Berkeley (BART)',
-              'to': 'Embarcadero',
-              'mins': 22,
-              'stops': 10,
-            },
-            {'type': 'walk', 'to': 'Ferry Building', 'mins': 5},
-            {
-              'type': 'ride',
-              'line': regionalBusLineId,
-              'from': 'Ferry Building',
-              'to': 'Petaluma',
-              'mins': 45,
-            },
-          ],
-        ),
-      );
-
-      expect(overlay, isNotNull);
-      expect(overlay!.segments.map((segment) => segment.label), [
-        'Red Line',
-        'Walk',
-        'Bus',
-      ]);
-      expect(
-        overlay.segments.last.points.last.latitude,
-        closeTo(38.2324, 0.0001),
-      );
-      expect(
-        overlay.markers.map((marker) => marker.label),
-        contains('Petaluma'),
-      );
-    });
-
-    test('skips unresolved bus and walk endpoints without failing route', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Downtown Berkeley',
-          to: 'Ferry Building',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'Embarcadero',
-              'mins': 27,
-              'stops': 8,
-            },
-            {
-              'type': 'ride',
-              'line': regionalBusLineId,
-              'from': 'Embarcadero',
-              'to': 'Atlantis Terminal',
-              'mins': 11,
-            },
-            {'type': 'walk', 'to': 'Moon Base', 'mins': 6},
-            {'type': 'walk', 'to': 'Ferry Building', 'mins': 7},
-          ],
-        ),
-      );
-
-      expect(overlay, isNotNull);
-      expect(overlay!.segments, hasLength(2));
-      expect(overlay.segments.map((segment) => segment.label), [
-        'Red Line',
-        'Walk',
-      ]);
-      expect(
-        overlay.segments.last.points.first.latitude,
-        closeTo(37.792874, 0.0001),
-      );
-    });
-
-    test('returns null when no route segment can be resolved', () {
-      final overlay = buildTransitJourneyRouteOverlay(
-        _journey(
-          from: 'Atlantis Terminal',
-          to: 'Moon Base',
-          legs: const [
-            {
-              'type': 'ride',
-              'line': 'regional-transit',
-              'from': 'Atlantis Terminal',
-              'to': 'Moon Base',
-              'mins': 42,
-            },
-          ],
-        ),
-      );
-
-      expect(overlay, isNull);
-    });
+    final partial = _ov(db, fb, [
+      _r('bart-red', db, emb, 27, 8),
+      _r(regionalBusLineId, emb, 'Atlantis Terminal', 11),
+      _w('Moon Base', 6),
+      _w(fb, 7),
+    ])!;
+    eq(_segLabels(partial), ['Red Line', 'Walk']);
+    expect(
+      partial.segments.last.points.first.latitude,
+      closeTo(37.792874, 1e-4),
+    );
+    eq(
+      _ov('Atlantis Terminal', 'Moon Base', [
+        _r('regional-transit', 'Atlantis Terminal', 'Moon Base', 42),
+      ]),
+      null,
+    );
   });
 }
 
-TransitJourney _journey({
-  required String from,
-  required String to,
-  required List<Map<String, Object?>> legs,
-  int changes = 0,
-}) {
-  return TransitJourney.fromJson({
-    'recommended': true,
-    'tag': 'Route',
-    'from': from,
-    'to': to,
-    'depart': '9:05',
-    'arrive': '10:03',
-    'duration': 58,
-    'changes': changes,
-    'fare': '11.95',
-    'crowd': 'Some seats',
-    'legs': legs,
-  });
-}
+Iterable<String> _labels(MapRouteOverlay ov) => ov.markers.map((m) => m.label);
+Iterable<String?> _segLabels(MapRouteOverlay ov) =>
+    ov.segments.map((s) => s.label);
+Iterable<String> _transfers(MapRouteOverlay ov) =>
+    ov.markers.where((m) => m.kind == .transfer).map((m) => m.label);
+
+String _r(String l, String f, String t, int m, [int? s]) =>
+    '{"type":"ride", "line":"$l", "from":"$f", "to":"$t", "mins":$m'
+    '${s == null ? '' : ', "stops":$s'}}';
+String _w(String to, int m) => '{"type":"walk", "to":"$to", "mins":$m}';
+String _c(String st, int m) => '{"type":"change", "station":"$st", "mins":$m}';
+
+MapRouteOverlay? _ov(
+  String f,
+  String t,
+  List<String> legs, {
+  LocationCoordinate? cur,
+  int chg = 0,
+}) => buildTransitJourneyRouteOverlay(
+  TransitJourney.fromJson(
+    jsonDecode(
+          '{"recommended":true, "from":"$f", "to":"$t", "depart":"9:05", '
+          '"arrive":"10:03", "duration":58, "changes":$chg, '
+          '"legs":[${legs.join(',')}]}',
+        )
+        as Map<String, Object?>,
+  ),
+  currentLocation: cur,
+);

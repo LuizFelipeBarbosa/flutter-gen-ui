@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:genui/genui.dart';
 
-/// What [parseA2uiResponse] extracted from a complete model response.
 class A2uiParseResult {
   const A2uiParseResult({
     required this.messages,
@@ -10,31 +9,19 @@ class A2uiParseResult {
     required this.firstError,
   });
 
-  /// The A2UI messages found, in response order.
   final List<A2uiMessage> messages;
-
-  /// Everything that was not a valid A2UI message, in response order
-  /// (prose, malformed fences, truncated JSON).
   final String text;
-
-  /// The first message-envelope validation failure, if any block decoded as
-  /// JSON but was not a valid A2UI message.
   final Object? firstError;
 }
 
-final RegExp _fence = RegExp(r'```(?:json)?\s*([\s\S]*?)\s*```');
+final _fenceOpen = RegExp(
+  r'```(?:json)?[ \t]*(?:\r?\n|\s+)',
+  caseSensitive: false,
+);
+final _fenceLineClose = RegExp(r'(?:^|\r?\n)[ \t]*```[ \t]*(?=\r?\n|$)');
 
 /// Synchronously extracts A2UI messages from a complete model response.
-///
-/// This mirrors the genui `A2uiParserTransformer` semantics for a finished
-/// response — fenced ```json blocks first (a fenced JSON array yields each
-/// element as its own message), then bare balanced JSON objects, with
-/// everything else collected as text — but runs as a plain function. The
-/// session buffers the full response before rendering anyway (the UI shows a
-/// skeleton until the turn completes), so parsing the complete text trades
-/// nothing away and removes every stream-lifecycle failure mode: no shared
-/// parser buffer between turns, no swallowed error events, no waiting on
-/// stream `done` delivery.
+/// Handles fenced ```json blocks (arrays or objects) and bare JSON objects/arrays.
 A2uiParseResult parseA2uiResponse(String response) {
   final messages = <A2uiMessage>[];
   final text = StringBuffer();
@@ -49,8 +36,8 @@ A2uiParseResult parseA2uiResponse(String response) {
 
   void emitJson(Object? decoded, String original) {
     final maps = switch (decoded) {
-      final Map<String, Object?> map => [map],
-      final List<Object?> list => list.whereType<Map<String, Object?>>(),
+      final Map<String, Object?> m => [m],
+      final List<Object?> l => l.whereType<Map<String, Object?>>(),
       _ => const <Map<String, Object?>>[],
     };
     if (maps.isEmpty) {
@@ -63,7 +50,6 @@ A2uiParseResult parseA2uiResponse(String response) {
       } on A2uiValidationException catch (error) {
         firstError ??= error;
       } on Object {
-        // Not an A2UI envelope at all; keep it visible as text.
         emitText(jsonEncode(map));
       }
     }
@@ -71,30 +57,52 @@ A2uiParseResult parseA2uiResponse(String response) {
 
   var buffer = response;
   while (buffer.isNotEmpty) {
-    final fenceMatch = _fence.firstMatch(buffer);
-    if (fenceMatch != null) {
-      emitText(buffer.substring(0, fenceMatch.start));
-      try {
-        emitJson(jsonDecode(fenceMatch.group(1) ?? ''), fenceMatch.group(0)!);
-      } on FormatException {
-        emitText(fenceMatch.group(0)!);
+    final openMatch = _fenceOpen.firstMatch(buffer);
+    if (openMatch != null) {
+      final afterOpen = buffer.substring(openMatch.end);
+      final lineClose = _fenceLineClose.firstMatch(afterOpen);
+      final closeStart = lineClose?.start ?? afterOpen.indexOf('```');
+      if (closeStart != -1) {
+        final closeEnd = lineClose?.end ?? (closeStart + 3);
+        emitText(buffer.substring(0, openMatch.start));
+        final inner = afterOpen.substring(0, closeStart).trim();
+        final fullFence = buffer.substring(
+          openMatch.start,
+          openMatch.end + closeEnd,
+        );
+        try {
+          emitJson(jsonDecode(inner), fullFence);
+        } on FormatException {
+          emitText(fullFence);
+        }
+        buffer = afterOpen.substring(closeEnd);
+        continue;
       }
-      buffer = buffer.substring(fenceMatch.end);
-      continue;
     }
 
     final braceStart = buffer.indexOf('{');
-    if (braceStart == -1) {
+    final bracketStart = buffer.indexOf('[');
+    final jsonStart = switch ((braceStart, bracketStart)) {
+      (-1, -1) => -1,
+      (-1, final b) => b,
+      (final a, -1) => a,
+      (final a, final b) => a < b ? a : b,
+    };
+    if (jsonStart == -1) {
       emitText(buffer);
       break;
     }
 
-    emitText(buffer.substring(0, braceStart));
-    buffer = buffer.substring(braceStart);
+    emitText(buffer.substring(0, jsonStart));
+    buffer = buffer.substring(jsonStart);
 
     final balancedEnd = _balancedJsonEnd(buffer);
     if (balancedEnd == null) {
-      // Truncated or unbalanced JSON at the tail of the response.
+      if (buffer[0] == '[') {
+        emitText('[');
+        buffer = buffer.substring(1);
+        continue;
+      }
       emitText(buffer);
       break;
     }
@@ -115,36 +123,34 @@ A2uiParseResult parseA2uiResponse(String response) {
   );
 }
 
-/// Returns the end index (exclusive) of the balanced JSON object starting at
-/// index 0 of [input], or null if it never closes.
 int? _balancedJsonEnd(String input) {
+  final open = input[0];
+  final close = open == '{' ? '}' : ']';
   var balance = 0;
   var inString = false;
-  var isEscaped = false;
+  var escaped = false;
 
   for (var i = 0; i < input.length; i++) {
-    final char = input[i];
-
-    if (isEscaped) {
-      isEscaped = false;
+    final ch = input[i];
+    if (escaped) {
+      escaped = false;
       continue;
     }
-    if (char == r'\') {
-      isEscaped = true;
-      continue;
-    }
-    if (char == '"') {
-      inString = !inString;
-      continue;
-    }
-
-    if (!inString) {
-      if (char == '{') {
-        balance++;
-      } else if (char == '}') {
-        balance--;
-        if (balance == 0) return i + 1;
+    if (inString) {
+      if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        inString = false;
       }
+      continue;
+    }
+    if (ch == '"') {
+      inString = true;
+    } else if (ch == open) {
+      balance++;
+    } else if (ch == close) {
+      balance--;
+      if (balance == 0) return i + 1;
     }
   }
   return null;

@@ -1,24 +1,16 @@
-import 'dart:async';
-
 import 'package:bayhop/util/http_json.dart' as http_json;
 import 'package:bayhop/util/json.dart' as json_util;
 import 'package:http/http.dart' as http;
 
-/// Error thrown when an Open-Meteo forecast request fails.
 class WeatherException implements Exception {
-  /// Creates a [WeatherException] with a human-readable [message].
   const WeatherException(this.message);
-
-  /// Describes what went wrong.
   final String message;
 
   @override
   String toString() => 'WeatherException: $message';
 }
 
-/// A point-in-time snapshot of current weather conditions.
 class WeatherSnapshot {
-  /// Creates a [WeatherSnapshot].
   const WeatherSnapshot({
     required this.fetchedAt,
     this.temperatureC,
@@ -27,60 +19,58 @@ class WeatherSnapshot {
     this.utcOffsetSeconds,
   });
 
-  /// Current temperature in degrees Celsius, when available.
   final double? temperatureC;
-
-  /// WMO weather code describing current conditions, when available.
   final int? weatherCode;
-
-  /// IANA timezone identifier for the requested location, when available.
   final String? timezone;
-
-  /// UTC offset in seconds for the requested location, when available.
   final int? utcOffsetSeconds;
-
-  /// When this snapshot was fetched.
   final DateTime fetchedAt;
 
-  /// Short lowercase label describing [weatherCode], or null when the code
-  /// is missing or unrecognized.
-  String? get weatherLabel => _weatherLabel(weatherCode);
+  String? get weatherLabel {
+    final code = weatherCode;
+    if (code == null) return null;
+    return switch (code) {
+      0 => 'clear sky',
+      1 || 2 => 'partly cloudy',
+      3 => 'overcast',
+      45 || 48 => 'fog',
+      >= 51 && <= 57 => 'drizzle',
+      >= 61 && <= 67 => 'rain',
+      >= 71 && <= 77 => 'snow',
+      80 || 81 || 82 => 'rain showers',
+      85 || 86 => 'snow showers',
+      >= 95 && <= 99 => 'thunderstorm',
+      _ => null,
+    };
+  }
 
-  /// A compact label combining rounded temperature and [weatherLabel], e.g.
-  /// `18C rain`, or `'unknown'` when temperature is unavailable.
   String get promptLabel {
-    final temperature = temperatureC;
-    if (temperature == null) return 'unknown';
-
+    final t = temperatureC;
+    if (t == null) return 'unknown';
     final label = weatherLabel;
-    final rounded = temperature.round();
-    return label == null ? '${rounded}C' : '${rounded}C $label';
+    return label == null ? '${t.round()}C' : '${t.round()}C $label';
   }
 }
 
-/// Keyless client for the Open-Meteo current weather forecast API.
-class OpenMeteoForecastClient {
-  /// Creates an [OpenMeteoForecastClient].
+class OpenMeteoForecastClient
+    extends http_json.JsonHttpClient<WeatherException> {
   OpenMeteoForecastClient({
-    http.Client? httpClient,
+    super.httpClient,
     this.baseUrl = 'https://api.open-meteo.com',
-    this.timeout = const Duration(seconds: 8),
+    super.timeout = const Duration(seconds: 8),
     DateTime Function()? now,
-  }) : _httpClient = httpClient ?? http.Client(),
-       _ownsHttpClient = httpClient == null,
-       _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now;
 
-  final http.Client _httpClient;
-  final bool _ownsHttpClient;
   final DateTime Function() _now;
-
-  /// Base URL for the Open-Meteo forecast API.
   final String baseUrl;
 
-  /// Timeout applied to each forecast request.
-  final Duration timeout;
+  @override
+  WeatherException buildException(String message, {int? statusCode}) =>
+      WeatherException(message);
 
-  /// Fetches the current weather snapshot for [latitude]/[longitude].
+  @override
+  WeatherException errorForResponse(http.Response response) =>
+      WeatherException('Open-Meteo HTTP ${response.statusCode}');
+
   Future<WeatherSnapshot> fetchCurrent({
     required double latitude,
     required double longitude,
@@ -95,57 +85,22 @@ class OpenMeteoForecastClient {
             'timezone': 'auto',
           },
         );
-
-    try {
-      final decoded = await http_json.fetchJson(
-        send: () => _httpClient.get(uri),
-        timeout: timeout,
-        onErrorResponse: (response) =>
-            WeatherException('Open-Meteo HTTP ${response.statusCode}'),
-      );
-      final data = json_util.map(decoded);
-      final current = json_util.map(data['current']);
-
-      return WeatherSnapshot(
-        fetchedAt: _now(),
-        temperatureC: json_util.nullableDouble(current['temperature_2m']),
-        weatherCode: json_util.strictNullableInteger(current['weather_code']),
-        timezone: json_util.nullableTrimmedString(data['timezone']),
-        utcOffsetSeconds: json_util.strictNullableInteger(
-          data['utc_offset_seconds'],
-        ),
-      );
-    } on WeatherException {
-      rethrow;
-    } on TimeoutException {
-      throw const WeatherException('Open-Meteo request timed out');
-    } on FormatException {
-      throw const WeatherException('Open-Meteo returned invalid JSON');
-    } on Object catch (error) {
-      throw WeatherException('Open-Meteo request failed: $error');
-    }
+    final decoded = await requestJson(
+      () => httpClient.get(uri),
+      timeoutMessage: 'Open-Meteo request timed out',
+      formatMessage: 'Open-Meteo returned invalid JSON',
+      networkPrefix: 'Open-Meteo request failed',
+    );
+    final data = json_util.map(decoded);
+    final current = json_util.map(data['current']);
+    return WeatherSnapshot(
+      fetchedAt: _now(),
+      temperatureC: json_util.nullableDouble(current['temperature_2m']),
+      weatherCode: json_util.strictNullableInteger(current['weather_code']),
+      timezone: json_util.nullableTrimmedString(data['timezone']),
+      utcOffsetSeconds: json_util.strictNullableInteger(
+        data['utc_offset_seconds'],
+      ),
+    );
   }
-
-  /// Closes the underlying HTTP client if this client created it.
-  void close() {
-    if (_ownsHttpClient) _httpClient.close();
-  }
-}
-
-String? _weatherLabel(int? code) {
-  if (code == null) return null;
-
-  return switch (code) {
-    0 => 'clear sky',
-    1 || 2 => 'partly cloudy',
-    3 => 'overcast',
-    45 || 48 => 'fog',
-    51 || 52 || 53 || 54 || 55 || 56 || 57 => 'drizzle',
-    61 || 62 || 63 || 64 || 65 || 66 || 67 => 'rain',
-    71 || 72 || 73 || 74 || 75 || 76 || 77 => 'snow',
-    80 || 81 || 82 => 'rain showers',
-    85 || 86 => 'snow showers',
-    95 || 96 || 97 || 98 || 99 => 'thunderstorm',
-    _ => null,
-  };
 }

@@ -1,809 +1,300 @@
+import 'dart:convert';
+
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transitland_departures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+final DateTime _t0 = DateTime.utc(2026, 7, 5, 18, 20);
+const _d = '2026-07-05T';
+
+TransitlandStop _s(String k, String n, [double? lat, double? lng]) =>
+    TransitlandStop(key: k, name: n, lat: lat, lng: lng);
+
+Map<String, Object?> _dep({
+  String? est,
+  String? sched,
+  String? loc,
+  Map<String, Object?>? raw,
+  String? head,
+  String? sh,
+  String? ln,
+  String? id,
+  int? type,
+  String? col,
+  String? ag,
+  Map<String, Object?>? ex,
+}) => {
+  ...?ex,
+  'trip': {
+    'trip_headsign': ?head,
+    'route': {
+      'route_short_name': ?sh,
+      'route_long_name': ?ln,
+      'route_id': ?id,
+      'route_type': ?type,
+      'route_color': ?col,
+      if (ag != null) 'agency': {'agency_name': ag},
+    },
+  },
+  'departure':
+      raw ??
+      {'estimated_utc': ?est, 'scheduled_utc': ?sched, 'scheduled_local': ?loc},
+};
+
+TransitlandBoard _parse(List<Object?> deps, {String? stop, String? filter}) =>
+    parseTransitlandDepartureBoard(
+      {
+        'stops': [
+          {'stop_name': ?stop, 'departures': deps},
+        ],
+      },
+      fetchedAt: _t0,
+      lineFilter: filter,
+    );
+
+List<String> _k(Iterable<TransitlandStop> s) => [for (final x in s) x.key];
+
 void main() {
-  group('parseTransitlandStops', () {
-    test('keys stops by onestop_id when present', () {
-      final stops = parseTransitlandStops({
-        'stops': [
-          {
-            'id': 1,
-            'onestop_id': 's-9q8y-embarcadero',
-            'stop_name': 'Embarcadero',
-          },
-        ],
-      });
-
-      expect(stops, hasLength(1));
-      expect(stops.single.key, 's-9q8y-embarcadero');
-      expect(stops.single.name, 'Embarcadero');
-    });
-
-    test('falls back to numeric id as string when onestop_id missing', () {
-      final stops = parseTransitlandStops({
-        'stops': [
-          {'id': 42, 'stop_name': 'Main St'},
-        ],
-      });
-
-      expect(stops.single.key, '42');
-      expect(stops.single.name, 'Main St');
-    });
-
-    test('drops entries with neither onestop_id nor id', () {
-      final stops = parseTransitlandStops({
-        'stops': [
-          {'stop_name': 'No key'},
-          {'id': 7, 'stop_name': 'Has key'},
-        ],
-      });
-
-      expect(stops, hasLength(1));
-      expect(stops.single.key, '7');
-    });
-
-    test('returns empty list for null/invalid data', () {
-      expect(parseTransitlandStops(null), isEmpty);
-      expect(parseTransitlandStops('not a map'), isEmpty);
-      expect(parseTransitlandStops({'stops': 'nope'}), isEmpty);
-    });
+  test('parseTransitlandStops keys, location_type, GeoJSON, invalid', () {
+    final stops = parseTransitlandStops(
+      jsonDecode('''
+{"stops": [
+  {"id": 1, "onestop_id": "s-embr", "stop_name": "Embarcadero"},
+  {"id": 42, "stop_name": "Main St"}, {"stop_name": "No key"},
+  {"id": 7, "stop_name": "Has key", "location_type": 0},
+  {"onestop_id": "st", "stop_name": "St", "location_type": 1},
+  {"onestop_id": "en", "stop_name": "En", "location_type": 2},
+  {"onestop_id": "nd", "stop_name": "Nd", "location_type": 3},
+  {"onestop_id": "geo", "stop_name": "Geo",
+   "geometry": {"type": "Point", "coordinates": [-0.1278, 51.5074]}}
+]}'''),
+    );
+    expect(stops.map((s) => s.key), ['s-embr', '42', '7', 'st', 'geo']);
+    expect(stops.map((s) => s.name), [
+      'Embarcadero',
+      'Main St',
+      'Has key',
+      'St',
+      'Geo',
+    ]);
+    expect((stops.last.lat, stops.last.lng), (51.5074, -0.1278));
+    for (final bad in [
+      null,
+      'not a map',
+      {'stops': 'nope'},
+    ]) {
+      expect(parseTransitlandStops(bad), isEmpty);
+    }
   });
 
-  group('selectTransitlandStops', () {
+  test('selectTransitlandStops and groups match, sort, cap, unnamed', () {
     final stops = [
-      const TransitlandStop(key: '1', name: 'Embarcadero'),
-      const TransitlandStop(key: '2', name: 'Embarcadero'),
-      const TransitlandStop(key: '3', name: 'Powell St'),
-      const TransitlandStop(key: '4', name: 'Civic Center'),
+      _s('1', 'Embarcadero'),
+      _s('2', 'Embarcadero'),
+      _s('3', 'Powell St'),
+      _s('4', 'Civic Center'),
     ];
-
-    test('returns empty for empty input', () {
-      expect(selectTransitlandStops(const []), isEmpty);
-    });
-
-    test('with no stopName, groups by the first stop name', () {
-      final selected = selectTransitlandStops(stops);
-      expect(selected.map((stop) => stop.key), ['1', '2']);
-    });
-
-    test('prefers normalized exact match over substring match', () {
-      final withDecoy = [
-        const TransitlandStop(key: '5', name: 'Powell St Station'),
-        ...stops,
-      ];
-      final selected = selectTransitlandStops(withDecoy, stopName: 'Powell St');
-      expect(selected.map((stop) => stop.key), ['3']);
-    });
-
-    test('falls back to substring match either direction', () {
-      final selected = selectTransitlandStops(
-        stops,
-        stopName: 'Powell Street Station',
-      );
-      expect(selected.map((stop) => stop.key), ['3']);
-    });
-
-    test('substring match ignores case and punctuation via normalization', () {
-      final selected = selectTransitlandStops(stops, stopName: 'powell-st!!');
-      expect(selected.map((stop) => stop.key), ['3']);
-    });
-
-    test(
-      'requireNameMatch true with no match returns empty list',
-      () {
-        final selected = selectTransitlandStops(
-          stops,
-          stopName: 'Nonexistent Stop',
-          requireNameMatch: true,
-        );
-        expect(selected, isEmpty);
-      },
+    List<String> sel(
+      List<TransitlandStop> xs, {
+      String? n,
+      bool r = false,
+      int m = 3,
+    }) => _k(
+      selectTransitlandStops(xs, stopName: n, requireNameMatch: r, maxStops: m),
     );
 
-    test(
-      'requireNameMatch false with no match falls back to first stop group',
-      () {
-        final selected = selectTransitlandStops(
-          stops,
-          stopName: 'Nonexistent Stop',
-        );
-        expect(selected.map((stop) => stop.key), ['1', '2']);
-      },
+    expect(sel(const []), isEmpty);
+    expect(sel(stops), ['1', '2']);
+    expect(sel([_s('5', 'Powell St Station'), ...stops], n: 'Powell St'), [
+      '3',
+    ]);
+    expect(sel(stops, n: 'Powell Street Station'), ['3']);
+    expect(sel(stops, n: 'powell-st!!'), ['3']);
+    expect(sel(stops, n: 'None', r: true), isEmpty);
+    expect(sel(stops, n: 'None'), ['1', '2']);
+    expect(sel(stops, n: 'embarcadero'), ['1', '2']);
+    final many = [
+      for (final k in ['a', 'b', 'c', 'd']) _s(k, 'C'),
+    ];
+    expect(sel(many, n: 'C', m: 2), ['a', 'b']);
+
+    final geo = [
+      _s('far', 'Far', 51.52, -0.14),
+      _s('na', 'Close', 51.508, -0.128),
+      _s('nb', 'Close', 51.5081, -0.1281),
+      _s('mid', 'Mid', 51.512, -0.13),
+      _s('ng', 'NoGeo'),
+    ];
+    final ord = selectTransitlandStopGroups(
+      geo,
+      nearLat: 51.5074,
+      nearLng: -0.1278,
+      maxGroups: 5,
     );
+    expect(ord.map((g) => g.first.name), ['Close', 'Mid', 'Far', 'NoGeo']);
+    expect(_k(ord.first), ['na', 'nb']);
 
-    test('groups platform children sharing the anchor normalized name', () {
-      final selected = selectTransitlandStops(stops, stopName: 'embarcadero');
-      expect(selected.map((stop) => stop.key), ['1', '2']);
-    });
+    final six = [for (var i = 0; i < 6; i++) _s('s-$i', 'Stop $i')];
+    expect(selectTransitlandStopGroups(six, maxGroups: 2), hasLength(2));
 
-    test('caps result at maxStops', () {
-      final manyPlatforms = [
-        const TransitlandStop(key: 'a', name: 'Central'),
-        const TransitlandStop(key: 'b', name: 'Central'),
-        const TransitlandStop(key: 'c', name: 'Central'),
-        const TransitlandStop(key: 'd', name: 'Central'),
-      ];
-      final selected = selectTransitlandStops(
-        manyPlatforms,
-        stopName: 'Central',
-        maxStops: 2,
-      );
-      expect(selected.map((stop) => stop.key), ['a', 'b']);
-    });
-  });
-
-  group('selectTransitlandStopGroups', () {
-    test('orders groups nearest-first when coordinates are given', () {
-      final stops = [
-        const TransitlandStop(
-          key: 'far',
-          name: 'Far Pier',
-          lat: 51.52,
-          lng: -0.14,
-        ),
-        const TransitlandStop(
-          key: 'near-a',
-          name: 'Close Stop',
-          lat: 51.508,
-          lng: -0.128,
-        ),
-        const TransitlandStop(
-          key: 'near-b',
-          name: 'Close Stop',
-          lat: 51.5081,
-          lng: -0.1281,
-        ),
-        const TransitlandStop(
-          key: 'mid',
-          name: 'Mid Station',
-          lat: 51.512,
-          lng: -0.13,
-        ),
-      ];
-
-      final groups = selectTransitlandStopGroups(
-        stops,
-        nearLat: 51.5074,
-        nearLng: -0.1278,
-      );
-
-      expect(groups.map((group) => group.first.name), [
-        'Close Stop',
-        'Mid Station',
-        'Far Pier',
-      ]);
-      expect(groups.first.map((stop) => stop.key), ['near-a', 'near-b']);
-    });
-
-    test('sorts stops without coordinates last', () {
-      final stops = [
-        const TransitlandStop(key: 'no-geo', name: 'Mystery Halt'),
-        const TransitlandStop(
-          key: 'geo',
-          name: 'Known Stop',
-          lat: 51.508,
-          lng: -0.128,
-        ),
-      ];
-
-      final groups = selectTransitlandStopGroups(
-        stops,
-        nearLat: 51.5074,
-        nearLng: -0.1278,
-      );
-
-      expect(groups.map((group) => group.first.key), ['geo', 'no-geo']);
-    });
-
-    test('caps the number of groups', () {
-      final stops = [
-        for (var index = 0; index < 6; index++)
-          TransitlandStop(key: 'stop-$index', name: 'Stop $index'),
-      ];
-
-      final groups = selectTransitlandStopGroups(stops, maxGroups: 2);
-      expect(groups, hasLength(2));
-    });
-
-    test(
-      'maxDistanceMeters drops far-away and coordinate-less stops',
-      () {
-        final stops = [
-          const TransitlandStop(
-            key: 'sf',
-            name: 'Union Square',
-            lat: 37.788,
-            lng: -122.4075,
-          ),
-          const TransitlandStop(
-            key: 'nyc',
-            name: 'Union Square',
-            lat: 40.7359,
-            lng: -73.9904,
-          ),
-          const TransitlandStop(key: 'no-geo', name: 'Union Square'),
-        ];
-
-        final groups = selectTransitlandStopGroups(
-          stops,
-          stopName: 'Union Square',
+    final union = [
+      _s('sf', 'Union Sq', 37.788, -122.4075),
+      _s('nyc', 'Union Sq', 40.7359, -73.9904),
+      _s('ng', 'Union Sq'),
+    ];
+    List<List<TransitlandStop>> near(List<TransitlandStop> xs) =>
+        selectTransitlandStopGroups(
+          xs,
+          stopName: 'Union Sq',
           nearLat: 37.7885,
           nearLng: -122.4,
           maxDistanceMeters: 25000,
         );
+    expect(near(union).single.single.key, 'sf');
+    expect(near([union[1]]), isEmpty);
 
-        expect(groups.single.single.key, 'sf');
-      },
-    );
-
-    test(
-      'maxDistanceMeters with no survivors returns empty',
-      () {
-        final stops = [
-          const TransitlandStop(
-            key: 'nyc',
-            name: 'Union Square',
-            lat: 40.7359,
-            lng: -73.9904,
-          ),
-        ];
-
-        final groups = selectTransitlandStopGroups(
-          stops,
-          stopName: 'Union Square',
-          nearLat: 37.7885,
-          nearLng: -122.4,
-          maxDistanceMeters: 25000,
-        );
-
-        expect(groups, isEmpty);
-      },
-    );
+    final unnamed = [_s('u1', ''), _s('u2', '---')];
+    expect(sel(unnamed, n: 'Powell', r: true), isEmpty);
+    expect(selectTransitlandStopGroups(unnamed).map(_k), [
+      ['u1'],
+      ['u2'],
+    ]);
   });
 
-  group('parseTransitlandStops location types', () {
-    test('drops entrances and nodes, keeps stops and stations', () {
-      final stops = parseTransitlandStops({
-        'stops': [
-          {'onestop_id': 's-platform', 'stop_name': 'A', 'location_type': 0},
-          {'onestop_id': 's-station', 'stop_name': 'B', 'location_type': 1},
-          {'onestop_id': 's-entrance', 'stop_name': 'C', 'location_type': 2},
-          {'onestop_id': 's-node', 'stop_name': 'D', 'location_type': 3},
-          {'onestop_id': 's-untyped', 'stop_name': 'E'},
-        ],
-      });
-
-      expect(stops.map((stop) => stop.key), [
-        's-platform',
-        's-station',
-        's-untyped',
-      ]);
-    });
-
-    test('parses GeoJSON coordinates as lng/lat', () {
-      final stops = parseTransitlandStops({
-        'stops': [
-          {
-            'onestop_id': 's-geo',
-            'stop_name': 'Geo Stop',
-            'geometry': {
-              'type': 'Point',
-              'coordinates': [-0.1278, 51.5074],
-            },
-          },
-        ],
-      });
-
-      expect(stops.single.lat, 51.5074);
-      expect(stops.single.lng, -0.1278);
-    });
+  test('transitlandLineIdFor maps GTFS and extended route types', () {
+    expect(transitlandLineIdFor(null), regionalTransitLineId);
+    final cases = [
+      (regionalBusLineId, '3,11,200,250,299,700,800,899'),
+      (regionalFerryLineId, '4,1000,1050,1099,1200,1250,1299'),
+      (
+        regionalRailLineId,
+        '0,1,2,5,6,7,12,100,150,199,300,400,499,900,950,999,1300,1400,1499',
+      ),
+      (regionalTransitLineId, '8,9,10,13,500,600,1500'),
+    ];
+    for (final (want, csv) in cases) {
+      for (final t in csv.split(',').map(int.parse)) {
+        expect(transitlandLineIdFor(t), want, reason: '$t');
+      }
+    }
   });
 
-  group('transitlandLineIdFor', () {
-    test('null maps to regional-transit', () {
-      expect(transitlandLineIdFor(null), regionalTransitLineId);
-    });
+  test('parseTransitlandDepartureBoard times, zoneless, stale, clamp', () {
+    final b = _parse([
+      _dep(
+        head: 'Est',
+        sh: 'N',
+        ln: 'N Judah',
+        type: 0,
+        ag: 'Muni',
+        est: '${_d}18:30:00Z',
+      ),
+      _dep(
+        head: 'Sched',
+        sh: 'N',
+        type: 0,
+        ag: 'Muni',
+        sched: '${_d}18:30:00Z',
+      ),
+      _dep(ln: 'Blue', loc: '${_d}19:30:00+01:00'),
+    ], stop: 'Embarcadero');
+    expect((b.stationName, b.agencyName), ('Embarcadero', 'Muni'));
+    final [e, s, l] = b.departures;
+    expect(
+      (e.live, e.serviceTimeKind, e.timeStatusLabel),
+      (true, 'EstimatedUtc', 'Expected'),
+    );
+    expect(
+      (e.minutes, e.serviceTime),
+      (10, DateTime.utc(2026, 7, 5, 18, 30).toLocal()),
+    );
+    expect(
+      (s.live, s.serviceTimeKind, s.timeStatusLabel),
+      (false, 'ScheduledUtc', 'Scheduled'),
+    );
+    expect(
+      (s.minutes, l.live, l.serviceTimeKind, l.minutes),
+      (10, false, 'ScheduledUtc', 10),
+    );
 
-    test('bus route types', () {
-      for (final type in [3, 11, 200, 250, 299, 700, 800, 899]) {
-        expect(transitlandLineIdFor(type), regionalBusLineId, reason: '$type');
-      }
-    });
-
-    test('ferry route types', () {
-      for (final type in [4, 1000, 1050, 1099, 1200, 1250, 1299]) {
-        expect(
-          transitlandLineIdFor(type),
-          regionalFerryLineId,
-          reason: '$type',
-        );
-      }
-    });
-
-    test('rail route types', () {
-      for (final type in [
-        0,
-        1,
-        2,
-        5,
-        6,
-        7,
-        12,
-        100,
-        150,
-        199,
-        300,
-        400,
-        499,
-        900,
-        950,
-        999,
-        1300,
-        1400,
-        1499,
-      ]) {
-        expect(transitlandLineIdFor(type), regionalRailLineId, reason: '$type');
-      }
-    });
-
-    test('unmapped route types fall back to regional-transit', () {
-      for (final type in [8, 9, 10, 13, 500, 600, 1500]) {
-        expect(
-          transitlandLineIdFor(type),
-          regionalTransitLineId,
-          reason: '$type',
-        );
-      }
-    });
+    final f = _parse([
+      _dep(
+        ln: 'Z',
+        ex: {'service_date': '2026-07-05', 'departure_time': '18:30:00'},
+        raw: {'scheduled': '18:30:00'},
+      ),
+      _dep(ln: 'Offsetless', loc: '${_d}18:30:00'),
+      _dep(ln: 'Too Late', est: '${_d}18:18:59Z'),
+      _dep(ln: 'Just In Time', est: '${_d}18:19:05Z'),
+      _dep(ln: 'Rounds Up', est: '${_d}18:20:44Z'),
+      _dep(ln: 'Already Due', est: '${_d}18:20:00Z'),
+    ]);
+    final mins = f.departures.map((d) => (d.destination, d.minutes));
+    expect(mins, [('Just In Time', 0), ('Rounds Up', 1), ('Already Due', 0)]);
   });
 
-  group('parseTransitlandDepartureBoard', () {
-    test('estimated_utc marks a row live with EstimatedUtc/Expected', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'stop_name': 'Embarcadero',
-            'departures': [
-              {
-                'trip': {
-                  'trip_headsign': 'Downtown',
-                  'route': {
-                    'route_short_name': 'N',
-                    'route_long_name': 'N Judah',
-                    'route_type': 0,
-                    'agency': {'agency_name': 'Muni'},
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:30:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      final departure = board.departures.single;
-      expect(departure.live, isTrue);
-      expect(departure.serviceTimeKind, 'EstimatedUtc');
-      expect(departure.timeStatusLabel, 'Expected');
-      expect(departure.minutes, 10);
-      expect(
-        departure.serviceTime,
-        DateTime.utc(2026, 7, 5, 18, 30).toLocal(),
-      );
-      expect(board.stationName, 'Embarcadero');
-      expect(board.agencyName, 'Muni');
-    });
-
-    test('scheduled_utc marks a row not live with ScheduledUtc/Scheduled', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'stop_name': 'Embarcadero',
-            'departures': [
-              {
-                'trip': {
-                  'trip_headsign': 'Downtown',
-                  'route': {
-                    'route_short_name': 'N',
-                    'route_type': 0,
-                    'agency': {'agency_name': 'Muni'},
-                  },
-                },
-                'departure': {'scheduled_utc': '2026-07-05T18:30:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      final departure = board.departures.single;
-      expect(departure.live, isFalse);
-      expect(departure.serviceTimeKind, 'ScheduledUtc');
-      expect(departure.timeStatusLabel, 'Scheduled');
-      expect(departure.minutes, 10);
-    });
-
-    test(
-      'uses offset-carrying scheduled_local when scheduled_utc is missing',
-      () {
-        final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-        final board = parseTransitlandDepartureBoard({
-          'stops': [
-            {
-              'stop_name': 'Main St',
-              'departures': [
-                {
-                  'departure': {
-                    'scheduled_local': '2026-07-05T19:30:00+01:00',
-                  },
-                  'trip': {
-                    'route': {'route_long_name': 'Blue Line'},
-                  },
-                },
-              ],
-            },
-          ],
-        }, fetchedAt: fetchedAt);
-
-        final departure = board.departures.single;
-        expect(departure.live, isFalse);
-        expect(departure.serviceTimeKind, 'ScheduledUtc');
-        expect(departure.minutes, 10);
-      },
+  test('parseTransitlandDepartureBoard filter, hex, fallbacks, multi', () {
+    final rows = [
+      _dep(sh: 'N', ln: 'N Judah', id: 'r-n-judah', est: '${_d}18:25:00Z'),
+      _dep(
+        sh: 'K',
+        ln: 'K Ingleside',
+        id: 'r-k-ingleside',
+        est: '${_d}18:26:00Z',
+      ),
+    ];
+    for (final (q, want) in [
+      ('n', 'N'),
+      ('K Ingleside', 'K'),
+      ('r-n-judah', 'N'),
+      ('none', null),
+    ]) {
+      expect(_parse(rows, filter: q).departures.singleOrNull?.lineLabel, want);
+    }
+    for (final (col, want) in [
+      ('1a2b3c', '1A2B3C'),
+      ('#1a2b3c', '1A2B3C'),
+      ('1a2b3', null),
+      ('zzzzzz', null),
+      (null, null),
+    ]) {
+      final d = _parse([
+        _dep(ln: 'L', col: col, est: '${_d}18:25:00Z'),
+      ]).departures.single;
+      expect(d.lineColorHex, want);
+    }
+    final fb = _parse([
+      _dep(head: 'Head', sh: 'N', ln: 'N Judah', est: '${_d}18:25:00Z'),
+      _dep(ln: 'Long Only', est: '${_d}18:26:00Z'),
+      _dep(est: '${_d}18:27:00Z'),
+    ]);
+    final got = fb.departures.map(
+      (d) => (d.destination, d.lineLabel, d.operatorName),
     );
+    expect(got, [
+      ('Head', 'N', null),
+      ('Long Only', 'Long Only', null),
+      ('Transit', null, null),
+    ]);
+    expect(fb.agencyName, isNull);
 
-    test(
-      'drops rows whose only timestamps are zoneless — a remote feed clock '
-      'must never be read in the device timezone',
-      () {
-        final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-        final board = parseTransitlandDepartureBoard({
-          'stops': [
-            {
-              'departures': [
-                {
-                  'service_date': '2026-07-05',
-                  'departure_time': '18:30:00',
-                  'departure': {'scheduled': '18:30:00'},
-                  'trip': {
-                    'route': {'route_long_name': 'Zoneless Line'},
-                  },
-                },
-                {
-                  'departure': {'scheduled_local': '2026-07-05T18:30:00'},
-                  'trip': {
-                    'route': {'route_long_name': 'Offsetless Local'},
-                  },
-                },
-              ],
-            },
-          ],
-        }, fetchedAt: fetchedAt);
-
-        expect(board.departures, isEmpty);
-      },
+    final multi = parseTransitlandDepartureBoard({
+      'stops': [
+        {
+          'stop_name': '',
+          'departures': [_dep(ln: 'A', ag: '', est: '${_d}18:25:00Z')],
+        },
+        {
+          'stop_name': 'Second',
+          'departures': [_dep(ln: 'B', ag: 'Ag B', est: '${_d}18:25:00Z')],
+        },
+      ],
+    }, fetchedAt: _t0);
+    expect((multi.stationName, multi.agencyName), ('Second', 'Ag B'));
+    final empty = parseTransitlandDepartureBoard(null, fetchedAt: _t0);
+    expect(
+      (empty.departures.isEmpty, empty.stationName, empty.agencyName),
+      (true, null, null),
     );
-
-    test('rows more than 60s in the past are dropped', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Too Late'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:18:59Z'},
-              },
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Just In Time'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:19:05Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      expect(board.departures, hasLength(1));
-      expect(board.departures.single.destination, 'Just In Time');
-      expect(board.departures.single.minutes, 0);
-    });
-
-    test('minutes are rounded from now and clamped to >= 0', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Rounds Down'},
-                },
-                // 44 seconds -> rounds to 1 minute (0.73 rounds to 1).
-                'departure': {'estimated_utc': '2026-07-05T18:20:44Z'},
-              },
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Already Due'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:20:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      final byDestination = {
-        for (final departure in board.departures)
-          departure.destination: departure,
-      };
-      expect(byDestination['Rounds Down']!.minutes, 1);
-      expect(byDestination['Already Due']!.minutes, 0);
-    });
-
-    test('lineFilter matches route_short_name/route_long_name/route_id', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      Object data() => {
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'route': {
-                    'route_short_name': 'N',
-                    'route_long_name': 'N Judah',
-                    'route_id': 'r-n-judah',
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-              {
-                'trip': {
-                  'route': {
-                    'route_short_name': 'K',
-                    'route_long_name': 'K Ingleside',
-                    'route_id': 'r-k-ingleside',
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:26:00Z'},
-              },
-            ],
-          },
-        ],
-      };
-
-      final byShortName = parseTransitlandDepartureBoard(
-        data(),
-        fetchedAt: fetchedAt,
-        lineFilter: 'n',
-      );
-      expect(byShortName.departures.single.lineLabel, 'N');
-
-      final byLongName = parseTransitlandDepartureBoard(
-        data(),
-        fetchedAt: fetchedAt,
-        lineFilter: 'K Ingleside',
-      );
-      expect(byLongName.departures.single.lineLabel, 'K');
-
-      final byRouteId = parseTransitlandDepartureBoard(
-        data(),
-        fetchedAt: fetchedAt,
-        lineFilter: 'r-n-judah',
-      );
-      expect(byRouteId.departures.single.lineLabel, 'N');
-
-      final byNoMatch = parseTransitlandDepartureBoard(
-        data(),
-        fetchedAt: fetchedAt,
-        lineFilter: 'nonexistent',
-      );
-      expect(byNoMatch.departures, isEmpty);
-    });
-
-    group('lineColorHex validation', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-
-      TransitlandBoard boardWithColor(String? color) {
-        return parseTransitlandDepartureBoard({
-          'stops': [
-            {
-              'departures': [
-                {
-                  'trip': {
-                    'route': {
-                      'route_long_name': 'Colored Line',
-                      'route_color': ?color,
-                    },
-                  },
-                  'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-                },
-              ],
-            },
-          ],
-        }, fetchedAt: fetchedAt);
-      }
-
-      test('valid 6-digit hex is uppercased', () {
-        expect(
-          boardWithColor('1a2b3c').departures.single.lineColorHex,
-          '1A2B3C',
-        );
-      });
-
-      test('accepts # prefix and strips it', () {
-        expect(
-          boardWithColor('#1a2b3c').departures.single.lineColorHex,
-          '1A2B3C',
-        );
-      });
-
-      test('invalid hex (wrong length) returns null', () {
-        expect(boardWithColor('1a2b3').departures.single.lineColorHex, isNull);
-      });
-
-      test('invalid hex (non-hex chars) returns null', () {
-        expect(boardWithColor('zzzzzz').departures.single.lineColorHex, isNull);
-      });
-
-      test('missing color returns null', () {
-        expect(boardWithColor(null).departures.single.lineColorHex, isNull);
-      });
-    });
-
-    test('destination falls back to route_long_name then Transit', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'trip_headsign': 'Headsign Wins',
-                  'route': {'route_long_name': 'Long Name'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Long Name Only'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:26:00Z'},
-              },
-              {
-                'trip': {'route': <String, Object?>{}},
-                'departure': {'estimated_utc': '2026-07-05T18:27:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      final byDestination = {
-        for (final departure in board.departures)
-          departure.destination: departure,
-      };
-      expect(byDestination.containsKey('Headsign Wins'), isTrue);
-      expect(byDestination.containsKey('Long Name Only'), isTrue);
-      expect(byDestination.containsKey('Transit'), isTrue);
-    });
-
-    test('lineLabel falls back from route_short_name to route_long_name', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'route': {
-                    'route_short_name': 'N',
-                    'route_long_name': 'N Judah',
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-              {
-                'trip': {
-                  'route': {'route_long_name': 'Only Long Name'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:26:00Z'},
-              },
-              {
-                'trip': {'route': <String, Object?>{}},
-                'departure': {'estimated_utc': '2026-07-05T18:27:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      final byDestination = {
-        for (final departure in board.departures)
-          departure.destination: departure,
-      };
-      expect(byDestination['Transit']!.lineLabel, isNull);
-      expect(byDestination['Only Long Name']!.lineLabel, 'Only Long Name');
-      final withShortName = board.departures.firstWhere(
-        (departure) => departure.lineLabel == 'N',
-      );
-      expect(withShortName.lineLabel, 'N');
-    });
-
-    test('operatorName falls back to null when agency_name is missing', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'departures': [
-              {
-                'trip': {
-                  'route': {'route_long_name': 'No Agency'},
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      expect(board.departures.single.operatorName, isNull);
-      expect(board.agencyName, isNull);
-    });
-
-    test('stationName and agencyName come from the first non-empty values', () {
-      final fetchedAt = DateTime.utc(2026, 7, 5, 18, 20);
-      final board = parseTransitlandDepartureBoard({
-        'stops': [
-          {
-            'stop_name': '',
-            'departures': [
-              {
-                'trip': {
-                  'route': {
-                    'route_long_name': 'Line A',
-                    'agency': {'agency_name': ''},
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-            ],
-          },
-          {
-            'stop_name': 'Second Stop',
-            'departures': [
-              {
-                'trip': {
-                  'route': {
-                    'route_long_name': 'Line B',
-                    'agency': {'agency_name': 'Agency B'},
-                  },
-                },
-                'departure': {'estimated_utc': '2026-07-05T18:25:00Z'},
-              },
-            ],
-          },
-        ],
-      }, fetchedAt: fetchedAt);
-
-      expect(board.stationName, 'Second Stop');
-      expect(board.agencyName, 'Agency B');
-    });
-
-    test('handles empty/null input gracefully', () {
-      final board = parseTransitlandDepartureBoard(
-        null,
-        fetchedAt: DateTime.utc(2026, 7, 5),
-      );
-      expect(board.departures, isEmpty);
-      expect(board.stationName, isNull);
-      expect(board.agencyName, isNull);
-    });
   });
 }

@@ -3,619 +3,382 @@ import 'dart:ui' as ui;
 
 import 'package:bayhop/shell/surface_motion.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/json.dart' as jv;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
-/// Shared BayHop building blocks used across the result cards and app shell.
-///
-/// Keeping the atoms here — line bullets, the frosted surface, the live dot,
-/// and the loading shimmer — means every card composes the same primitives
-/// and the look stays consistent.
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+const Color _w = Colors.white;
+const Color _tr = Colors.transparent;
+const List<BoxShadow> _cardShadows = [
+  BoxShadow(color: Color(0x0F14181C), blurRadius: 22, offset: Offset(0, 8)),
+  BoxShadow(color: Color(0x08141C1C), offset: Offset(0, 1)),
+];
 
-enum BayHopBulletVariant { pill, swatch, dot }
+EdgeInsets _hv(double h, double v) => .symmetric(horizontal: h, vertical: v);
+BoxShadow _sh(Color c, double b, [double y = 0, double sp = 0]) =>
+    BoxShadow(color: c, blurRadius: b, spreadRadius: sp, offset: Offset(0, y));
+BoxDecoration _dec(Color? c, double r, [Color? b, List<BoxShadow>? s]) =>
+    BoxDecoration(
+      color: c,
+      borderRadius: .circular(r),
+      border: b == null ? null : .all(color: b),
+      boxShadow: s,
+    );
+Widget _dot(double d, Color c, [List<BoxShadow>? s]) => Container(
+  width: d,
+  height: d,
+  decoration: BoxDecoration(color: c, shape: .circle, boxShadow: s),
+);
 
-/// A transit line marker. The pill is a filled, auto-contrast chip; the
-/// swatch is a small square + label; the dot is a circle + label.
 class BayHopLineBullet extends StatelessWidget {
-  const BayHopLineBullet({
-    required this.label,
-    required this.color,
-    this.variant = BayHopBulletVariant.pill,
-    super.key,
-  });
-
+  const BayHopLineBullet({required this.label, required this.color, super.key});
   final String label;
   final Color color;
-  final BayHopBulletVariant variant;
-
   @override
   Widget build(BuildContext context) {
-    switch (variant) {
-      case BayHopBulletVariant.pill:
-        return Container(
-          constraints: const BoxConstraints(minWidth: 46),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: BayHopText.body(
-              size: 11,
-              weight: FontWeight.w700,
-              color: BayHopColors.contrastOn(color),
-              letterSpacing: 0.2,
-              height: 1,
-            ),
-          ),
-        );
-      case BayHopBulletVariant.swatch:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 13,
-              height: 13,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: BayHopText.body(weight: FontWeight.w600),
-              ),
-            ),
-          ],
-        );
-      case BayHopBulletVariant.dot:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 11,
-              height: 11,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: BayHopText.body(size: 13, weight: FontWeight.w600),
-              ),
-            ),
-          ],
-        );
-    }
+    final c = _C.contrastOn(color);
+    final st = _T.body(
+      size: 11,
+      weight: .w700,
+      color: c,
+      letterSpacing: 0.2,
+      height: 1,
+    );
+    const bc = BoxConstraints(minWidth: 46);
+    final (d, p) = (_dec(color, 7), _hv(6, 4));
+    final t = Text(label, textAlign: .center, style: st);
+    return Container(constraints: bc, padding: p, decoration: d, child: t);
   }
 }
 
-/// A frosted-glass surface (blur + translucent white + highlight border).
-/// Used by the search bar and the bottom sheet.
 class BayHopFrostedSurface extends StatelessWidget {
   const BayHopFrostedSurface({
     required this.child,
-    this.borderRadius = const BorderRadius.all(Radius.circular(24)),
+    this.borderRadius = const .all(.circular(24)),
     this.blur = 22,
     this.opacity = 0.78,
     this.borderOpacity = 0.8,
     this.boxShadow,
     super.key,
   });
-
   final Widget child;
   final BorderRadius borderRadius;
   final double blur;
   final double opacity;
   final double borderOpacity;
   final List<BoxShadow>? boxShadow;
-
   @override
   Widget build(BuildContext context) {
-    // While the shell chrome is in motion (sheet drag, map pan) the backdrop
-    // blur re-executes every frame, so it is swapped for a slightly more
-    // opaque plain fill until the gesture settles. Without a scope (widget
-    // tests, modal routes) the surface stays blurred unconditionally.
-    final motion = BayHopSurfaceMotionScope.maybeOf(context);
-    final surface = ClipRRect(
-      borderRadius: borderRadius,
-      child: motion == null
-          ? _surface(inMotion: false, child: child)
-          : ValueListenableBuilder<bool>(
-              valueListenable: motion,
-              child: child,
-              builder: (context, inMotion, child) =>
-                  _surface(inMotion: inMotion, child: child!),
-            ),
-    );
-
-    final shadows = boxShadow;
-    if (shadows == null) return surface;
-    return DecoratedBox(
-      decoration: BoxDecoration(borderRadius: borderRadius, boxShadow: shadows),
-      child: surface,
-    );
+    final m = BayHopSurfaceMotionScope.maybeOf(context);
+    final body = m == null
+        ? _surface(child)
+        : ValueListenableBuilder(
+            valueListenable: m,
+            child: child,
+            builder: (_, mv, c) => _surface(c!, inMotion: mv),
+          );
+    final s = ClipRRect(borderRadius: borderRadius, child: body);
+    final bs = boxShadow;
+    if (bs == null) return s;
+    final d = BoxDecoration(borderRadius: borderRadius, boxShadow: bs);
+    return DecoratedBox(decoration: d, child: s);
   }
 
-  Widget _surface({required bool inMotion, required Widget child}) {
-    // The fill sits in a Stack sibling above the blur (rather than inside
-    // the BackdropFilter) so the AnimatedContainer keeps its element — and
-    // its color tween — when the blur layer mounts or unmounts.
-    final fillAlpha = inMotion ? math.min(opacity + 0.10, 0.97) : opacity;
-    return Stack(
-      children: [
-        if (!inMotion)
-          Positioned.fill(
-            key: const ValueKey('frosted-surface-blur'),
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        AnimatedContainer(
-          key: const ValueKey('frosted-surface-fill'),
-          duration: const Duration(milliseconds: 120),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: fillAlpha),
-            borderRadius: borderRadius,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: borderOpacity),
-            ),
-          ),
-          child: child,
-        ),
-      ],
-    );
+  Widget _surface(Widget c, {bool inMotion = false}) {
+    final a = inMotion ? math.min(opacity + 0.10, 0.97) : opacity;
+    final bd = Border.all(color: _w.withValues(alpha: borderOpacity));
+    final (bg, r) = (_w.withValues(alpha: a), borderRadius);
+    final d = BoxDecoration(color: bg, borderRadius: r, border: bd);
+    final flt = ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur);
+    final bf = BackdropFilter(filter: flt, child: const SizedBox.expand());
+    const kb = ValueKey('frosted-surface-blur');
+    const kf = ValueKey('frosted-surface-fill');
+    const dt = Duration(milliseconds: 120);
+    final bp = Positioned.fill(key: kb, child: bf);
+    final f = AnimatedContainer(key: kf, duration: dt, decoration: d, child: c);
+    return Stack(children: [if (!inMotion) bp, f]);
   }
 }
 
-/// The blue→purple gradient sparkle that marks "generative" moments.
 class BayHopAiSpark extends StatelessWidget {
   const BayHopAiSpark({this.size = 32, this.radius = 10, super.key});
-
   final double size;
   final double radius;
-
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: BayHopColors.aiGradient,
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: BayHopColors.aiPurple.withValues(alpha: 0.34),
-            blurRadius: 13,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Icon(Icons.auto_awesome, size: size * 0.5, color: Colors.white),
-    );
+    final sh = _sh(_C.aiPurple.withValues(alpha: 0.34), 13, 5);
+    final d = _dec(null, radius, null, [sh]).copyWith(gradient: _C.aiGradient);
+    final ic = Icon(Icons.auto_awesome, size: size * 0.5, color: _w);
+    return Container(width: size, height: size, decoration: d, child: ic);
   }
 }
 
-/// A pulsing "live" dot with a soft halo ring.
-class BayHopLiveDot extends StatefulWidget {
-  const BayHopLiveDot({
-    this.size = 8,
-    this.color = BayHopColors.live,
-    super.key,
-  });
-
-  final double size;
-  final Color color;
-
+class _Loop extends StatefulWidget {
+  const _Loop(this.ms, this.builder, {this.rev = false});
+  final int ms;
+  final bool rev;
+  final Widget Function(double t) builder;
   @override
-  State<BayHopLiveDot> createState() => _BayHopLiveDotState();
+  State<_Loop> createState() => _LoopState();
 }
 
-class _BayHopLiveDotState extends State<BayHopLiveDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
+class _LoopState extends State<_Loop> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  )..repeat(reverse: true);
-
+    duration: Duration(milliseconds: widget.ms),
+  )..repeat(reverse: widget.rev);
   @override
   void dispose() {
-    _controller.dispose();
+    _c.dispose();
     super.dispose();
   }
 
+  Widget _b(BuildContext _, Widget? _) => widget.builder(_c.value);
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: AnimatedBuilder(animation: _c, builder: _b),
+  );
+}
+
+class BayHopLiveDot extends StatelessWidget {
+  const BayHopLiveDot({this.size = 8, this.color = _C.live, super.key});
+  final double size;
+  final Color color;
   @override
   Widget build(BuildContext context) {
-    // RepaintBoundary keeps the ~60fps pulse from dirtying the surrounding
-    // layer (which would force every frosted surface above the map to
-    // re-blur each tick).
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final t = _controller.value;
-          final scale = 1 - 0.22 * t;
-          final opacity = 1 - 0.72 * t;
-          return SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Center(
-              child: Opacity(
-                opacity: opacity.clamp(0.0, 1.0),
-                child: Transform.scale(
-                  scale: scale,
-                  child: Container(
-                    width: widget.size,
-                    height: widget.size,
-                    decoration: BoxDecoration(
-                      color: widget.color,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: widget.color.withValues(alpha: 0.18),
-                          spreadRadius: 3,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
+    final s = size;
+    final dot = _dot(s, color, [_sh(color.withValues(alpha: 0.18), 0, 0, 3)]);
+    return _Loop(1400, rev: true, (t) {
+      final sc = Transform.scale(scale: 1 - 0.22 * t, child: dot);
+      final op = Opacity(opacity: (1 - 0.72 * t).clamp(0.0, 1.0), child: sc);
+      final c = Center(child: op);
+      return SizedBox.square(dimension: s, child: c);
+    });
   }
 }
 
-/// A shimmering placeholder bar for the "Generating…" state.
-class BayHopSkeletonBar extends StatefulWidget {
+class BayHopSkeletonBar extends StatelessWidget {
   const BayHopSkeletonBar({
     required this.width,
     required this.height,
     this.radius = 6,
     super.key,
   });
-
   final double width;
   final double height;
   final double radius;
-
   @override
-  State<BayHopSkeletonBar> createState() => _BayHopSkeletonBarState();
+  Widget build(BuildContext context) => _Loop(1250, (t) {
+    final s = (t * 2 - 1) * 2;
+    const cols = [Color(0xFFE7EBEE), Color(0xFFF5F8F9), Color(0xFFE7EBEE)];
+    const stops = [0.25, 0.37, 0.63];
+    final (b, e) = (Alignment(-1 - s, 0), Alignment(1 - s, 0));
+    final g = LinearGradient(begin: b, end: e, colors: cols, stops: stops);
+    final d = BoxDecoration(borderRadius: .circular(radius), gradient: g);
+    return Container(width: width, height: height, decoration: d);
+  });
 }
 
-class _BayHopSkeletonBarState extends State<BayHopSkeletonBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1250),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // RepaintBoundary isolates the shimmer's continuous repaints; see
-    // BayHopLiveDot above.
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final shift = (_controller.value * 2 - 1) * 2;
-          return Container(
-            width: widget.width,
-            height: widget.height,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.radius),
-              gradient: LinearGradient(
-                begin: Alignment(-1 - shift, 0),
-                end: Alignment(1 - shift, 0),
-                colors: const [
-                  Color(0xFFE7EBEE),
-                  Color(0xFFF5F8F9),
-                  Color(0xFFE7EBEE),
-                ],
-                stops: const [0.25, 0.37, 0.63],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// A quiet rounded chip used for compact transit metadata.
 class BayHopChip extends StatelessWidget {
   const BayHopChip({required this.label, super.key});
-
   final String label;
-
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-      decoration: BoxDecoration(
-        color: BayHopColors.chipBg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: BayHopText.body(
-          size: 12.5,
-          weight: FontWeight.w600,
-          color: BayHopColors.ink2,
-        ),
-      ),
-    );
+    final st = _T.body(size: 12.5, weight: .w600, color: _C.ink2);
+    final (d, t) = (_dec(_C.chipBg, 999), Text(label, style: st));
+    return Container(padding: _hv(13, 7), decoration: d, child: t);
   }
 }
 
-/// How the [BayHopLogo] hop mark is colored.
-enum BayHopLogoStyle {
-  /// Gradient arc + ink stop dots — the default mark for light surfaces.
-  gradient,
-
-  /// Brighter gradient arc + white stop dots — for dark surfaces.
-  onDark,
-
-  /// A single flat color for the whole mark — favicon / tiny / monochrome use.
-  mono,
-}
-
-/// The BayHop "hop" mark: a journey arc between two stop dots, carrying the
-/// blue→purple GenUI gradient — "two stops, one hop".
-///
-/// Transcribed verbatim from `BayHop Logo.dc.html`: the `M22 64 Q50 -2 78 64`
-/// arc (stroke-width 9, round caps) with r9 stop dots, all in a 0–100 design
-/// space scaled to [size].
 class BayHopLogo extends StatelessWidget {
-  const BayHopLogo({
-    this.size = 28,
-    this.style = BayHopLogoStyle.gradient,
-    this.monoColor = BayHopColors.ink,
-    super.key,
-  });
-
+  const BayHopLogo({this.size = 28, super.key});
   final double size;
-  final BayHopLogoStyle style;
-
-  /// Arc + dot color when [style] is [BayHopLogoStyle.mono].
-  final Color monoColor;
-
   @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _BayHopMarkPainter(style: style, monoColor: monoColor),
-    );
-  }
+  Widget build(BuildContext context) =>
+      CustomPaint(size: .square(size), painter: const _BayHopMarkPainter());
 }
 
 class _BayHopMarkPainter extends CustomPainter {
-  _BayHopMarkPainter({required this.style, required this.monoColor});
-
-  final BayHopLogoStyle style;
-  final Color monoColor;
-
-  // Brighter gradient used on dark backgrounds (BayHop Logo.dc.html · F4).
-  static const _onDarkA = Color(0xFF19A9E8);
-  static const _onDarkB = Color(0xFF7E6FF0);
-
+  const _BayHopMarkPainter();
   @override
   void paint(Canvas canvas, Size size) {
-    final s = size.width / 100; // 0–100 design space → pixels.
-
+    final s = size.width / 100;
+    Offset o(double x, double y) => Offset(x * s, y * s);
     final arc = Path()
       ..moveTo(22 * s, 64 * s)
       ..quadraticBezierTo(50 * s, -2 * s, 78 * s, 64 * s);
-
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
+    const cols = [_C.aiBlue, _C.aiPurple];
+    final st = Paint()
+      ..style = .stroke
       ..strokeWidth = 9 * s
-      ..strokeCap = StrokeCap.round;
-    final dots = Paint()..style = PaintingStyle.fill;
-
-    switch (style) {
-      case BayHopLogoStyle.gradient:
-        stroke.shader = _arcShader(
-          s,
-          BayHopColors.aiBlue,
-          BayHopColors.aiPurple,
-        );
-        dots.color = BayHopColors.ink;
-      case BayHopLogoStyle.onDark:
-        stroke.shader = _arcShader(s, _onDarkA, _onDarkB);
-        dots.color = Colors.white;
-      case BayHopLogoStyle.mono:
-        stroke.color = monoColor;
-        dots.color = monoColor;
-    }
-
+      ..strokeCap = .round
+      ..shader = ui.Gradient.linear(o(14, 30), o(86, 66), cols);
+    final dots = Paint()..color = _C.ink;
     canvas
-      ..drawPath(arc, stroke)
-      ..drawCircle(Offset(22 * s, 64 * s), 9 * s, dots)
-      ..drawCircle(Offset(78 * s, 64 * s), 9 * s, dots);
+      ..drawPath(arc, st)
+      ..drawCircle(o(22, 64), 9 * s, dots)
+      ..drawCircle(o(78, 64), 9 * s, dots);
   }
 
-  // Gradient vector (14,30)→(86,66) — the F1 `hopA` linear.
-  Shader _arcShader(double s, Color a, Color b) => ui.Gradient.linear(
-    Offset(14 * s, 30 * s),
-    Offset(86 * s, 66 * s),
-    [a, b],
-  );
-
   @override
-  bool shouldRepaint(_BayHopMarkPainter old) =>
-      old.style != style || old.monoColor != monoColor;
+  bool shouldRepaint(_BayHopMarkPainter old) => false;
 }
 
-/// The horizontal BayHop lockup: the [BayHopLogo] mark + the "BayHop" wordmark
-/// in Space Grotesk 700. On light surfaces "Hop" carries the AI gradient (the
-/// design's F3 small lockup); on dark the whole word reads light (F4).
 class BayHopWordmark extends StatelessWidget {
   const BayHopWordmark({
     this.markSize = 34,
     this.fontSize = 27,
     this.gap = 12,
-    this.gradientHop = true,
-    this.onDark = false,
     super.key,
   });
-
   final double markSize;
   final double fontSize;
   final double gap;
-
-  /// Paint "Hop" with the AI gradient. Ignored when [onDark] is true.
-  final bool gradientHop;
-  final bool onDark;
-
   @override
   Widget build(BuildContext context) {
-    final wordStyle = BayHopText.display(
-      size: fontSize,
-      color: onDark ? const Color(0xFFEDF1F3) : BayHopColors.ink,
-      letterSpacing: -fontSize * 0.037, // ≈ -1px at 27pt (design lockup).
-      height: 1,
-    );
-
-    final Widget word;
-    if (gradientHop && !onDark) {
-      word = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('Bay', style: wordStyle),
-          ShaderMask(
-            blendMode: BlendMode.srcIn,
-            shaderCallback: (bounds) =>
-                BayHopColors.aiGradient.createShader(bounds),
-            child: Text('Hop', style: wordStyle),
-          ),
-        ],
-      );
-    } else {
-      word = Text('BayHop', style: wordStyle);
-    }
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        BayHopLogo(
-          size: markSize,
-          style: onDark ? BayHopLogoStyle.onDark : BayHopLogoStyle.gradient,
-        ),
-        SizedBox(width: gap),
-        word,
-      ],
-    );
+    final f = fontSize;
+    final st = _T.display(size: f, letterSpacing: -f * 0.037, height: 1);
+    final sh = _C.aiGradient.createShader;
+    final t2 = Text('Hop', style: st);
+    final hop = ShaderMask(blendMode: .srcIn, shaderCallback: sh, child: t2);
+    final (b, t1) = (BayHopLogo(size: markSize), Text('Bay', style: st));
+    final k = [b, SizedBox(width: gap), t1, hop];
+    return Row(mainAxisSize: .min, children: k);
   }
 }
 
-/// The white rounded card surface every result card sits on.
-BoxDecoration bayHopCardDecoration({double radius = 22}) => BoxDecoration(
-  color: BayHopColors.surface,
-  borderRadius: BorderRadius.circular(radius),
-  border: Border.all(color: BayHopColors.hairline),
-  boxShadow: const [
-    BoxShadow(
-      color: Color(0x0F14181C),
-      blurRadius: 22,
-      offset: Offset(0, 8),
-    ),
-    BoxShadow(color: Color(0x08141C1C), offset: Offset(0, 1)),
-  ],
+BoxDecoration bayHopCardDecoration({double radius = 22}) =>
+    _dec(_C.surface, radius, _C.hairline, _cardShadows);
+
+Widget bayHopCard({
+  required Widget child,
+  EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+  double radius = 22,
+  bool clip = false,
+  Key? key,
+}) => Container(
+  key: key,
+  width: .infinity,
+  padding: padding,
+  clipBehavior: clip ? .antiAlias : .none,
+  decoration: bayHopCardDecoration(radius: radius),
+  child: child,
 );
 
-/// How strongly a generated card's facts are grounded in a live source.
-enum BayHopConfidence {
-  /// Backed by a live, just-fetched source (e.g. a resolved route).
-  live,
-
-  /// A verified, curated fact.
-  verified,
-
-  /// A model estimate that has not been independently verified.
-  estimated,
-
-  /// No confidence signal was provided.
-  unknown,
+Widget bayHopNoteBanner(
+  String text, {
+  bool warning = false,
+  int? maxLines,
+  EdgeInsetsGeometry padding = const EdgeInsets.all(13),
+}) {
+  final c = warning ? _C.warn : _C.aiBlue;
+  final c2 = warning ? _C.warnText : _C.ink2;
+  final ic = warning ? Icons.warning_amber_rounded : Icons.info_outline_rounded;
+  final st = _T.body(size: 12.5, color: c2, height: 1.35, weight: .w600);
+  final ov = maxLines == null ? null : TextOverflow.ellipsis;
+  final t = Text(text, maxLines: maxLines, overflow: ov, style: st);
+  final d = _dec(c.withValues(alpha: 0.1), 14, c.withValues(alpha: 0.22));
+  final k = [Icon(ic, color: c, size: 18), Expanded(child: t)];
+  final row = Row(crossAxisAlignment: .start, spacing: 9, children: k);
+  final p = padding;
+  return Container(width: .infinity, padding: p, decoration: d, child: row);
 }
 
-/// Parses a model-supplied confidence value, defaulting to
-/// [BayHopConfidence.estimated].
-BayHopConfidence bayHopConfidenceFromJson(Object? value) {
-  return switch (json_value.nullableString(value)?.trim().toLowerCase()) {
-    'live' => BayHopConfidence.live,
-    'verified' => BayHopConfidence.verified,
-    'unknown' => BayHopConfidence.unknown,
-    _ => BayHopConfidence.estimated,
-  };
-}
+enum BayHopConfidence { live, verified, estimated, unknown }
 
-/// A small dot + label marking how grounded a card's facts are.
-///
-/// [pill] wraps the badge in a translucent rounded background (the compact
-/// experience-card look); the default is the bare dot + label.
+BayHopConfidence bayHopConfidenceFromJson(Object? value) =>
+    switch (jv.nullableString(value)?.trim().toLowerCase()) {
+      'live' => .live,
+      'verified' => .verified,
+      'unknown' => .unknown,
+      _ => .estimated,
+    };
+
 class BayHopConfidenceBadge extends StatelessWidget {
   const BayHopConfidenceBadge({
     required this.confidence,
     this.pill = false,
     super.key,
   });
-
   final BayHopConfidence confidence;
   final bool pill;
-
   @override
   Widget build(BuildContext context) {
-    final (color, label) = switch (confidence) {
-      BayHopConfidence.live => (BayHopColors.good, 'Live'),
-      BayHopConfidence.verified => (BayHopColors.aiBlue, 'Verified'),
-      BayHopConfidence.estimated => (BayHopColors.warn, 'Estimated'),
-      BayHopConfidence.unknown => (BayHopColors.muted, 'Unknown'),
+    final (c, lbl) = switch (confidence) {
+      .live => (_C.good, 'Live'),
+      .verified => (_C.aiBlue, 'Verified'),
+      .estimated => (_C.warn, 'Estimated'),
+      .unknown => (_C.muted, 'Unknown'),
     };
+    final st = _T.body(size: pill ? 10.5 : 11.5, weight: .w700, color: c);
+    final k = [_dot(pill ? 6 : 8, c), Text(lbl, style: st)];
+    final row = Row(mainAxisSize: .min, spacing: pill ? 5 : 6, children: k);
+    if (!pill) return row;
+    final d = _dec(c.withValues(alpha: 0.12), 999);
+    return Container(padding: _hv(8, 4), decoration: d, child: row);
+  }
+}
 
-    final content = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: pill ? 6 : 8,
-          height: pill ? 6 : 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        SizedBox(width: pill ? 5 : 6),
-        Text(
-          label,
-          style: BayHopText.body(
-            size: pill ? 10.5 : 11.5,
-            weight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ],
-    );
-    if (!pill) return content;
+Future<void> showBayHopModalSheet(BuildContext context, Widget child) {
+  final wide = MediaQuery.sizeOf(context).width > 600;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: _tr,
+    constraints: wide ? const BoxConstraints(maxWidth: 560) : null,
+    builder: (_) => PointerInterceptor(intercepting: kIsWeb, child: child),
+  );
+}
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: content,
+class BayHopModalSheetFrame extends StatelessWidget {
+  const BayHopModalSheetFrame({
+    required this.builder,
+    this.scaffoldKey,
+    this.initialChildSize = 0.65,
+    this.minChildSize = 0.4,
+    this.maxChildSize = 0.95,
+    super.key,
+  });
+  final Key? scaffoldKey;
+  final double initialChildSize;
+  final double minChildSize;
+  final double maxChildSize;
+  final Widget Function(BuildContext, ScrollController) builder;
+  @override
+  Widget build(BuildContext context) {
+    final dec = BoxDecoration(
+      color: _C.surface,
+      borderRadius: const .vertical(top: .circular(22)),
+      boxShadow: [_sh(const Color(0x2414181C), 24, -8)],
     );
+    Widget inner(BuildContext ctx, ScrollController sc) {
+      final b = builder(ctx, sc);
+      final sf = Scaffold(key: scaffoldKey, backgroundColor: _tr, body: b);
+      final sm = ScaffoldMessenger(child: sf);
+      return DecoratedBox(decoration: dec, child: sm);
+    }
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: initialChildSize,
+      minChildSize: minChildSize,
+      maxChildSize: maxChildSize,
+      builder: inner,
+    );
+  }
+}
+
+class BayHopSheetHandle extends StatelessWidget {
+  const BayHopSheetHandle({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final d = _dec(const Color(0xFF14181C).withValues(alpha: 0.18), 999);
+    const m = EdgeInsets.only(bottom: 10);
+    final b = Container(width: 40, height: 5, margin: m, decoration: d);
+    return Center(child: b);
   }
 }

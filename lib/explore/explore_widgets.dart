@@ -7,123 +7,306 @@ import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
-enum _MosaicTileDensity { featured, regular, compact }
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+typedef _PC = GooglePlacesClient;
+const Color _w = Colors.white;
+const Color _w22 = Color(0x38FFFFFF);
+const Color _cardBg = Color(0x1476808A);
+void Function(String, JsonMap) exploreActionDispatcher(CatalogItemContext c) =>
+    (n, d) => c.dispatchEvent(
+      UserActionEvent(name: n, sourceComponentId: c.id, context: d),
+    );
+Widget exE(Widget c) => Expanded(child: c);
+Widget exCol(List<Widget> c, [double g = 0]) =>
+    Column(crossAxisAlignment: .start, spacing: g, children: c);
+Widget exColS(List<Widget> c, [double g = 0]) =>
+    Column(crossAxisAlignment: .stretch, spacing: g, children: c);
+Widget exRow(List<Widget> c, [double g = 0]) =>
+    Row(crossAxisAlignment: .start, spacing: g, children: c);
+Widget exRowC(List<Widget> c, [double g = 0]) => Row(spacing: g, children: c);
+Widget exRowS(List<Widget> c, [double g = 0]) =>
+    Row(crossAxisAlignment: .stretch, spacing: g, children: c);
+Widget exWrap(List<Widget> c, [double g = 7]) =>
+    Wrap(spacing: g, runSpacing: g, children: c);
+Widget exTxt(String s, TextStyle st, [int max = 1]) =>
+    Text(s, maxLines: max, overflow: .ellipsis, style: st);
+TextStyle exSt(
+  double s, [
+  Color c = _C.ink,
+  FontWeight w = .w500,
+  double? h,
+]) => _T.body(size: s, weight: w, color: c, height: h);
+EdgeInsets exHv(double h, double v) => .symmetric(horizontal: h, vertical: v);
+Widget exPad(Widget c, [double a = 15]) => Padding(padding: .all(a), child: c);
+Widget exPadE(EdgeInsets p, Widget c) => Padding(padding: p, child: c);
+Widget exIc(IconData i, [double s = 18, Color? c]) =>
+    Icon(i, size: s, color: c);
+Widget exClip(Widget c, [double r = 14]) =>
+    ClipRRect(borderRadius: .circular(r), child: c);
+Widget exSq(double d, Widget c, [double r = 14]) =>
+    exClip(SizedBox.square(dimension: d, child: c), r);
+Widget exBox(Widget c, Color bg, double r, {EdgeInsets? p, Color? b}) {
+  final bd = b == null ? null : Border.all(color: b);
+  final dec = BoxDecoration(color: bg, borderRadius: .circular(r), border: bd);
+  return Container(padding: p, decoration: dec, child: c);
+}
 
-class _BentoStack extends StatelessWidget {
-  const _BentoStack({required this.children});
+Widget exTap(Widget c, VoidCallback f, [double r = 18]) => Material(
+  color: Colors.transparent,
+  child: InkWell(borderRadius: .circular(r), onTap: f, child: c),
+);
+Widget exW(Widget c, [double? h]) =>
+    SizedBox(width: .infinity, height: h, child: c);
+Widget exCard0(Widget c) => bayHopCard(padding: .zero, clip: true, child: c);
+Widget exBtn(String l, IconData i, VoidCallback f, [int k = 0]) => exW(
+  switch (k) {
+    1 => FilledButton.tonalIcon(onPressed: f, icon: Icon(i), label: Text(l)),
+    2 => OutlinedButton.icon(onPressed: f, icon: Icon(i), label: Text(l)),
+    _ => FilledButton.icon(onPressed: f, icon: Icon(i), label: Text(l)),
+  },
+);
+Widget exImg(String? u, IconData i, [double? w, double? h, String? l]) =>
+    ExploreNetworkImage(
+      imageUrl: u,
+      fallbackIcon: i,
+      logicalWidth: w,
+      logicalHeight: h,
+      semanticLabel: l,
+    );
+Uri? _photo(_PC c, PlaceResult p, [(int, int) px = const (160, 160)]) =>
+    p.primaryPhoto == null
+    ? null
+    : c.photoMediaUri(p.primaryPhoto!, maxWidthPx: px.$1, maxHeightPx: px.$2);
+Future<PlaceEnrichment?> exEnrichOne(
+  GooglePlacesClient cl,
+  String? query, [
+  (int, int) px = const (160, 160),
+]) async {
+  final q = query?.trim();
+  if (q == null || q.isEmpty) return null;
+  try {
+    final res = await cl.searchText(query: q, maxResultCount: 1);
+    if (res.isEmpty) return null;
+    final p = res.first;
+    return PlaceEnrichment(place: p, photoUri: _photo(cl, p, px));
+  } on Object {
+    return null;
+  }
+}
 
-  final List<_BentoStackItem> children;
+Widget exWpill(
+  String l,
+  double s, {
+  EdgeInsets p = const .symmetric(horizontal: 10, vertical: 6),
+  Color bg = _w22,
+  Color? b,
+  IconData? ic,
+  double? mw,
+}) => ExplorePill(
+  label: l,
+  bg: bg,
+  fg: _w,
+  borderColor: b,
+  icon: ic,
+  fontSize: s,
+  padding: p,
+  maxWidth: mw,
+);
+Widget exScrim(List<double> a) {
+  final cs = [for (final x in a) Colors.black.withValues(alpha: x)];
+  final g = LinearGradient(begin: .topCenter, end: .bottomCenter, colors: cs);
+  return DecoratedBox(decoration: BoxDecoration(gradient: g));
+}
+
+Widget exChip(
+  String l,
+  VoidCallback f, {
+  IconData? ic,
+  Color? bg,
+  TextStyle? st,
+}) => ActionChip(
+  avatar: ic == null ? null : exIc(ic, 16),
+  label: Text(l),
+  labelStyle: st,
+  backgroundColor: bg,
+  visualDensity: .compact,
+  onPressed: f,
+);
+Widget exStrip(double h, int n, IndexedWidgetBuilder b) => n == 0
+    ? const SizedBox.shrink()
+    : ExploreChipStrip(height: h, itemCount: n, itemBuilder: b);
+
+class PlaceEnrichment {
+  const PlaceEnrichment({required this.place, this.photoUri});
+  final PlaceResult place;
+  final Uri? photoUri;
+}
+
+class ExPlaceEnricher extends StatefulWidget {
+  const ExPlaceEnricher(
+    this.query,
+    this.builder, {
+    this.client,
+    this.maxPx = const (320, 320),
+    super.key,
+  });
+  final String? query;
+  final GooglePlacesClient? client;
+  final (int, int) maxPx;
+  final Widget Function(BuildContext, PlaceEnrichment?) builder;
+  @override
+  State<ExPlaceEnricher> createState() => _ExPlaceEnricherState();
+}
+
+class _ExPlaceEnricherState extends State<ExPlaceEnricher>
+    with PlacesClientResolver<ExPlaceEnricher> {
+  PlaceEnrichment? _e;
+  int _tok = 0;
+  @override
+  _PC? get widgetPlacesClient => widget.client;
+  @override
+  void onPlacesClientReady() => unawaited(_load());
+  @override
+  void didUpdateWidget(covariant ExPlaceEnricher old) {
+    super.didUpdateWidget(old);
+    if (old.query?.trim() != widget.query?.trim()) {
+      _e = null;
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _load() async {
+    final t = ++_tok;
+    final e = await exEnrichOne(placesClient, widget.query, widget.maxPx);
+    if (mounted && t == _tok && e != null) setState(() => _e = e);
+  }
 
   @override
+  Widget build(BuildContext context) => widget.builder(context, _e);
+}
+
+bool isUnknownFact(String value) => value.trim().toLowerCase() == 'unknown';
+
+class ExploreFactText extends StatelessWidget {
+  const ExploreFactText(this.value, {this.style, this.prefix, super.key});
+  final String value;
+  final TextStyle? style;
+  final String? prefix;
+  @override
   Widget build(BuildContext context) {
-    const spacing = 8.0;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Stack(
-          children: [
-            for (final item in children)
-              Positioned(
-                left: item.slot.left * constraints.maxWidth,
-                top: item.slot.top * constraints.maxHeight,
-                width: item.slot.width * constraints.maxWidth,
-                height: item.slot.height * constraints.maxHeight,
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: item.slot.left == 0 ? 0 : spacing / 2,
-                    top: item.slot.top == 0 ? 0 : spacing / 2,
-                    right: item.slot.right >= 0.999 ? 0 : spacing / 2,
-                    bottom: item.slot.bottom >= 0.999 ? 0 : spacing / 2,
-                  ),
-                  child: item.child,
-                ),
-              ),
-          ],
-        );
-      },
+    final (unk, b) = (isUnknownFact(value), style ?? exSt(12.5, _C.ink2));
+    final st = unk
+        ? b.copyWith(color: _C.muted, fontStyle: .italic, fontWeight: .w500)
+        : b;
+    final d = unk ? 'Unknown' : value;
+    return Text(prefix == null ? d : '$prefix: $d', style: st);
+  }
+}
+
+class ExploreFactRow extends StatelessWidget {
+  const ExploreFactRow({
+    required this.value,
+    this.icon,
+    this.label,
+    this.mono = false,
+    this.chip = false,
+    this.expanded = true,
+    this.iconSize,
+    this.textStyle,
+    super.key,
+  });
+  final String value;
+  final IconData? icon;
+  final String? label;
+  final bool mono;
+  final bool chip;
+  final bool expanded;
+  final double? iconSize;
+  final TextStyle? textStyle;
+  @override
+  Widget build(BuildContext context) {
+    final c = isUnknownFact(value) ? _C.faint : (mono ? _C.muted : _C.ink2);
+    final def = mono ? _T.mono(size: 11.5, color: c) : exSt(13, c, .w600);
+    final txt = ExploreFactText(value, prefix: label, style: textStyle ?? def);
+    if (chip) return exBox(txt, _C.chipBg, 999, p: exHv(13, 7));
+    if (icon == null) return txt;
+    final ic = exIc(icon!, iconSize ?? (mono ? 14 : 16), _C.muted);
+    final r = [ic, if (expanded) exE(txt) else txt];
+    return Row(
+      crossAxisAlignment: .start,
+      mainAxisSize: expanded ? .max : .min,
+      spacing: expanded ? 8 : 4,
+      children: r,
     );
   }
 }
 
-class _BentoStackItem {
-  const _BentoStackItem({
-    required this.slot,
-    required this.child,
+class ExplorePill extends StatelessWidget {
+  const ExplorePill({
+    required this.label,
+    this.bg = _C.chipBg,
+    this.fg = _C.ink2,
+    this.borderColor,
+    this.icon,
+    this.iconColor,
+    this.fontSize = 11.5,
+    this.padding = const .symmetric(horizontal: 10, vertical: 5),
+    this.maxWidth,
+    this.unknownAware = false,
+    super.key,
   });
-
-  final _BentoSlot slot;
-  final Widget child;
+  final String label;
+  final Color bg;
+  final Color fg;
+  final Color? borderColor;
+  final IconData? icon;
+  final Color? iconColor;
+  final double fontSize;
+  final EdgeInsets padding;
+  final double? maxWidth;
+  final bool unknownAware;
+  @override
+  Widget build(BuildContext context) {
+    final (st, u, i) = (exSt(fontSize, fg, .w700, 1.05), unknownAware, icon);
+    final t = u ? ExploreFactText(label, style: st) : exTxt(label, st);
+    final ic = i == null ? null : exIc(i, fontSize + 1.5, iconColor ?? fg);
+    final r = ic == null ? null : [ic, Flexible(child: t)];
+    final c = r == null ? t : Row(mainAxisSize: .min, spacing: 6, children: r);
+    final p = exBox(c, bg, 999, p: padding, b: borderColor);
+    final bc = maxWidth == null ? null : BoxConstraints(maxWidth: maxWidth!);
+    return bc == null ? p : ConstrainedBox(constraints: bc, child: p);
+  }
 }
 
-class _BentoSlot {
-  const _BentoSlot({
-    required this.left,
-    required this.top,
-    required this.width,
+class ExploreChipStrip extends StatelessWidget {
+  const ExploreChipStrip({
     required this.height,
+    required this.itemCount,
+    required this.itemBuilder,
+    super.key,
   });
-
-  final double left;
-  final double top;
-  final double width;
   final double height;
-
-  double get right => left + width;
-  double get bottom => top + height;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  @override
+  Widget build(BuildContext context) {
+    final lv = ListView.separated(
+      scrollDirection: .horizontal,
+      itemCount: itemCount,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: itemBuilder,
+    );
+    final b = SizedBox(height: height, child: lv);
+    return BayHopEdgeFadeChipStrip(child: b);
+  }
 }
 
-List<_BentoSlot> _bentoSlotsFor(int count) {
-  return switch (count) {
-    1 => const [
-      _BentoSlot(left: 0, top: 0, width: 1, height: 1),
-    ],
-    2 => const [
-      _BentoSlot(left: 0, top: 0, width: 0.58, height: 1),
-      _BentoSlot(left: 0.58, top: 0, width: 0.42, height: 1),
-    ],
-    3 => const [
-      _BentoSlot(left: 0, top: 0, width: 0.58, height: 1),
-      _BentoSlot(left: 0.58, top: 0, width: 0.42, height: 0.5),
-      _BentoSlot(left: 0.58, top: 0.5, width: 0.42, height: 0.5),
-    ],
-    4 => const [
-      _BentoSlot(left: 0, top: 0, width: 0.58, height: 0.64),
-      _BentoSlot(left: 0.58, top: 0, width: 0.42, height: 0.64),
-      _BentoSlot(left: 0, top: 0.64, width: 0.34, height: 0.36),
-      _BentoSlot(left: 0.34, top: 0.64, width: 0.66, height: 0.36),
-    ],
-    _ => const [
-      _BentoSlot(left: 0, top: 0, width: 0.5, height: 1),
-      _BentoSlot(left: 0.5, top: 0, width: 0.25, height: 0.5),
-      _BentoSlot(left: 0.75, top: 0, width: 0.25, height: 0.5),
-      _BentoSlot(left: 0.5, top: 0.5, width: 0.25, height: 0.5),
-      _BentoSlot(left: 0.75, top: 0.5, width: 0.25, height: 0.5),
-    ],
-  };
-}
-
-double _placeMosaicAspectRatio(int count) {
-  return switch (count) {
-    1 => 1.6,
-    2 => 2.05,
-    3 => 1.6,
-    4 => 1.45,
-    5 => 1.55,
-    _ => 1.55,
-  };
-}
-
-_MosaicTileDensity _mosaicTileDensity(int index, int count) {
-  if (index == 0) return _MosaicTileDensity.featured;
-  if (count == 4 && index >= 2) return _MosaicTileDensity.compact;
-  if (count >= 5 && index > 0) return _MosaicTileDensity.compact;
-  return _MosaicTileDensity.regular;
-}
-
-class ExplorerOptionCard extends StatefulWidget {
+class ExplorerOptionCard extends StatelessWidget {
   const ExplorerOptionCard({
     required this.title,
     required this.query,
@@ -142,38 +325,25 @@ class ExplorerOptionCard extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  factory ExplorerOptionCard.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory ExplorerOptionCard.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
     return ExplorerOptionCard(
-      title: json_value.trimmedString(json['title'], 'Explore option'),
-      subtitle: json_value.trimmedString(json['subtitle']),
-      description: json_value.trimmedString(json['description']),
-      badge: _nullableString(json['badge']),
-      query: json_value.trimmedString(json['query']),
-      actionName: json_value.trimmedString(
-        json['actionName'],
-        'explore_option',
-      ),
-      category: _nullableString(json['category']),
-      durationMinutes: json_value.nullableInteger(json['durationMinutes']),
-      distanceLabel: _nullableString(json['distanceLabel']),
-      priceLabel: _nullableString(json['priceLabel']),
-      imageUrl: _nullableString(json['imageUrl']),
-      imageAltText: _nullableString(json['imageAltText']),
-      placeQuery: _nullableString(json['placeQuery']),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      title: j.string(m['title'], 'Explore option'),
+      subtitle: j.string(m['subtitle']),
+      description: j.string(m['description']),
+      badge: j.nullableString(m['badge']),
+      query: j.string(m['query']),
+      actionName: j.string(m['actionName'], 'explore_option'),
+      category: j.nullableString(m['category']),
+      durationMinutes: j.nullableInteger(m['durationMinutes']),
+      distanceLabel: j.nullableString(m['distanceLabel']),
+      priceLabel: j.nullableString(m['priceLabel']),
+      imageUrl: j.nullableString(m['imageUrl']),
+      imageAltText: j.nullableString(m['imageAltText']),
+      placeQuery: j.nullableString(m['placeQuery']),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
   final String title;
   final String subtitle;
   final String description;
@@ -189,333 +359,86 @@ class ExplorerOptionCard extends StatefulWidget {
   final String? placeQuery;
   final GooglePlacesClient? client;
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
-  State<ExplorerOptionCard> createState() => _ExplorerOptionCardState();
-}
-
-class _ExplorerOptionCardState extends State<ExplorerOptionCard>
-    with PlacesClientResolver<ExplorerOptionCard> {
-  _OptionPlaceEnrichment? _enrichment;
-
-  @override
-  GooglePlacesClient? get widgetPlacesClient => widget.client;
-
-  @override
-  void onPlacesClientReady() => unawaited(_loadEnrichment());
-
-  @override
-  void didUpdateWidget(covariant ExplorerOptionCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.placeQuery != widget.placeQuery) {
-      _enrichment = null;
-      unawaited(_loadEnrichment());
-    }
-  }
-
-  Future<void> _loadEnrichment() async {
-    final placeQuery = widget.placeQuery?.trim();
-    if (placeQuery == null || placeQuery.isEmpty) return;
-
-    try {
-      final results = await placesClient.searchText(
-        query: placeQuery,
-        maxResultCount: 1,
-      );
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-      if (results.isEmpty) return;
-
-      final place = results.first;
-      setState(() {
-        _enrichment = _OptionPlaceEnrichment(
-          place: place,
-          photoUri: _photoUriFor(place),
-        );
-      });
-    } on Object {
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-    }
-  }
-
-  Uri? _photoUriFor(PlaceResult place) {
-    final photo = place.primaryPhoto;
-    if (photo == null) return null;
-
-    return placesClient.photoMediaUri(photo, maxWidthPx: 320);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final placeQuery = widget.placeQuery?.trim();
-    final hasPlaceQuery = placeQuery != null && placeQuery.isNotEmpty;
-    final imageUrl = hasPlaceQuery
-        ? _enrichment?.photoUri?.toString()
-        : widget.imageUrl;
-    final durationLabel = switch (widget.durationMinutes) {
-      final minutes? when minutes > 0 => '$minutes min',
-      _ => null,
+  Widget build(BuildContext context) => ExPlaceEnricher(placeQuery, (_, e) {
+    final pq = placeQuery?.trim();
+    final hasPq = pq != null && pq.isNotEmpty;
+    final url = hasPq ? e?.photoUri?.toString() : imageUrl;
+    final m = durationMinutes;
+    final det = [?distanceLabel, ?priceLabel, if ((m ?? 0) > 0) '$m min'];
+    final ctx = <String, Object?>{
+      'title': e?.place.displayName ?? title,
+      'query': query,
+      if (description.isNotEmpty) 'description': description,
+      'category': ?(category ?? badge),
+      'durationMinutes': ?m,
+      'distanceLabel': ?distanceLabel,
+      'priceLabel': ?priceLabel,
+      if (hasPq) 'placeQuery': pq,
+      if (!hasPq && imageUrl != null) 'imageUrl': imageUrl,
+      if (e != null) 'place': e.place.toJson(),
     };
-    final details = [
-      ?widget.distanceLabel,
-      ?widget.priceLabel,
-      ?durationLabel,
-    ];
-    final actionContext = <String, Object?>{
-      'title': _enrichment?.place.displayName ?? widget.title,
-      'query': widget.query,
-      'description': widget.description.isEmpty ? null : widget.description,
-      'category': widget.category ?? widget.badge,
-      'durationMinutes': widget.durationMinutes,
-      'distanceLabel': widget.distanceLabel,
-      'priceLabel': widget.priceLabel,
-      'placeQuery': hasPlaceQuery ? placeQuery : null,
-      if (!hasPlaceQuery) 'imageUrl': widget.imageUrl,
-      if (_enrichment != null) 'place': _enrichment!.place.toJson(),
-    }..removeWhere((_, value) => value == null);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => widget.onAction(widget.actionName, actionContext),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(15),
-          decoration: bayHopCardDecoration(),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _ExplorerOptionVisual(
-                imageUrl: imageUrl,
-                imageAltText: widget.imageAltText,
-                fallbackImageUrl: hasPlaceQuery
-                    ? null
-                    : _fallbackImageUrlFor([
-                        widget.title,
-                        widget.subtitle,
-                        widget.description,
-                        widget.badge,
-                        widget.category,
-                      ]),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: BayHopText.body(
-                              size: 15,
-                              weight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        if (widget.badge != null) ...[
-                          const SizedBox(width: 8),
-                          BayHopChip(label: widget.badge!),
-                        ],
-                      ],
-                    ),
-                    if (widget.subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        widget.subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: BayHopText.body(
-                          size: 12.5,
-                          color: BayHopColors.muted,
-                          height: 1.25,
-                        ),
-                      ),
-                    ],
-                    if (widget.description.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        widget.description,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: BayHopText.body(
-                          size: 12.5,
-                          color: BayHopColors.ink2,
-                          height: 1.3,
-                        ),
-                      ),
-                    ],
-                    if (details.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final label in details) BayHopChip(label: label),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: BayHopColors.faint,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+    final pic = exImg(url, Icons.explore_rounded, 74, 74, imageAltText);
+    final bdg = badge == null ? null : BayHopChip(label: badge!);
+    final body = exCol([
+      exRowC([exE(exTxt(title, _T.bold15)), ?bdg], 8),
+      if (subtitle.isNotEmpty) exTxt(subtitle, _T.muted, 2),
+      if (description.isNotEmpty) exTxt(description, _T.ink2, 3),
+      if (det.isNotEmpty)
+        exWrap([for (final d in det) BayHopChip(label: d)], 6),
+    ], 5);
+    final chv = exIc(Icons.chevron_right_rounded, 24, _C.faint);
+    final row = exRow([exSq(74, pic), exE(body), chv], 11);
+    final card = bayHopCard(padding: const .all(15), child: row);
+    return exTap(card, () => onAction(actionName, ctx));
+  }, client: client);
 }
 
-class _OptionPlaceEnrichment {
-  const _OptionPlaceEnrichment({
-    required this.place,
-    this.photoUri,
-  });
-
-  final PlaceResult place;
-  final Uri? photoUri;
-}
-
-class _ExplorerOptionVisual extends StatelessWidget {
-  const _ExplorerOptionVisual({
-    required this.imageUrl,
-    required this.imageAltText,
-    required this.fallbackImageUrl,
-  });
-
-  final String? imageUrl;
-  final String? imageAltText;
-  final String? fallbackImageUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: SizedBox(
-        width: 74,
-        height: 74,
-        child: ExploreNetworkImage(
-          imageUrl: imageUrl,
-          fallbackImageUrl: fallbackImageUrl,
-          semanticLabel: imageAltText,
-          fallbackIcon: Icons.explore_rounded,
-          logicalWidth: 74,
-          logicalHeight: 74,
-        ),
-      ),
-    );
-  }
-}
-
-class _ExploreVisualFallback extends StatelessWidget {
-  const _ExploreVisualFallback({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(gradient: BayHopColors.aiGradient),
-      child: Center(
-        child: Icon(
-          icon,
-          color: Colors.white,
-          size: 26,
-        ),
-      ),
-    );
-  }
-}
-
-/// A guarded network image for explore cards: renders [imageUrl] when it
-/// passes the explore URL blocklist, falls back to [fallbackImageUrl], and
-/// finally to an icon placeholder. Shared by all photo-bearing explore cards.
 class ExploreNetworkImage extends StatelessWidget {
   const ExploreNetworkImage({
     required this.imageUrl,
-    required this.fallbackImageUrl,
     required this.fallbackIcon,
+    this.fallbackImageUrl,
     this.semanticLabel,
     this.logicalWidth,
     this.logicalHeight,
     super.key,
   });
-
   final String? imageUrl;
   final String? fallbackImageUrl;
   final IconData fallbackIcon;
   final String? semanticLabel;
-
-  /// The logical width of the box this image renders into, used to compute
-  /// a DPR-aware `cacheWidth`/`cacheHeight` so decoding doesn't happen at
-  /// full source resolution. Leave null when the box size isn't known.
   final double? logicalWidth;
-
-  /// The logical height of the box this image renders into. See
-  /// [logicalWidth].
   final double? logicalHeight;
-
+  static const _fbDec = BoxDecoration(gradient: _C.aiGradient);
   @override
   Widget build(BuildContext context) {
-    final primaryUrl = _usableImageUrl(imageUrl);
-    if (primaryUrl != null) {
-      return _networkImage(
-        context,
-        primaryUrl,
-        fallbackUrl: _usableImageUrl(fallbackImageUrl),
-      );
-    }
-
-    final fallbackUrl = _usableImageUrl(fallbackImageUrl);
-    if (fallbackUrl != null) {
-      return _networkImage(context, fallbackUrl);
-    }
-
-    return _ExploreVisualFallback(icon: fallbackIcon);
+    final (p, s) = (_ok(imageUrl), _ok(fallbackImageUrl));
+    if (p != null) return _img(context, p, s);
+    return s != null ? _img(context, s) : _fb();
   }
 
-  Widget _networkImage(
-    BuildContext context,
-    String url, {
-    String? fallbackUrl,
-  }) {
-    final (cacheWidth, cacheHeight) = _cacheDimensionsFor(context);
+  Widget _img(BuildContext ctx, String url, [String? alt]) {
+    final (w, h) = (logicalWidth, logicalHeight);
+    final d = w == null && h == null ? 1.0 : MediaQuery.devicePixelRatioOf(ctx);
+    final cw = w != null && (h == null || w >= h) ? (w * d).round() : null;
     return Image.network(
       url,
-      fit: BoxFit.cover,
+      fit: .cover,
       semanticLabel: semanticLabel,
-      cacheWidth: cacheWidth,
-      cacheHeight: cacheHeight,
-      errorBuilder: (_, _, _) {
-        if (fallbackUrl != null && fallbackUrl != url) {
-          return _networkImage(context, fallbackUrl);
-        }
-        return _ExploreVisualFallback(icon: fallbackIcon);
-      },
+      cacheWidth: cw,
+      cacheHeight: cw == null && h != null ? (h * d).round() : null,
+      errorBuilder: (_, _, _) =>
+          alt != null && alt != url ? _img(ctx, alt) : _fb(),
     );
   }
 
-  /// Only the larger dimension is set (the other is left null) so
-  /// [BoxFit.cover] can still scale the decoded image proportionally.
-  (int?, int?) _cacheDimensionsFor(BuildContext context) {
-    final width = logicalWidth;
-    final height = logicalHeight;
-    if (width == null && height == null) return (null, null);
-
-    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
-    if (width != null && (height == null || width >= height)) {
-      return ((width * devicePixelRatio).round(), null);
-    }
-    return (null, (height! * devicePixelRatio).round());
-  }
+  Widget _fb() => DecoratedBox(
+    decoration: _fbDec,
+    child: Center(child: exIc(fallbackIcon, 26, _w)),
+  );
+  static String? _ok(String? raw) =>
+      isUsableExploreImageUrl(raw?.trim()) ? raw!.trim() : null;
 }
 
 enum ExplorePlaceSearchLayout { list, carousel, mosaic }
@@ -525,7 +448,7 @@ class ExplorePlaceSearch extends StatefulWidget {
     required this.title,
     required this.onAction,
     this.query = '',
-    this.layout = ExplorePlaceSearchLayout.list,
+    this.layout = .list,
     this.includedType,
     this.latitude,
     this.longitude,
@@ -534,32 +457,21 @@ class ExplorePlaceSearch extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  factory ExplorePlaceSearch.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory ExplorePlaceSearch.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
+    final ly = j.nullableString(m['layout']);
     return ExplorePlaceSearch(
-      title: json_value.trimmedString(json['title'], 'Places'),
-      query: json_value.trimmedString(json['query']),
-      layout: _placeSearchLayout(json['layout']),
-      includedType: _nullableString(json['includedType']),
-      latitude: _nullableDouble(json['latitude']),
-      longitude: _nullableDouble(json['longitude']),
-      radiusMeters: _nullableDouble(json['radiusMeters']),
-      maxResultCount: json_value
-          .integer(json['maxResultCount'], fallback: 4)
-          .clamp(1, 8),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      title: j.string(m['title'], 'Places'),
+      query: j.string(m['query']),
+      layout: ly == 'carousel' ? .carousel : (ly == 'mosaic' ? .mosaic : .list),
+      includedType: j.nullableString(m['includedType']),
+      latitude: j.nullableDouble(m['latitude']),
+      longitude: j.nullableDouble(m['longitude']),
+      radiusMeters: j.nullableDouble(m['radiusMeters']),
+      maxResultCount: j.integer(m['maxResultCount'], fallback: 4).clamp(1, 8),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
   final String title;
   final String query;
   final ExplorePlaceSearchLayout layout;
@@ -570,1157 +482,350 @@ class ExplorePlaceSearch extends StatefulWidget {
   final int maxResultCount;
   final GooglePlacesClient? client;
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
   State<ExplorePlaceSearch> createState() => _ExplorePlaceSearchState();
 }
 
 class _ExplorePlaceSearchState extends State<ExplorePlaceSearch>
     with PlacesClientResolver<ExplorePlaceSearch> {
-  MapPlaceOverlayController? _placeOverlayController;
-  List<PlaceResult> _results = const [];
-  Object? _error;
-  bool _loading = true;
-
+  static final Widget _tScrim = exScrim(const [0.08, 0.18, 0.76]);
+  MapPlaceOverlayController? _overlay;
+  (List<PlaceResult>, Object?, bool) _s = (const [], null, true);
+  int _loadToken = 0;
   @override
-  GooglePlacesClient? get widgetPlacesClient => widget.client;
-
+  _PC? get widgetPlacesClient => widget.client;
   @override
-  void onPlacesClientReady() => unawaited(_load());
-
+  void onPlacesClientReady() => unawaited(_load(notify: false));
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final nextController = MapPlaceOverlayScope.maybeOf(context);
-    if (nextController == _placeOverlayController) return;
-
-    _placeOverlayController = nextController;
-    if (!_loading && _error == null) {
-      _publishSearchMarkers(_results);
-    }
+    final next = MapPlaceOverlayScope.maybeOf(context);
+    if (next == _overlay) return;
+    _overlay = next;
+    if (!_s.$3 && _s.$2 == null) _publish(_s.$1);
   }
 
   @override
-  void didUpdateWidget(covariant ExplorePlaceSearch oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_searchKey(oldWidget) != _searchKey(widget)) {
-      unawaited(_load());
-    }
+  void didUpdateWidget(covariant ExplorePlaceSearch old) {
+    super.didUpdateWidget(old);
+    if (_searchKey(old) != _searchKey(widget)) unawaited(_load());
   }
 
-  Future<void> _load() async {
-    final key = _searchKey(widget);
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-
+  Future<void> _load({bool notify = true}) async {
+    final (tok, st) = (++_loadToken, (_s.$1, null, true));
+    notify ? setState(() => _s = st) : _s = st;
     try {
-      final results = _dedupePlaceResults(await _search());
-      if (!mounted || _searchKey(widget) != key) return;
-      setState(() {
-        _results = results;
-        _loading = false;
-      });
-      _publishSearchMarkers(results);
-    } on Object catch (error) {
-      if (!mounted || _searchKey(widget) != key) return;
-      setState(() {
-        _error = error;
-        _results = const [];
-        _loading = false;
-      });
-      _placeOverlayController?.clearSearchResults();
+      final res = _dedupePlaces(await _search());
+      if (!mounted || tok != _loadToken) return;
+      setState(() => _s = (res, null, false));
+      _publish(res);
+    } on Object catch (err) {
+      if (!mounted || tok != _loadToken) return;
+      setState(() => _s = (const [], err, false));
+      _overlay?.clearSearchResults();
     }
   }
 
-  void _publishSearchMarkers(List<PlaceResult> results) {
-    _placeOverlayController?.showSearchResults(
-      MapPlaceMarker.searchResultsFromPlaces(results),
-    );
-  }
-
+  void _publish(List<PlaceResult> r) =>
+      _overlay?.showSearchResults(MapPlaceMarker.searchResultsFromPlaces(r));
   Future<List<PlaceResult>> _search() {
-    final hasPoint = widget.latitude != null && widget.longitude != null;
-    final radius = widget.radiusMeters ?? 1600;
-
-    if (widget.query.trim().isNotEmpty) {
+    final w = widget;
+    final (la, ln, r) = (w.latitude, w.longitude, w.radiusMeters ?? 1600);
+    final pt = la != null && ln != null;
+    if (w.query.trim().isNotEmpty) {
+      final b = !pt
+          ? null
+          : PlaceSearchCircle(latitude: la, longitude: ln, radiusMeters: r);
       return placesClient.searchText(
-        query: widget.query,
-        maxResultCount: widget.maxResultCount,
-        includedType: widget.includedType,
-        locationBias: hasPoint
-            ? PlaceSearchCircle(
-                latitude: widget.latitude!,
-                longitude: widget.longitude!,
-                radiusMeters: radius,
-              )
-            : null,
+        query: w.query,
+        maxResultCount: w.maxResultCount,
+        includedType: w.includedType,
+        locationBias: b,
       );
     }
-
-    if (hasPoint) {
-      return placesClient.searchNearby(
-        latitude: widget.latitude!,
-        longitude: widget.longitude!,
-        radiusMeters: radius,
-        maxResultCount: widget.maxResultCount,
-        rankPreference: NearbyRankPreference.distance,
-        includedTypes: [
-          ?widget.includedType,
-        ],
-      );
-    }
-
-    throw const PlacesException('A place query or location is required');
+    const err = 'A place query or location is required';
+    if (!pt) throw const PlacesException(err);
+    return placesClient.searchNearby(
+      latitude: la,
+      longitude: ln,
+      radiusMeters: r,
+      maxResultCount: w.maxResultCount,
+      rankPreference: .distance,
+      includedTypes: [?w.includedType],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(15),
-      decoration: bayHopCardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.place_rounded,
-                size: 18,
-                color: BayHopColors.aiBlue,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.title,
-                  style: BayHopText.body(size: 15, weight: FontWeight.w800),
-                ),
-              ),
-              Text(
-                'Google',
-                style: BayHopText.body(
-                  size: 11,
-                  weight: FontWeight.w700,
-                  color: BayHopColors.muted,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (_loading)
-            const _PlacesLoadingRows()
-          else if (_error != null)
-            ExploreNoteCard(
-              text: _error.toString(),
-              tone: ExploreNoteTone.warning,
-            )
-          else if (_results.isEmpty)
-            const ExploreNoteCard(text: 'No places found for this search.')
-          else
-            _PlaceResultsView(
-              layout: widget.layout,
-              results: _results,
-              distanceLabelFor: _distanceLabelFor,
-              photoUriFor: _photoUriFor,
-              onExplore: (result) => widget.onAction(
-                'explore_place',
-                result.toJson(),
-              ),
-              onAdd: (result) => widget.onAction(
-                'add_itinerary_stop',
-                result.toJson(),
-              ),
-            ),
-          Text(
-            'Places data from Google. Results are shown as cards and '
-            'eligible map markers.',
-            style: BayHopText.body(size: 10.5, color: BayHopColors.faint),
-          ),
-        ],
-      ),
-    );
+    const sk = BayHopSkeletonBar(width: .infinity, height: 54, radius: 12);
+    final (res, err, loading) = _s;
+    final t = exE(Text(widget.title, style: _T.bold15));
+    final g = Text('Google', style: _T.faint);
+    final hd = exRowC([exIc(Icons.place_rounded, 18, _C.aiBlue), t, g], 8);
+    final body = loading
+        ? exCol(const [sk, sk], 8)
+        : err != null
+        ? ExploreNoteCard(text: '$err', tone: .warning)
+        : res.isEmpty
+        ? const ExploreNoteCard(text: 'No places found for this search.')
+        : _buildResults(res);
+    const attr = '''
+Places data from Google. Results are shown as cards and eligible map markers.''';
+    final col = exCol([hd, body, Text(attr, style: exSt(10.5, _C.faint))], 10);
+    return bayHopCard(padding: const .all(15), child: col);
   }
 
-  String? _distanceLabelFor(PlaceResult place) {
-    final origin = _origin;
-    if (origin == null || place.latitude == null || place.longitude == null) {
-      return null;
-    }
-
-    final destination = LocationCoordinate(
-      latitude: place.latitude!,
-      longitude: place.longitude!,
-    );
-    return '${formatDistanceMeters(origin.distanceTo(destination))} away';
-  }
-
-  Uri? _photoUriFor(PlaceResult place) {
-    final photo = place.primaryPhoto;
-    if (photo == null) return null;
-
-    return placesClient.photoMediaUri(
-      photo,
-      maxWidthPx: 160,
-      maxHeightPx: 160,
-    );
-  }
-
-  LocationCoordinate? get _origin {
-    if (widget.latitude == null || widget.longitude == null) return null;
-
-    return LocationCoordinate(
-      latitude: widget.latitude!,
-      longitude: widget.longitude!,
-    );
-  }
-}
-
-class _PlaceResultsView extends StatelessWidget {
-  const _PlaceResultsView({
-    required this.layout,
-    required this.results,
-    required this.distanceLabelFor,
-    required this.photoUriFor,
-    required this.onExplore,
-    required this.onAdd,
-  });
-
-  final ExplorePlaceSearchLayout layout;
-  final List<PlaceResult> results;
-  final String? Function(PlaceResult result) distanceLabelFor;
-  final Uri? Function(PlaceResult result) photoUriFor;
-  final ValueChanged<PlaceResult> onExplore;
-  final ValueChanged<PlaceResult> onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (layout) {
-      ExplorePlaceSearchLayout.carousel => SizedBox(
-        height: 224,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: results.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 10),
-          itemBuilder: (context, index) {
-            return SizedBox(
-              width: BayHopResponsive.carouselCardWidthFor(context),
-              child: _cardFor(results[index], compact: true),
-            );
-          },
-        ),
-      ),
-      ExplorePlaceSearchLayout.mosaic => LayoutBuilder(
-        builder: (context, constraints) {
-          return _PlaceResultsMosaic(
-            results: results,
-            maxWidth: constraints.maxWidth,
-            distanceLabelFor: distanceLabelFor,
-            photoUriFor: photoUriFor,
-            onExplore: onExplore,
-            onAdd: onAdd,
-          );
+  Widget _buildResults(List<PlaceResult> res) {
+    final ly = widget.layout;
+    if (ly == .list) return exCol([for (final p in res) _card(p)], 8);
+    if (ly == .carousel) {
+      final lv = ListView.separated(
+        scrollDirection: .horizontal,
+        itemCount: res.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (c, i) {
+          final w = BayHopResponsive.carouselCardWidthFor(c);
+          return SizedBox(width: w, child: _card(res[i], compact: true));
         },
-      ),
-      ExplorePlaceSearchLayout.list => Column(
-        children: [
-          for (final result in results)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _cardFor(result),
-            ),
-        ],
-      ),
-    };
-  }
-
-  Widget _cardFor(PlaceResult result, {bool compact = false}) {
-    return _PlaceResultCard(
-      place: result,
-      compact: compact,
-      distanceLabel: distanceLabelFor(result),
-      photoUri: photoUriFor(result),
-      onExplore: () => onExplore(result),
-      onAdd: () => onAdd(result),
+      );
+      return SizedBox(height: 224, child: lv);
+    }
+    final n = res.length;
+    return LayoutBuilder(
+      builder: (_, c) => exCol([
+        if ((c.maxWidth.isFinite ? c.maxWidth : 320.0) < 380)
+          for (var i = 0; i < n; i++)
+            _tile(res[i], i == 0 ? 0 : 1, ar: i == 0 ? 1.35 : 1.55)
+        else
+          for (var s = 0; s < n; s += 5)
+            _bento(res.sublist(s, (s + 5).clamp(0, n))),
+      ], 8),
     );
   }
-}
 
-class _PlaceResultsMosaic extends StatelessWidget {
-  const _PlaceResultsMosaic({
-    required this.results,
-    required this.maxWidth,
-    required this.distanceLabelFor,
-    required this.photoUriFor,
-    required this.onExplore,
-    required this.onAdd,
-  });
-
-  final List<PlaceResult> results;
-  final double maxWidth;
-  final String? Function(PlaceResult result) distanceLabelFor;
-  final Uri? Function(PlaceResult result) photoUriFor;
-  final ValueChanged<PlaceResult> onExplore;
-  final ValueChanged<PlaceResult> onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = maxWidth.isFinite ? maxWidth : 320.0;
-    if (width < 380) return _stackedLayout();
-
-    final groups = <List<PlaceResult>>[];
-    for (var start = 0; start < results.length; start += 5) {
-      final end = start + 5 > results.length ? results.length : start + 5;
-      groups.add(results.sublist(start, end));
+  Widget _bento(List<PlaceResult> g) {
+    final (n, gl) = (g.length.clamp(1, 5) - 1, g.length);
+    final sp = _bentoSpec[n].split(';');
+    final sl = [for (final s in sp) s.split(',').map(double.parse).toList()];
+    double e(double a) => a <= 0 ? 0 : 4;
+    Widget item(int i, double mw, double mh) {
+      final [x, y, w, h] = sl[i];
+      final d = i == 0 ? 0 : (gl >= 5 || gl == 4 && i >= 2 ? 2 : 1);
+      final (r, b) = (.99 - x - w, .99 - y - h);
+      final p = EdgeInsets.fromLTRB(e(x), e(y), e(r), e(b));
+      final rc = Rect.fromLTWH(x * mw, y * mh, w * mw, h * mh);
+      return Positioned.fromRect(rect: rc, child: exPadE(p, _tile(g[i], d)));
     }
 
-    return Column(
-      children: [
-        for (var index = 0; index < groups.length; index++)
-          Padding(
-            padding: EdgeInsets.only(
-              bottom: index == groups.length - 1 ? 0 : 8,
-            ),
-            child: _PlaceResultsBentoGroup(
-              results: groups[index],
-              distanceLabelFor: distanceLabelFor,
-              photoUriFor: photoUriFor,
-              onExplore: onExplore,
-              onAdd: onAdd,
-            ),
-          ),
-      ],
+    Widget sb(BuildContext _, BoxConstraints c) => Stack(
+      children: [for (var i = 0; i < gl; i++) item(i, c.maxWidth, c.maxHeight)],
     );
+    final ar = const [1.6, 2.05, 1.6, 1.45, 1.55][n];
+    final lb = LayoutBuilder(builder: sb);
+    return AspectRatio(aspectRatio: ar, child: lb);
   }
 
-  Widget _stackedLayout() {
-    return Column(
-      children: [
-        for (var index = 0; index < results.length; index++)
-          Padding(
-            padding: EdgeInsets.only(
-              bottom: index == results.length - 1 ? 0 : 8,
-            ),
-            child: _PlaceResultMosaicCard(
-              place: results[index],
-              distanceLabel: distanceLabelFor(results[index]),
-              photoUri: photoUriFor(results[index]),
-              aspectRatio: index == 0 ? 1.35 : 1.55,
-              density: index == 0
-                  ? _MosaicTileDensity.featured
-                  : _MosaicTileDensity.regular,
-              onExplore: () => onExplore(results[index]),
-              onAdd: () => onAdd(results[index]),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _PlaceResultsBentoGroup extends StatelessWidget {
-  const _PlaceResultsBentoGroup({
-    required this.results,
-    required this.distanceLabelFor,
-    required this.photoUriFor,
-    required this.onExplore,
-    required this.onAdd,
-  });
-
-  final List<PlaceResult> results;
-  final String? Function(PlaceResult result) distanceLabelFor;
-  final Uri? Function(PlaceResult result) photoUriFor;
-  final ValueChanged<PlaceResult> onExplore;
-  final ValueChanged<PlaceResult> onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final slots = _bentoSlotsFor(results.length);
-    return AspectRatio(
-      aspectRatio: _placeMosaicAspectRatio(results.length),
-      child: _BentoStack(
+  Widget _addBtn(PlaceResult p, {bool ov = false}) => ItineraryAddButton(
+    actionContext: p.toJson(),
+    onAdd: () => _act('add_itinerary_stop', p),
+    overlayStyle: ov,
+  );
+  List<String> _labels(PlaceResult p) => [?_dist(p), ...p.metadata, ...p.tags];
+  Widget _tile(PlaceResult p, int d, {double? ar}) {
+    final ph = _photo(placesClient, p);
+    final attr = p.primaryPhoto?.attributionLabel;
+    Widget inner(BuildContext _, BoxConstraints c) {
+      final (w, h) = (c.maxWidth, c.maxHeight);
+      final cmp = d == 2 || w < 158 || h < 140;
+      final (vis, ins) = (_labels(p).take(3 - d).toList(), cmp ? 8.0 : 10.0);
+      final showL = vis.isNotEmpty && w >= 130 && h >= (cmp ? 132 : 158);
+      final mw = w - ins * 2;
+      final pills = [
+        for (final l in vis) exWpill(l, 10.5, p: exHv(8, 5), b: _w22, mw: mw),
+      ];
+      final nSt = exSt([16.5, 14.0, 12.5][d], _w, .w900, 1.08);
+      final aSt = exSt(11.5, const Color(0xD6FFFFFF));
+      final addr = p.formattedAddress;
+      final foot = Column(
+        mainAxisAlignment: .end,
+        crossAxisAlignment: .start,
+        spacing: 4,
         children: [
-          for (var index = 0; index < results.length; index++)
-            _BentoStackItem(
-              slot: slots[index],
-              child: _PlaceResultMosaicCard(
-                place: results[index],
-                distanceLabel: distanceLabelFor(results[index]),
-                photoUri: photoUriFor(results[index]),
-                density: _mosaicTileDensity(index, results.length),
-                onExplore: () => onExplore(results[index]),
-                onAdd: () => onAdd(results[index]),
-              ),
-            ),
+          exTxt(p.displayName, nSt, d == 0 && h >= 190 ? 2 : 1),
+          if (!cmp && addr != null && h >= 170) exTxt(addr, aSt),
+          if (showL) exWrap(pills, 5),
         ],
-      ),
-    );
+      );
+      const apBg = Color(0x75000000);
+      final ap = exWpill('Photo: $attr', 8.5, p: exHv(7, 4), bg: apBg);
+      final u = ph?.toString();
+      final img = exImg(u, Icons.place_rounded, w, h, p.displayName);
+      final ok = ph != null && attr != null && w >= 170 && h >= 150;
+      final apP = ok ? Positioned(top: 8, left: 8, right: 50, child: ap) : null;
+      final addP = Positioned(top: 8, right: 8, child: _addBtn(p, ov: true));
+      final ftP = Positioned.fill(child: exPad(foot, ins));
+      return Stack(fit: .expand, children: [img, _tScrim, ?apP, addP, ftP]);
+    }
+
+    final box = exClip(LayoutBuilder(builder: inner));
+    final tile = exTap(box, () => _act('explore_place', p), 14);
+    return ar == null ? tile : AspectRatio(aspectRatio: ar, child: tile);
+  }
+
+  Widget _card(PlaceResult p, {bool compact = false}) {
+    final all = _labels(p);
+    final ls = compact ? all.take(4).toList() : all;
+    final ph = _photo(placesClient, p);
+    final attr = p.primaryPhoto?.attributionLabel;
+    final tTx = exTxt('Photo: $attr', exSt(8.5, _w, .w700));
+    final tag = exBox(tTx, const Color(0x8F000000), 0, p: exHv(4, 2));
+    final img = exImg(ph?.toString(), Icons.place_rounded, 82, 82);
+    final hasA = ph != null && attr != null;
+    final att = hasA ? Align(alignment: .bottomLeft, child: tag) : null;
+    final stack = Stack(fit: .expand, children: [img, ?att]);
+    final text = exCol([
+      exTxt(p.displayName, _T.bold),
+      if (p.formattedAddress case final a?) exTxt(a, _T.muted, compact ? 1 : 2),
+    ], 2);
+    final pt = exPadE(exHv(0, 2), text);
+    final tap = exTap(pt, () => _act('explore_place', p), 10);
+    final body = exCol([
+      exRow([exSq(82, stack, 12), exE(tap), _addBtn(p)], 10),
+      if (ls.isNotEmpty) exWrap([for (final l in ls) BayHopChip(label: l)], 6),
+    ], 8);
+    return exBox(body, _cardBg, 14, p: const .all(12), b: _C.hairline);
+  }
+
+  void _act(String n, PlaceResult p) => widget.onAction(n, p.toJson());
+  String? _dist(PlaceResult p) {
+    final (a, b) = (widget.latitude, widget.longitude);
+    final (c, d) = (p.latitude, p.longitude);
+    if (a == null || b == null || c == null || d == null) return null;
+    final p1 = LocationCoordinate(latitude: a, longitude: b);
+    final p2 = LocationCoordinate(latitude: c, longitude: d);
+    return '${formatDistanceMeters(p1.distanceTo(p2))} away';
   }
 }
 
-class _PlaceResultMosaicCard extends StatelessWidget {
-  const _PlaceResultMosaicCard({
-    required this.place,
-    required this.onExplore,
-    required this.onAdd,
-    this.distanceLabel,
-    this.photoUri,
-    this.aspectRatio,
-    this.density = _MosaicTileDensity.regular,
-  });
-
-  final PlaceResult place;
-  final VoidCallback onExplore;
-  final VoidCallback onAdd;
-  final String? distanceLabel;
-  final Uri? photoUri;
-  final double? aspectRatio;
-  final _MosaicTileDensity density;
-
-  @override
-  Widget build(BuildContext context) {
-    final card = place.toCardData();
-    final labels = [
-      ?distanceLabel,
-      ...card.metadata,
-      ...card.tags,
-    ];
-    final tile = Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onExplore,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final isCompact =
-                  density == _MosaicTileDensity.compact ||
-                  constraints.maxWidth < 158 ||
-                  constraints.maxHeight < 140;
-              final visibleLabels = labels.take(switch (density) {
-                _MosaicTileDensity.featured => 3,
-                _MosaicTileDensity.regular => 2,
-                _MosaicTileDensity.compact => 1,
-              }).toList();
-              final showLabels =
-                  visibleLabels.isNotEmpty &&
-                  constraints.maxWidth >= 130 &&
-                  constraints.maxHeight >= (isCompact ? 132 : 158);
-              final showSubtitle =
-                  !isCompact &&
-                  card.subtitle != null &&
-                  constraints.maxHeight >= 170;
-              final titleSize = switch (density) {
-                _MosaicTileDensity.featured => 16.5,
-                _MosaicTileDensity.regular => 14.0,
-                _MosaicTileDensity.compact => 12.5,
-              };
-              final titleLines =
-                  density == _MosaicTileDensity.featured &&
-                      constraints.maxHeight >= 190
-                  ? 2
-                  : 1;
-              final inset = isCompact ? 8.0 : 10.0;
-              final chipMaxWidth = constraints.maxWidth - inset * 2;
-
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  ExploreNetworkImage(
-                    imageUrl: photoUri?.toString(),
-                    fallbackImageUrl: null,
-                    semanticLabel: card.title,
-                    fallbackIcon: Icons.place_rounded,
-                    logicalWidth: constraints.maxWidth,
-                    logicalHeight: constraints.maxHeight,
-                  ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.08),
-                          Colors.black.withValues(alpha: 0.18),
-                          Colors.black.withValues(alpha: 0.76),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (photoUri != null &&
-                      card.photoAttributionLabel != null &&
-                      constraints.maxWidth >= 170 &&
-                      constraints.maxHeight >= 150)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      right: 50,
-                      child: _PhotoAttributionPill(
-                        label: card.photoAttributionLabel!,
-                      ),
-                    ),
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: _ItineraryAddButton(
-                      actionContext: place.toJson(),
-                      onAdd: onAdd,
-                      tooltip: 'Add to itinerary',
-                      overlayStyle: true,
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: Padding(
-                      padding: EdgeInsets.all(inset),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            card.title,
-                            maxLines: titleLines,
-                            overflow: TextOverflow.ellipsis,
-                            style: BayHopText.body(
-                              size: titleSize,
-                              color: Colors.white,
-                              weight: FontWeight.w900,
-                              height: 1.08,
-                            ),
-                          ),
-                          if (showSubtitle) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              card.subtitle!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: BayHopText.body(
-                                size: 11.5,
-                                color: Colors.white.withValues(alpha: 0.84),
-                                height: 1.16,
-                              ),
-                            ),
-                          ],
-                          if (showLabels) ...[
-                            const SizedBox(height: 7),
-                            Wrap(
-                              spacing: 5,
-                              runSpacing: 5,
-                              children: [
-                                for (final label in visibleLabels)
-                                  _OverlayMetadataChip(
-                                    label: label,
-                                    maxWidth: chipMaxWidth,
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-
-    if (aspectRatio == null) return tile;
-    return AspectRatio(aspectRatio: aspectRatio!, child: tile);
-  }
-}
-
-class _OverlayMetadataChip extends StatelessWidget {
-  const _OverlayMetadataChip({
-    required this.label,
-    required this.maxWidth,
-  });
-
-  final String label;
-  final double maxWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.22),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: BayHopText.body(
-            size: 10.5,
-            color: Colors.white,
-            weight: FontWeight.w800,
-            height: 1,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PhotoAttributionPill extends StatelessWidget {
-  const _PhotoAttributionPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.46),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        'Photo: $label',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: BayHopText.body(
-          size: 8.5,
-          color: Colors.white,
-          weight: FontWeight.w700,
-          height: 1,
-        ),
-      ),
-    );
-  }
-}
-
-class _PlaceResultCard extends StatelessWidget {
-  const _PlaceResultCard({
-    required this.place,
-    required this.onExplore,
-    required this.onAdd,
-    this.distanceLabel,
-    this.photoUri,
-    this.compact = false,
-  });
-
-  final PlaceResult place;
-  final VoidCallback onExplore;
-  final VoidCallback onAdd;
-  final String? distanceLabel;
-  final Uri? photoUri;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final card = place.toCardData();
-    final allLabels = [
-      ?distanceLabel,
-      ...card.metadata,
-      ...card.tags,
-    ];
-    final labels = compact ? allLabels.take(4).toList() : allLabels;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF76808A).withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BayHopColors.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _PlacePhotoThumbnail(
-                uri: photoUri,
-                attributionLabel: card.photoAttributionLabel,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: onExplore,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          card.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: BayHopText.body(weight: FontWeight.w800),
-                        ),
-                        if (card.subtitle != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            card.subtitle!,
-                            maxLines: compact ? 1 : 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: BayHopText.body(
-                              size: 12,
-                              color: BayHopColors.muted,
-                              height: 1.25,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              _ItineraryAddButton(
-                actionContext: place.toJson(),
-                onAdd: onAdd,
-                tooltip: 'Add to itinerary',
-              ),
-            ],
-          ),
-          if (labels.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final label in labels) BayHopChip(label: label),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _PlacePhotoThumbnail extends StatelessWidget {
-  const _PlacePhotoThumbnail({
-    required this.uri,
-    required this.attributionLabel,
-  });
-
-  final Uri? uri;
-  final String? attributionLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final photoUri = uri;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: SizedBox(
-        width: 82,
-        height: 82,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (photoUri == null)
-              const _ExploreVisualFallback(icon: Icons.place_rounded)
-            else
-              Image.network(
-                photoUri.toString(),
-                fit: BoxFit.cover,
-                cacheWidth: (82 * MediaQuery.devicePixelRatioOf(context))
-                    .round(),
-                errorBuilder: (_, _, _) {
-                  return const _ExploreVisualFallback(
-                    icon: Icons.place_rounded,
-                  );
-                },
-              ),
-            if (photoUri != null && attributionLabel != null)
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.56),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
-                    ),
-                    child: Text(
-                      'Photo: $attributionLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: BayHopText.body(
-                        size: 8.5,
-                        color: Colors.white,
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+const _bentoSpec = [
+  '0,0,1,1',
+  '0,0,.58,1;.58,0,.42,1',
+  '0,0,.58,1;.58,0,.42,.5;.58,.5,.42,.5',
+  '0,0,.58,.64;.58,0,.42,.64;0,.64,.34,.36;.34,.64,.66,.36',
+  '0,0,.5,1;.5,0,.25,.5;.75,0,.25,.5;.5,.5,.25,.5;.75,.5,.25,.5',
+];
 
 enum ExploreNoteTone { neutral, warning }
 
 class ExploreNoteCard extends StatelessWidget {
-  const ExploreNoteCard({
-    required this.text,
-    this.tone = ExploreNoteTone.neutral,
-    super.key,
-  });
-
-  factory ExploreNoteCard.fromJson(JsonMap json) {
-    return ExploreNoteCard(
-      text: json_value.trimmedString(json['text']),
-      tone: json_value.trimmedString(json['tone']) == 'warning'
-          ? ExploreNoteTone.warning
-          : ExploreNoteTone.neutral,
-    );
-  }
-
+  const ExploreNoteCard({required this.text, this.tone = .neutral, super.key});
   final String text;
   final ExploreNoteTone tone;
-
   @override
-  Widget build(BuildContext context) {
-    final warning = tone == ExploreNoteTone.warning;
-    final color = warning ? BayHopColors.warn : BayHopColors.aiBlue;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.22)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            warning ? Icons.warning_amber_rounded : Icons.info_outline_rounded,
-            color: color,
-            size: 18,
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              text,
-              style: BayHopText.body(
-                size: 12.5,
-                color: warning ? BayHopColors.warnText : BayHopColors.ink2,
-                height: 1.35,
-                weight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      bayHopNoteBanner(text, warning: tone == .warning);
 }
 
-class _PlacesLoadingRows extends StatelessWidget {
-  const _PlacesLoadingRows();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Column(
-      children: [
-        BayHopSkeletonBar(width: double.infinity, height: 54, radius: 12),
-        SizedBox(height: 8),
-        BayHopSkeletonBar(width: double.infinity, height: 54, radius: 12),
-      ],
-    );
-  }
-}
-
-String _searchKey(ExplorePlaceSearch widget) {
-  return [
-    widget.title,
-    widget.query,
-    widget.layout.name,
-    widget.includedType,
-    widget.latitude,
-    widget.longitude,
-    widget.radiusMeters,
-    widget.maxResultCount,
-  ].join('|');
-}
-
-List<PlaceResult> _dedupePlaceResults(Iterable<PlaceResult> results) {
-  return _dedupeByKeys(results, _placeResultKeys);
-}
-
-List<T> _dedupeByKeys<T>(
-  Iterable<T> items,
-  Iterable<String> Function(T item) keysFor,
-) {
-  final seen = <String>{};
-  final unique = <T>[];
-
-  for (final item in items) {
-    final keys = keysFor(item).toList(growable: false);
-    if (keys.isNotEmpty && keys.any(seen.contains)) continue;
-
-    unique.add(item);
-    seen.addAll(keys);
+String _searchKey(ExplorePlaceSearch w) =>
+    '${w.title}|${w.query}|${w.layout.name}|${w.includedType}|'
+    '${w.latitude}|${w.longitude}|${w.radiusMeters}|${w.maxResultCount}';
+List<PlaceResult> _dedupePlaces(Iterable<PlaceResult> results) {
+  final (seen, out) = (<String>{}, <PlaceResult>[]);
+  String? norm(String? s) {
+    final v = s?.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return (v == null || v.isEmpty) ? null : v;
   }
 
-  return unique;
-}
-
-Iterable<String> _placeResultKeys(PlaceResult place) sync* {
-  final id = _normalizeDedupeText(place.id);
-  if (id != null) yield 'place:$id';
-
-  yield* _titleAddressKeys(
-    title: place.displayName,
-    address: place.formattedAddress,
-    prefix: 'place-text',
-  );
-}
-
-Iterable<String> _titleAddressKeys({
-  required String? title,
-  required String? address,
-  required String prefix,
-}) sync* {
-  final normalizedTitle = _normalizeDedupeText(title);
-  if (normalizedTitle == null) return;
-
-  final normalizedAddress = _normalizeDedupeText(address);
-  if (normalizedAddress == null) {
-    yield '$prefix:$normalizedTitle';
-    return;
+  for (final p in results) {
+    final (id, t) = (norm(p.id), norm(p.displayName));
+    final a = norm(p.formattedAddress);
+    final ks = [if (id != null) 'id:$id', if (t != null) 'txt:$t|${a ?? ''}'];
+    if (ks.isNotEmpty && ks.any(seen.contains)) continue;
+    out.add(p);
+    seen.addAll(ks);
   }
-
-  yield '$prefix:$normalizedTitle|$normalizedAddress';
+  return out;
 }
 
-String? _normalizeDedupeText(String? value) {
-  final normalized = value?.trim().toLowerCase().replaceAll(
-    RegExp(r'\s+'),
-    ' ',
-  );
-  if (normalized == null || normalized.isEmpty) return null;
-  return normalized;
-}
-
-String? _fallbackImageUrlFor(Iterable<String?> cues) {
-  return fallbackExploreImageUrlFor(cues);
-}
-
-String? _usableImageUrl(String? value) {
-  final text = _nullableString(value);
-  if (!isUsableExploreImageUrl(text)) return null;
-  return text;
-}
-
-String? _nullableString(Object? value) {
-  final text = json_value.trimmedString(value);
-  return text.isEmpty ? null : text;
-}
-
-double? _nullableDouble(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
-ExplorePlaceSearchLayout _placeSearchLayout(Object? value) {
-  return switch (_nullableString(value)) {
-    'carousel' => ExplorePlaceSearchLayout.carousel,
-    'mosaic' => ExplorePlaceSearchLayout.mosaic,
-    _ => ExplorePlaceSearchLayout.list,
-  };
-}
-
-/// Wraps a horizontally-scrolling chip strip [child] with soft edge fades on
-/// phone-width screens, hinting that the row scrolls instead of looking like a
-/// crowded, clipped single row. The fades are [IgnorePointer]s, so they never
-/// intercept a chip tap or block an edge drag; they also disappear entirely on
-/// wider (tablet/desktop) layouts where the chips already fit.
 class BayHopEdgeFadeChipStrip extends StatelessWidget {
   const BayHopEdgeFadeChipStrip({
     required this.child,
-    this.fadeColor = BayHopColors.bgTop,
+    this.fadeColor = _C.bgTop,
     this.fadeWidth = 22,
     super.key,
   });
-
   final Widget child;
   final Color fadeColor;
   final double fadeWidth;
-
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.sizeOf(context).width > BayHopResponsive.phoneMax) {
-      return child;
+    final w = MediaQuery.sizeOf(context).width;
+    if (w > BayHopResponsive.phoneMax) return child;
+    final cs = [fadeColor, fadeColor.withValues(alpha: 0)];
+    Widget f(Alignment a, Alignment b) {
+      final g = LinearGradient(begin: a, end: b, colors: cs);
+      final d = DecoratedBox(decoration: BoxDecoration(gradient: g));
+      return SizedBox(width: fadeWidth, child: d);
     }
 
-    return Stack(
-      children: [
-        child,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _EdgeFade(
-                  width: fadeWidth,
-                  color: fadeColor,
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                ),
-                const Spacer(),
-                _EdgeFade(
-                  width: fadeWidth,
-                  color: fadeColor,
-                  begin: Alignment.centerRight,
-                  end: Alignment.centerLeft,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+    final l = f(.centerLeft, .centerRight);
+    final r = f(.centerRight, .centerLeft);
+    final ov = IgnorePointer(child: exRowS([l, const Spacer(), r]));
+    final p = Positioned.fill(child: ov);
+    return Stack(children: [child, p]);
   }
 }
 
-class _EdgeFade extends StatelessWidget {
-  const _EdgeFade({
-    required this.width,
-    required this.color,
-    required this.begin,
-    required this.end,
-  });
-
-  final double width;
-  final Color color;
-  final Alignment begin;
-  final Alignment end;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: width,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: begin,
-            end: end,
-            colors: [color, color.withValues(alpha: 0)],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The add-to-itinerary affordance on generated cards.
-///
-/// When an [ItineraryScope] is present and the place is already saved, the
-/// button flips to a filled purple check and disables, so the saved state is
-/// visible right where the user acted. Without a scope (cards pumped
-/// standalone in widget tests) it always renders the plain add button. Only
-/// implicit, finite animation is used — catalog cards must stay free of
-/// AnimationControllers so widget tests can render them without pending
-/// timers.
-class _ItineraryAddButton extends StatelessWidget {
-  const _ItineraryAddButton({
+class ItineraryAddButton extends StatelessWidget {
+  const ItineraryAddButton({
     required this.actionContext,
     required this.onAdd,
-    required this.tooltip,
+    this.tooltip = 'Add to itinerary',
     this.overlayStyle = false,
+    super.key,
   });
-
   final Map<String, Object?> actionContext;
   final VoidCallback onAdd;
   final String tooltip;
-
-  /// Compact translucent-white styling for buttons floating over photos.
   final bool overlayStyle;
-
+  static const _sq = Size.square(38);
+  static final ButtonStyle _ovSt = IconButton.styleFrom(
+    backgroundColor: const Color(0xE0FFFFFF),
+    foregroundColor: _C.ink,
+    fixedSize: _sq,
+    minimumSize: _sq,
+    padding: .zero,
+  );
+  static const _bDec = BoxDecoration(
+    color: _C.aiPurple,
+    shape: .circle,
+    boxShadow: [
+      BoxShadow(color: Color(0x2E5A4BE0), blurRadius: 8, offset: Offset(0, 2)),
+    ],
+  );
   @override
   Widget build(BuildContext context) {
-    final itinerary = ItineraryScope.maybeOf(context);
-    final isAdded = itinerary?.containsActionContext(actionContext) ?? false;
-
+    final sc = ItineraryScope.maybeOf(context);
+    final added = sc?.containsActionContext(actionContext) ?? false;
+    final sz = overlayStyle ? 38.0 : 40.0;
+    final ic = exIc(Icons.check_rounded, 21, _w);
+    final b = Container(width: sz, height: sz, decoration: _bDec, child: ic);
+    final box = SizedBox.square(dimension: 48, child: Center(child: b));
+    const k = ValueKey('added');
+    final ch = overlayStyle ? b : box;
+    final child = added
+        ? Tooltip(key: k, message: 'In itinerary', child: ch)
+        : IconButton.filledTonal(
+            key: const ValueKey('not-added'),
+            tooltip: tooltip,
+            onPressed: onAdd,
+            style: overlayStyle ? _ovSt : null,
+            icon: Icon(Icons.add_rounded, size: overlayStyle ? 21 : null),
+          );
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 180),
-      transitionBuilder: (child, animation) {
-        return ScaleTransition(scale: animation, child: child);
-      },
-      child: isAdded
-          ? _AddedCheckBadge(
-              key: const ValueKey('added'),
-              overlayStyle: overlayStyle,
-            )
-          : overlayStyle
-          ? IconButton.filledTonal(
-              key: const ValueKey('not-added'),
-              tooltip: tooltip,
-              onPressed: onAdd,
-              style: IconButton.styleFrom(
-                backgroundColor: Colors.white.withValues(alpha: 0.88),
-                foregroundColor: BayHopColors.ink,
-                fixedSize: const Size(38, 38),
-                minimumSize: const Size(38, 38),
-                padding: EdgeInsets.zero,
-              ),
-              icon: const Icon(Icons.add_rounded, size: 21),
-            )
-          : IconButton.filledTonal(
-              key: const ValueKey('not-added'),
-              tooltip: tooltip,
-              onPressed: onAdd,
-              icon: const Icon(Icons.add_rounded),
-            ),
-    );
-  }
-}
-
-class _AddedCheckBadge extends StatelessWidget {
-  const _AddedCheckBadge({required this.overlayStyle, super.key});
-
-  final bool overlayStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final badge = Container(
-      width: overlayStyle ? 38.0 : 40.0,
-      height: overlayStyle ? 38.0 : 40.0,
-      decoration: const BoxDecoration(
-        color: BayHopColors.aiPurple,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x2E5A4BE0),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
-      ),
-      child: const Icon(
-        Icons.check_rounded,
-        size: 21,
-        color: Colors.white,
-      ),
-    );
-
-    return Tooltip(
-      message: 'In itinerary',
-      child: overlayStyle
-          ? badge
-          : SizedBox.square(dimension: 48, child: Center(child: badge)),
+      transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+      child: child,
     );
   }
 }

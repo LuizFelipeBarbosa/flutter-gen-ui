@@ -1,5 +1,6 @@
 import 'package:bayhop/explore/explore_city.dart';
 import 'package:bayhop/explore/explore_sheet_content.dart';
+import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/explore/itinerary.dart';
 import 'package:bayhop/location/location.dart';
 import 'package:bayhop/shell/bayhop_mode.dart';
@@ -9,11 +10,12 @@ import 'package:bayhop/transit/transit_sheet_content.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// The one floating search pill over the map.
-///
-/// It serves whichever mode is active: hint text, suggestion dropdown, and
-/// submit target all follow [mode]. Trailing affordance is a spinner while
-/// generating, a clear button while there is text, and nothing otherwise.
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+const _aiBg = Color(0x22A855F7);
+BoxShadow _sh(int c, double b, double y) =>
+    .new(color: Color(c), blurRadius: b, offset: Offset(0, y));
+
 class ShellSearchBar extends StatefulWidget {
   const ShellSearchBar({
     required this.controller,
@@ -27,7 +29,6 @@ class ShellSearchBar extends StatefulWidget {
     this.onPickCity,
     super.key,
   });
-
   final TextEditingController controller;
   final BayHopMode mode;
   final bool isProcessing;
@@ -35,373 +36,149 @@ class ShellSearchBar extends StatefulWidget {
   final VoidCallback onRouteSavedItinerary;
   final UserLocationController locationController;
   final ItineraryController? itineraryController;
-
-  /// The selected explore city; drives the explore hint text.
   final ValueListenable<SelectedCity?>? cityListenable;
-
-  /// Opens the city picker from the explore suggestions dropdown.
   final VoidCallback? onPickCity;
-
   @override
-  State<ShellSearchBar> createState() => _ShellSearchBarState();
+  State<ShellSearchBar> createState() => _State();
 }
 
-class _ShellSearchBarState extends State<ShellSearchBar> {
-  final _focus = FocusNode();
-
+class _State extends State<ShellSearchBar> {
+  static const _sp = CircularProgressIndicator(strokeWidth: 2.2);
+  ShellSearchBar get _w => widget;
+  late final _focus = FocusNode()..addListener(_onChanged);
   @override
   void initState() {
     super.initState();
-    _focus.addListener(_onChanged);
-    widget.controller.addListener(_onChanged);
-    widget.cityListenable?.addListener(_onChanged);
+    _swap(null, _w.controller);
+    _swap(null, _w.cityListenable);
+  }
+
+  void _swap(Listenable? a, Listenable? b) {
+    if (a == b) return;
+    a?.removeListener(_onChanged);
+    b?.addListener(_onChanged);
   }
 
   @override
-  void didUpdateWidget(covariant ShellSearchBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onChanged);
-      widget.controller.addListener(_onChanged);
-    }
-    if (oldWidget.cityListenable != widget.cityListenable) {
-      oldWidget.cityListenable?.removeListener(_onChanged);
-      widget.cityListenable?.addListener(_onChanged);
-    }
+  void didUpdateWidget(covariant ShellSearchBar old) {
+    super.didUpdateWidget(old);
+    _swap(old.controller, _w.controller);
+    _swap(old.cityListenable, _w.cityListenable);
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onChanged);
-    widget.cityListenable?.removeListener(_onChanged);
-    _focus
-      ..removeListener(_onChanged)
-      ..dispose();
+    _swap(_w.controller, null);
+    _swap(_w.cityListenable, null);
+    _focus.dispose();
     super.dispose();
   }
 
   void _onChanged() => setState(() {});
-
-  void _pick(String query) {
+  void _run(VoidCallback f) {
     _focus.unfocus();
-    widget.onSend(query);
+    f();
   }
 
-  void _pickAction(TransitIdleAction action) {
-    _focus.unfocus();
-    if (action.actionKey == 'route_saved_itinerary') {
-      widget.onRouteSavedItinerary();
-      return;
-    }
-    widget.onSend(action.query);
-  }
-
+  void _pick(String q) => _run(() => _w.onSend(q));
   @override
   Widget build(BuildContext context) {
-    final city = widget.cityListenable?.value;
-    final hint = widget.mode == BayHopMode.transit
-        ? 'Where to?'
-        : city == null
-        ? 'Explore anywhere…'
-        : 'Explore ${city.name}…';
-
-    return TextFieldTapRegion(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          BayHopFrostedSurface(
-            borderRadius: const BorderRadius.all(Radius.circular(999)),
-            blur: 18,
-            opacity: 0.64,
-            borderOpacity: 0.75,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x29121C26),
-                blurRadius: 20,
-                offset: Offset(0, 6),
-              ),
-              BoxShadow(
-                color: Color(0x1A121C26),
-                blurRadius: 3,
-                offset: Offset(0, 1),
-              ),
-            ],
-            child: SizedBox(
-              height: 54,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
-                child: Row(
-                  children: [
-                    const BayHopLogo(size: 23),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('shell-search-field'),
-                        controller: widget.controller,
-                        focusNode: _focus,
-                        enabled: !widget.isProcessing,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: _pick,
-                        style: BayHopText.body(size: 16),
-                        decoration: InputDecoration.collapsed(
-                          hintText: hint,
-                          hintStyle: BayHopText.body(
-                            size: 16,
-                            color: BayHopColors.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _TrailingAffordance(
-                      isProcessing: widget.isProcessing,
-                      hasText: widget.controller.text.isNotEmpty,
-                      onClear: widget.controller.clear,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_focus.hasFocus) ...[
-            const SizedBox(height: 10),
-            if (widget.mode == BayHopMode.transit)
-              _TransitSuggestions(
-                locationController: widget.locationController,
-                itineraryController: widget.itineraryController,
-                onPick: _pickAction,
-              )
-            else
-              _ExploreSuggestions(
-                onPick: _pick,
-                city: city,
-                onPickCity: widget.onPickCity == null
-                    ? null
-                    : () {
-                        _focus.unfocus();
-                        widget.onPickCity!();
-                      },
-              ),
-          ],
-        ],
-      ),
+    final city = _w.cityListenable?.value;
+    final eh = city == null ? 'Explore anywhere…' : 'Explore ${city.name}…';
+    final hint = _w.mode == .transit ? 'Where to?' : eh;
+    final hs = exSt(16, _C.muted);
+    final dec = InputDecoration.collapsed(hintText: hint, hintStyle: hs);
+    final tf = TextField(
+      key: const ValueKey('shell-search-field'),
+      controller: _w.controller,
+      focusNode: _focus,
+      enabled: !_w.isProcessing,
+      textInputAction: .search,
+      onSubmitted: _pick,
+      style: exSt(16),
+      decoration: dec,
     );
+    final row = exRowC([const BayHopLogo(size: 23), exE(tf), _trailing()], 10);
+    final inner = exPadE(const .fromLTRB(18, 0, 8, 0), row);
+    final pill = BayHopFrostedSurface(
+      borderRadius: const .all(.circular(999)),
+      blur: 18,
+      opacity: 0.64,
+      borderOpacity: 0.75,
+      boxShadow: [_sh(0x29121C26, 20, 6), _sh(0x1A121C26, 3, 1)],
+      child: SizedBox(height: 54, child: inner),
+    );
+    final ch = [
+      pill,
+      if (_focus.hasFocus)
+        if (_w.mode == .transit) _transitSug() else _exploreSug(context, city),
+    ];
+    return TextFieldTapRegion(child: exColS(ch, 10));
   }
-}
 
-class _TrailingAffordance extends StatelessWidget {
-  const _TrailingAffordance({
-    required this.isProcessing,
-    required this.hasText,
-    required this.onClear,
-  });
-
-  final bool isProcessing;
-  final bool hasText;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    if (isProcessing) {
-      return const Padding(
-        padding: EdgeInsets.all(10),
-        child: SizedBox.square(
-          dimension: 18,
-          child: CircularProgressIndicator(strokeWidth: 2.2),
-        ),
-      );
-    }
-
-    if (hasText) {
-      return IconButton(
-        tooltip: 'Clear',
-        onPressed: onClear,
-        icon: const Icon(
-          Icons.close_rounded,
-          size: 20,
-          color: BayHopColors.muted,
-        ),
-      );
-    }
-
-    return const SizedBox(width: 10);
-  }
-}
-
-class _TransitSuggestions extends StatelessWidget {
-  const _TransitSuggestions({
-    required this.locationController,
-    required this.itineraryController,
-    required this.onPick,
-  });
-
-  final UserLocationController locationController;
-  final ItineraryController? itineraryController;
-  final ValueChanged<TransitIdleAction> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    return TransitIdleContentBuilder(
-      locationController: locationController,
-      itineraryController: itineraryController,
-      builder: (context, content) {
-        return _SuggestionsPanel(
-          children: [
-            for (final action in content.actions)
-              TransitIdleActionTile(
-                key: ValueKey('search-suggestion-${action.actionKey}'),
-                action: action,
-                onTap: () => onPick(action),
-              ),
-          ],
+  Widget _trailing() => _w.isProcessing
+      ? exPad(const SizedBox.square(dimension: 18, child: _sp), 10)
+      : _w.controller.text.isEmpty
+      ? const SizedBox(width: 10)
+      : IconButton(
+          tooltip: 'Clear',
+          onPressed: _w.controller.clear,
+          icon: exIc(Icons.close_rounded, 20, _C.muted),
         );
-      },
-    );
-  }
-}
-
-class _ExploreSuggestions extends StatelessWidget {
-  const _ExploreSuggestions({
-    required this.onPick,
-    this.city,
-    this.onPickCity,
-  });
-
-  final ValueChanged<String> onPick;
-  final SelectedCity? city;
-  final VoidCallback? onPickCity;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SuggestionsPanel(
-      label: 'TRY EXPLORING',
-      children: [
-        if (onPickCity != null)
-          ListTile(
-            key: const ValueKey('search-suggestion-pick-city'),
-            dense: true,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(15),
-            ),
-            leading: const Icon(
-              Icons.location_city_rounded,
-              size: 20,
-              color: BayHopColors.aiBlue,
-            ),
-            title: Text(
-              city == null
-                  ? 'Choose a city'
-                  : 'Exploring ${city!.displayLabel}',
-              style: BayHopText.body(size: 14.5, weight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              city == null
-                  ? 'Search any city in the world'
-                  : 'Tap to switch city',
-              style: BayHopText.body(size: 12, color: BayHopColors.muted),
-            ),
-            onTap: onPickCity,
+  Widget _transitSug() => TransitIdleContentBuilder(
+    locationController: _w.locationController,
+    itineraryController: _w.itineraryController,
+    builder: (_, c) => _panel('TRY ASKING', [
+      for (final a in c.actions)
+        TransitIdleActionTile(
+          key: ValueKey('search-suggestion-${a.actionKey}'),
+          action: a,
+          onTap: () => _run(
+            a.actionKey == 'route_saved_itinerary'
+                ? _w.onRouteSavedItinerary
+                : () => _w.onSend(a.query),
           ),
-        for (final suggestion in exploreStarterSuggestions)
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: ValueKey(
-                'search-suggestion-explore-'
-                '${exploreStarterSuggestions.indexOf(suggestion)}',
-              ),
-              borderRadius: BorderRadius.circular(15),
-              onTap: () => onPick(suggestion.title),
-              child: Padding(
-                padding: const EdgeInsets.all(11),
-                child: Row(
-                  children: [
-                    Container(
-                      width: BayHopResponsive.actionIconBoxFor(context),
-                      height: BayHopResponsive.actionIconBoxFor(context),
-                      decoration: BoxDecoration(
-                        color: const Color(0x22A855F7),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 18,
-                        color: BayHopColors.aiPurple,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        suggestion.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: BayHopText.body(
-                          size: 14.5,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+        ),
+    ]),
+  );
+  Widget _exploreSug(BuildContext context, SelectedCity? city) {
+    final box = BayHopResponsive.actionIconBoxFor(context);
+    final st = exSt(14.5, _C.ink, .w600);
+    final p = city == null ? 'Choose a city' : 'Exploring ${city.displayLabel}';
+    const s0 = 'Search any city in the world';
+    final s = city == null ? s0 : 'Tap to switch city';
+    const sh = RoundedRectangleBorder(borderRadius: .all(.circular(15)));
+    final ic = exIc(Icons.auto_awesome_rounded, 18, _C.aiPurple);
+    final bg = exBox(SizedBox.square(dimension: box, child: ic), _aiBg, 11);
+    return _panel('TRY EXPLORING', [
+      if (_w.onPickCity case final f?)
+        ListTile(
+          key: const ValueKey('search-suggestion-pick-city'),
+          dense: true,
+          shape: sh,
+          leading: exIc(Icons.location_city_rounded, 20, _C.aiBlue),
+          title: Text(p, style: st),
+          subtitle: Text(s, style: _T.muted),
+          onTap: () => _run(f),
+        ),
+      for (final (i, x) in exploreStarterSuggestions.indexed)
+        KeyedSubtree(
+          key: ValueKey('search-suggestion-explore-$i'),
+          child: exTap(
+            exPad(exRowC([bg, exE(exTxt(x.title, st))], 12), 11),
+            () => _pick(x.title),
+            15,
           ),
-      ],
-    );
+        ),
+    ]);
   }
-}
 
-class _SuggestionsPanel extends StatelessWidget {
-  const _SuggestionsPanel({
-    required this.children,
-    this.label = 'TRY ASKING',
-  });
-
-  final List<Widget> children;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return BayHopFrostedSurface(
-      opacity: 0.9,
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x33121C26),
-          blurRadius: 36,
-          offset: Offset(0, 14),
-        ),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-              child: Row(
-                children: [
-                  const BayHopWordmark(
-                    markSize: 20,
-                    fontSize: 16,
-                    gap: 9,
-                  ),
-                  const Spacer(),
-                  Text(
-                    label,
-                    style: BayHopText.body(
-                      size: 10.5,
-                      weight: FontWeight.w700,
-                      color: BayHopColors.faint,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ...children,
-          ],
-        ),
-      ),
-    );
+  Widget _panel(String label, List<Widget> children) {
+    const mark = BayHopWordmark(markSize: 20, fontSize: 16, gap: 9);
+    final hdr = exRowC([mark, const Spacer(), Text(label, style: _T.label)]);
+    final top = exPadE(const .fromLTRB(12, 10, 12, 8), hdr);
+    final body = exPad(exColS([top, ...children]), 6);
+    final sh = [_sh(0x33121C26, 36, 14)];
+    return BayHopFrostedSurface(opacity: 0.9, boxShadow: sh, child: body);
   }
 }

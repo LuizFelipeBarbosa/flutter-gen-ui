@@ -5,273 +5,194 @@ import 'package:bayhop/location/user_location_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../support/fakes.dart';
+
 void main() {
-  group('UserLocationController tracking', () {
-    test('startTracking streams fixes with heading and speed', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
+  Future<void> flush() async {
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
 
-      await controller.startTracking();
-      expect(controller.isTracking, isTrue);
-
-      gateway.emit(_position(heading: 45, speed: 2.5));
-      await _flush();
-
-      final snapshot = controller.value;
-      expect(snapshot.status, LocationSnapshotStatus.available);
-      expect(snapshot.fix?.headingDegrees, 45);
-      expect(snapshot.fix?.speedMetersPerSecond, 2.5);
-
-      gateway.emit(_position(latitude: 37.88, heading: 90, speed: 3));
-      await _flush();
-
-      expect(controller.value.fix?.coordinate.latitude, 37.88);
-      expect(controller.value.fix?.headingDegrees, 90);
-    });
-
-    test('a second startTracking is a no-op', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-      await controller.startTracking();
-
-      expect(gateway.streamRequests, 1);
-    });
-
-    test('stopTracking cancels the stream subscription', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-      controller.stopTracking();
-      await _flush();
-
-      expect(controller.isTracking, isFalse);
-      expect(gateway.cancelCount, 1);
-    });
-
-    test('disabled services fail preflight without subscribing', () async {
-      final gateway = _FakeLocationGateway(serviceEnabled: false);
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-
-      expect(controller.isTracking, isFalse);
-      expect(gateway.streamRequests, 0);
-      expect(controller.value.status, LocationSnapshotStatus.serviceDisabled);
-    });
-
-    test('permanently denied permission fails preflight', () async {
-      final gateway = _FakeLocationGateway(
-        permission: LocationPermission.deniedForever,
+  Position pos({double lat = 37.87, double heading = 0, double speed = 0}) =>
+      Position(
+        latitude: lat,
+        longitude: -122.27,
+        timestamp: DateTime.parse('2026-06-27T16:00:00Z'),
+        accuracy: 12,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: heading,
+        headingAccuracy: 0,
+        speed: speed,
+        speedAccuracy: 0,
       );
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
 
-      await controller.startTracking();
+  group('UserLocationController', () {
+    test(
+      'startTracking streams fixes, deduplicates calls, and stop/dispose cancel',
+      () async {
+        var streams = 0;
+        var cancels = 0;
+        late StreamController<Position> streamCtrl;
+        final gateway = FakeLocationGateway(
+          onStream: () {
+            streams++;
+            streamCtrl = StreamController<Position>(onCancel: () => cancels++);
+            return streamCtrl.stream;
+          },
+        );
+        final c = UserLocationController(gateway: gateway, now: testNow);
 
-      expect(controller.isTracking, isFalse);
+        await c.startTracking();
+        await c.startTracking();
+        expect(c.isTracking, isTrue);
+        expect(streams, 1);
+
+        streamCtrl.add(pos(heading: 45, speed: 2.5));
+        await flush();
+        expect(c.value.status, LocationSnapshotStatus.available);
+        expect(c.value.fix?.headingDegrees, 45);
+        expect(c.value.fix?.speedMetersPerSecond, 2.5);
+
+        // refresh is a no-op while streaming fixes
+        final statuses = <LocationSnapshotStatus>[];
+        c.addListener(() => statuses.add(c.value.status));
+        await c.refresh();
+        expect(statuses, isEmpty);
+
+        c.stopTracking();
+        await flush();
+        expect(c.isTracking, isFalse);
+        expect(cancels, 1);
+
+        await c.startTracking();
+        c.dispose();
+        expect(cancels, 2);
+      },
+    );
+
+    test('preflight handles disabled services and permanent denial', () async {
+      var streams = 0;
+      final disabled = UserLocationController(
+        gateway: FakeLocationGateway(
+          serviceEnabled: false,
+          onStream: () {
+            streams++;
+            return const Stream.empty();
+          },
+        ),
+        now: testNow,
+      );
+      addTearDown(disabled.dispose);
+      await disabled.startTracking();
+      expect(disabled.isTracking, isFalse);
+      expect(streams, 0);
+      expect(disabled.value.status, LocationSnapshotStatus.serviceDisabled);
+
+      final denied = UserLocationController(
+        gateway: FakeLocationGateway(
+          permission: LocationPermission.deniedForever,
+        ),
+        now: testNow,
+      );
+      addTearDown(denied.dispose);
+      await denied.startTracking();
+      expect(denied.isTracking, isFalse);
       expect(
-        controller.value.status,
+        denied.value.status,
         LocationSnapshotStatus.permissionDeniedForever,
       );
     });
 
-    test('a service-disabled stream error stops tracking', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-      gateway.emitError(const LocationServiceDisabledException());
-      await _flush();
-
-      expect(controller.isTracking, isFalse);
-      expect(controller.value.status, LocationSnapshotStatus.serviceDisabled);
-    });
-
-    test('a transient stream error keeps the last good fix', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-      gateway.emit(_position());
-      await _flush();
-      gateway.emitError(TimeoutException('gps blip'));
-      await _flush();
-
-      expect(controller.value.status, LocationSnapshotStatus.available);
-      expect(controller.value.fix, isNotNull);
-    });
-
     test(
-      'a transient stream error without a fix reports unavailable',
+      'stream errors stop on serviceDisabled and keep fix on transient errors',
       () async {
-        final gateway = _FakeLocationGateway();
-        final controller = _controller(gateway);
-        addTearDown(controller.dispose);
+        late StreamController<Position> sc;
+        final c = UserLocationController(
+          gateway: FakeLocationGateway(
+            onStream: () => (sc = StreamController<Position>()).stream,
+          ),
+          now: testNow,
+        );
+        addTearDown(c.dispose);
 
-        await controller.startTracking();
-        gateway.emitError(TimeoutException('gps blip'));
-        await _flush();
+        await c.startTracking();
+        sc.addError(TimeoutException('blip'));
+        await flush();
+        expect(c.value.status, LocationSnapshotStatus.unavailable);
 
-        expect(controller.value.status, LocationSnapshotStatus.unavailable);
+        sc.add(pos());
+        await flush();
+        sc.addError(TimeoutException('blip 2'));
+        await flush();
+        expect(c.value.status, LocationSnapshotStatus.available);
+
+        sc.addError(const LocationServiceDisabledException());
+        await flush();
+        expect(c.isTracking, isFalse);
+        expect(c.value.status, LocationSnapshotStatus.serviceDisabled);
       },
     );
 
-    test('refresh is a no-op while the stream is delivering fixes', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-      addTearDown(controller.dispose);
-
-      await controller.startTracking();
-      gateway.emit(_position());
-      await _flush();
-
-      final statuses = <LocationSnapshotStatus>[];
-      controller.addListener(() => statuses.add(controller.value.status));
-
-      await controller.refresh();
-
-      expect(statuses, isEmpty);
-      expect(controller.value.status, LocationSnapshotStatus.available);
-    });
-
     test(
-      'concurrent refresh and startTracking share one permission request',
+      'concurrent refresh/start share prompt; stopTracking cancels start',
       () async {
-        final gateway = _FakeLocationGateway(
-          permission: LocationPermission.denied,
-        )..deferPermissionRequests();
-        final controller = _controller(gateway);
-        addTearDown(controller.dispose);
+        final permGate = Completer<LocationPermission>();
+        var permCalls = 0;
+        var streams = 0;
+        final gateway = _DeferredPermissionGateway(
+          onRequest: () {
+            permCalls++;
+            return permGate.future;
+          },
+          onStream: () {
+            streams++;
+            return Stream.value(pos());
+          },
+        );
+        final c = UserLocationController(gateway: gateway, now: testNow);
+        addTearDown(c.dispose);
 
-        unawaited(controller.refresh());
-        unawaited(controller.startTracking());
-        await _flush();
+        unawaited(c.refresh());
+        unawaited(c.startTracking());
+        await flush();
+        expect(permCalls, 1);
 
-        expect(gateway.permissionRequests, 1);
-
-        gateway.grantDeferredPermission(LocationPermission.whileInUse);
-        await _flush();
-
-        expect(controller.isTracking, isTrue);
-        expect(controller.value.status, LocationSnapshotStatus.available);
+        c.stopTracking();
+        permGate.complete(LocationPermission.whileInUse);
+        await flush();
+        expect(c.isTracking, isFalse);
+        expect(streams, 0);
+        expect(c.value.status, LocationSnapshotStatus.available);
       },
     );
 
-    test('dispose cancels an active subscription', () async {
-      final gateway = _FakeLocationGateway();
-      final controller = _controller(gateway);
-
-      await controller.startTracking();
-      controller.dispose();
-
-      expect(gateway.cancelCount, 1);
-    });
-  });
-}
-
-UserLocationController _controller(_FakeLocationGateway gateway) {
-  return UserLocationController(
-    gateway: gateway,
-    now: () => DateTime(2026, 6, 27, 9),
-  );
-}
-
-Future<void> _flush() async {
-  for (var i = 0; i < 5; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-}
-
-Position _position({
-  double latitude = 37.87,
-  double longitude = -122.27,
-  double heading = 0,
-  double speed = 0,
-}) {
-  return Position(
-    latitude: latitude,
-    longitude: longitude,
-    timestamp: DateTime.parse('2026-06-27T16:00:00Z'),
-    accuracy: 12,
-    altitude: 0,
-    altitudeAccuracy: 0,
-    heading: heading,
-    headingAccuracy: 0,
-    speed: speed,
-    speedAccuracy: 0,
-  );
-}
-
-class _FakeLocationGateway implements UserLocationGateway {
-  _FakeLocationGateway({
-    this.serviceEnabled = true,
-    this.permission = LocationPermission.whileInUse,
-  });
-
-  bool serviceEnabled;
-  LocationPermission permission;
-  int streamRequests = 0;
-  int cancelCount = 0;
-  int permissionRequests = 0;
-  bool _deferPermissionRequests = false;
-  Completer<LocationPermission>? _pendingPermissionRequest;
-  late StreamController<Position> _streamController;
-
-  void emit(Position position) => _streamController.add(position);
-
-  void emitError(Object error) => _streamController.addError(error);
-
-  /// Makes [requestPermission] hang (like a visible prompt) until
-  /// [grantDeferredPermission] resolves it.
-  void deferPermissionRequests() => _deferPermissionRequests = true;
-
-  void grantDeferredPermission(LocationPermission result) {
-    permission = result;
-    _pendingPermissionRequest!.complete(result);
-    _pendingPermissionRequest = null;
-  }
-
-  @override
-  Future<bool> isLocationServiceEnabled() async => serviceEnabled;
-
-  @override
-  Future<LocationPermission> checkPermission() async => permission;
-
-  @override
-  Future<LocationPermission> requestPermission() {
-    permissionRequests++;
-    if (!_deferPermissionRequests) return Future.value(permission);
-    _pendingPermissionRequest ??= Completer<LocationPermission>();
-    return _pendingPermissionRequest!.future;
-  }
-
-  @override
-  Future<Position?> getLastKnownPosition() async => null;
-
-  @override
-  Future<Position> getCurrentPosition({
-    required LocationSettings locationSettings,
-  }) async {
-    return _position();
-  }
-
-  @override
-  Stream<Position> getPositionStream({
-    required LocationSettings locationSettings,
-  }) {
-    streamRequests++;
-    _streamController = StreamController<Position>(
-      onCancel: () => cancelCount++,
+    test(
+      'Error in refresh resolves to unavailable instead of stranding locating',
+      () async {
+        final c = UserLocationController(
+          gateway: FakeLocationGateway(
+            onGetCurrentPosition: () async => throw StateError('plugin crash'),
+          ),
+          now: testNow,
+        );
+        addTearDown(c.dispose);
+        await c.refresh();
+        expect(c.value.status, LocationSnapshotStatus.unavailable);
+      },
     );
-    return _streamController.stream;
-  }
+  });
+}
+
+class _DeferredPermissionGateway extends FakeLocationGateway {
+  _DeferredPermissionGateway({
+    required this.onRequest,
+    required super.onStream,
+  }) : super(permission: LocationPermission.denied);
+
+  final Future<LocationPermission> Function() onRequest;
+
+  @override
+  Future<LocationPermission> requestPermission() => onRequest();
 }

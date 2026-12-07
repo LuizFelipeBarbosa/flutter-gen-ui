@@ -4,230 +4,103 @@ import 'package:bayhop/util/async_cache.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('KeyedAsyncCache', () {
-    late DateTime current;
-    setUp(() {
-      current = DateTime(2026, 7, 6);
-    });
+  late DateTime now;
+  setUp(() => now = DateTime(2026, 7, 6));
 
-    test('fetch on a fresh entry returns the cached value without '
-        'invoking the fetcher again', () async {
-      final cache = KeyedAsyncCache<String>(
-        ttl: const Duration(minutes: 5),
-        now: () => current,
-      );
+  KeyedAsyncCache<String> mk({Duration? ttl, int max = 128}) =>
+      KeyedAsyncCache<String>(ttl: ttl, maxEntries: max, now: () => now);
+  Completer<String> cp() => Completer<String>();
+
+  test(
+    'TTL caching, expiry, null TTL, concurrent dedup, error retry',
+    () async {
+      var n = 0;
+      Future<String> next() async => 'v${++n}';
+      final timed = mk(ttl: const Duration(minutes: 1));
+      expect(await timed.fetch('a', next), 'v1');
+      expect((await timed.fetch('a', next), n), ('v1', 1));
+      now = now.add(const Duration(minutes: 2));
+      expect((await timed.fetch('a', next), n), ('v2', 2));
+
+      n = 0;
+      final c = mk();
+      expect(await c.fetch('a', next), 'v1');
+      now = now.add(const Duration(days: 365));
+      expect((await c.fetch('a', next), n), ('v1', 1));
+
       var calls = 0;
-
-      final first = await cache.fetch('a', () async {
+      Future<String> run(Completer<String> x) {
         calls++;
-        return 'one';
-      });
-      final second = await cache.fetch('a', () async {
-        calls++;
-        return 'two';
-      });
-
-      expect(first, 'one');
-      expect(second, 'one');
-      expect(calls, 1);
-    });
-
-    test(
-      'concurrent fetches for the same key share one fetcher invocation',
-      () async {
-        final cache = KeyedAsyncCache<String>(now: () => current);
-        final completer = Completer<String>();
-        var calls = 0;
-        Future<String> fetcher() {
-          calls++;
-          return completer.future;
-        }
-
-        final first = cache.fetch('a', fetcher);
-        final second = cache.fetch('a', fetcher);
-        // The in-flight entry is visible to other callers before the
-        // fetcher completes, so a third call joins it too.
-        final third = cache.fetch('a', fetcher);
-        expect(calls, 1);
-
-        completer.complete('result');
-        final results = await Future.wait([first, second, third]);
-
-        expect(results, ['result', 'result', 'result']);
-        expect(calls, 1);
-      },
-    );
-
-    test(
-      'a thrown error propagates to every waiter and caches nothing',
-      () async {
-        final cache = KeyedAsyncCache<String>(now: () => current);
-        final completer = Completer<String>();
-        var calls = 0;
-        Future<String> fetcher() {
-          calls++;
-          return completer.future;
-        }
-
-        final first = cache.fetch('a', fetcher);
-        final second = cache.fetch('a', fetcher);
-        completer.completeError(Exception('boom'));
-
-        await expectLater(first, throwsException);
-        await expectLater(second, throwsException);
-        expect(calls, 1);
-
-        final value = await cache.fetch('a', () async {
-          calls++;
-          return 'ok';
-        });
-
-        expect(value, 'ok');
-        expect(calls, 2);
-      },
-    );
-
-    test('an expired entry is refetched once the ttl elapses', () async {
-      final cache = KeyedAsyncCache<String>(
-        ttl: const Duration(minutes: 1),
-        now: () => current,
-      );
-      var calls = 0;
-      Future<String> fetcher() async {
-        calls++;
-        return 'v$calls';
+        return x.future;
       }
 
-      final first = await cache.fetch('a', fetcher);
-      current = current.add(const Duration(minutes: 2));
-      final second = await cache.fetch('a', fetcher);
-
-      expect(first, 'v1');
-      expect(second, 'v2');
-      expect(calls, 2);
-    });
-
-    test('a null ttl never expires', () async {
-      final cache = KeyedAsyncCache<String>(now: () => current);
-      var calls = 0;
-      Future<String> fetcher() async {
-        calls++;
-        return 'v$calls';
-      }
-
-      final first = await cache.fetch('a', fetcher);
-      current = current.add(const Duration(days: 365));
-      final second = await cache.fetch('a', fetcher);
-
-      expect(first, 'v1');
-      expect(second, 'v1');
+      final ok = cp();
+      final all = [for (var i = 0; i < 3; i++) c.fetch('x', () => run(ok))];
       expect(calls, 1);
-    });
-
-    test(
-      'inserting beyond maxEntries evicts the least-recently-used entry, '
-      'and a cache hit refreshes recency',
-      () async {
-        final cache = KeyedAsyncCache<String>(
-          maxEntries: 2,
-          now: () => current,
-        );
-        Future<String> fetcherFor(String value) => Future.value(value);
-
-        await cache.fetch('a', () => fetcherFor('a-value'));
-        await cache.fetch('b', () => fetcherFor('b-value'));
-        // Touch 'a' so 'b' becomes the least-recently-used entry.
-        await cache.fetch('a', () => fetcherFor('stale'));
-        await cache.fetch('c', () => fetcherFor('c-value'));
-
-        expect(cache.peek('a'), 'a-value');
-        expect(cache.peek('b'), isNull);
-        expect(cache.peek('c'), 'c-value');
-      },
-    );
-
-    test('peek reads without fetching or affecting recency', () async {
-      final cache = KeyedAsyncCache<String>(now: () => current);
-
-      expect(cache.peek('a'), isNull);
-
-      await cache.fetch('a', () async => 'a-value');
-      expect(cache.peek('a'), 'a-value');
-    });
-
-    test('invalidate removes a single entry', () async {
-      final cache = KeyedAsyncCache<String>(now: () => current);
-      await cache.fetch('a', () async => 'a-value');
-      await cache.fetch('b', () async => 'b-value');
-
-      cache.invalidate('a');
-
-      expect(cache.peek('a'), isNull);
-      expect(cache.peek('b'), 'b-value');
-    });
-
-    test('clear removes every entry', () async {
-      final cache = KeyedAsyncCache<String>(now: () => current);
-      await cache.fetch('a', () async => 'a-value');
-      await cache.fetch('b', () async => 'b-value');
-
-      cache.clear();
-
-      expect(cache.peek('a'), isNull);
-      expect(cache.peek('b'), isNull);
-    });
-
-    test(
-      'clear during an in-flight fetch leaves the cache empty once it '
-      'completes',
-      () async {
-        final cache = KeyedAsyncCache<String>(now: () => current);
-        final completer = Completer<String>();
-
-        final pending = cache.fetch('a', () => completer.future);
-        cache.clear();
-        completer.complete('late-value');
-
-        expect(await pending, 'late-value');
-        expect(cache.peek('a'), isNull);
-      },
-    );
-
-    test('a pending entry does not expire via ttl while in flight', () async {
-      final cache = KeyedAsyncCache<String>(
-        ttl: const Duration(minutes: 1),
-        now: () => current,
-      );
-      final completer = Completer<String>();
-      var calls = 0;
-      Future<String> fetcher() {
-        calls++;
-        return completer.future;
-      }
-
-      final first = cache.fetch('a', fetcher);
-      current = current.add(const Duration(hours: 1));
-      final second = cache.fetch('a', fetcher);
+      ok.complete('result');
+      expect(await Future.wait(all), ['result', 'result', 'result']);
       expect(calls, 1);
 
-      completer.complete('value');
-      expect(await first, 'value');
-      expect(await second, 'value');
+      final err = cp();
+      calls = 0;
+      final f1 = c.fetch('b', () => run(err));
+      final f2 = c.fetch('b', () => run(err));
+      err.completeError(Exception('boom'));
+      await expectLater(f1, throwsException);
+      await expectLater(f2, throwsException);
       expect(calls, 1);
-    });
+      expect(await c.fetch('b', () async => 'ok${++calls}'), 'ok2');
+    },
+  );
 
-    test('a pending entry is not lru-evicted while in flight', () async {
-      final cache = KeyedAsyncCache<String>(maxEntries: 1, now: () => current);
-      final completer = Completer<String>();
+  test('LRU, peek, invalidate, clear, and in-flight safety', () async {
+    final lru = mk(max: 2);
+    for (final (k, v) in const [
+      ('a', 'a'),
+      ('b', 'b'),
+      ('a', 'x'),
+      ('c', 'c'),
+    ]) {
+      await lru.fetch(k, () async => v);
+    }
+    expect((lru.peek('a'), lru.peek('b'), lru.peek('c')), ('a', null, 'c'));
 
-      final pending = cache.fetch('a', () => completer.future);
-      // Filling the single slot with another entry cannot evict 'a' while
-      // its fetch is still in flight.
-      await cache.fetch('b', () async => 'b-value');
+    final c = mk();
+    expect(c.peek('a'), isNull);
+    await c.fetch('a', () async => 'a');
+    await c.fetch('b', () async => 'b');
+    expect(c.peek('a'), 'a');
+    c.invalidate('a');
+    expect((c.peek('a'), c.peek('b')), (null, 'b'));
+    c.clear();
+    expect((c.peek('a'), c.peek('b')), (null, null));
 
-      completer.complete('a-value');
-      expect(await pending, 'a-value');
-      expect(cache.peek('a'), 'a-value');
-    });
+    final cp0 = cp();
+    final p0 = c.fetch('a', () => cp0.future);
+    c.clear();
+    cp0.complete('late');
+    expect((await p0, c.peek('a')), ('late', null));
+
+    final timed = mk(ttl: const Duration(minutes: 1));
+    final cp1 = cp();
+    var calls = 0;
+    Future<String> load() {
+      calls++;
+      return cp1.future;
+    }
+
+    final p1 = timed.fetch('a', load);
+    now = now.add(const Duration(hours: 1));
+    final p2 = timed.fetch('a', load);
+    expect(calls, 1);
+    cp1.complete('v');
+    expect((await p1, await p2, calls), ('v', 'v', 1));
+
+    final one = mk(max: 1);
+    final cp2 = cp();
+    final p3 = one.fetch('a', () => cp2.future);
+    await one.fetch('b', () async => 'b');
+    cp2.complete('a');
+    expect((await p3, one.peek('a')), ('a', 'a'));
   });
 }

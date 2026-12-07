@@ -6,9 +6,46 @@ import 'package:bayhop/location/map_place_overlay.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/json.dart';
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
+import 'package:json_schema_builder/json_schema_builder.dart';
+
+const String mapSpotlightPromptRules = '''
+MapSpotlight rules:
+- Use MapSpotlight when recommending 2+ specific places worth seeing spatially (stops, venues, landmarks). Use at most one MapSpotlight per response.
+- Never invent coordinates; every placeQuery must include both the place name and its city so Google Places resolves it.
+- Set confidence to "estimated" when unsure, or "grounded"/omit when confident.''';
+
+final CatalogItem mapSpotlightCatalogItem = CatalogItem(
+  name: 'MapSpotlight',
+  dataSchema: S.object(
+    description: 'Curated map legend resolved through Google Places.',
+    properties: {
+      'title': S.string(description: 'Card heading.'),
+      'focusZoom': S.number(description: 'Optional camera zoom.'),
+      'pins': S.list(
+        minItems: 1,
+        maxItems: 8,
+        items: S.object(
+          properties: {
+            'label': S.string(),
+            'placeQuery': S.string(description: 'Place name + city.'),
+            'subtitle': S.string(),
+            'confidence': S.string(enumValues: const ['grounded', 'estimated']),
+          },
+          required: const ['label', 'placeQuery'],
+        ),
+      ),
+    },
+    required: const ['title', 'pins'],
+  ),
+  widgetBuilder: MapSpotlight.fromContext,
+  exampleData: [
+    () => '''
+[{"id":"root","component":"MapSpotlight","title":"Waterfront stops worth a look","pins":[{"label":"Ferry Building","placeQuery":"Ferry Building, San Francisco","subtitle":"Food hall and ferry views by Embarcadero BART.","confidence":"grounded"},{"label":"Exploratorium","placeQuery":"Exploratorium, San Francisco"},{"label":"Musée Mécanique","placeQuery":"Musée Mécanique, San Francisco","confidence":"estimated"}]}]''',
+  ],
+);
 
 @immutable
 class MapSpotlightPin {
@@ -18,16 +55,12 @@ class MapSpotlightPin {
     this.subtitle,
     this.confidence,
   });
-
-  factory MapSpotlightPin.fromJson(json_value.JsonObject json) {
-    return MapSpotlightPin(
-      label: json_value.trimmedString(json['label'], 'Place'),
-      placeQuery: json_value.trimmedString(json['placeQuery']),
-      subtitle: json_value.nullableTrimmedString(json['subtitle']),
-      confidence: json_value.nullableTrimmedString(json['confidence']),
-    );
-  }
-
+  factory MapSpotlightPin.fromJson(JsonObject j) => .new(
+    label: trimmedString(j['label'], 'Place'),
+    placeQuery: trimmedString(j['placeQuery']),
+    subtitle: nullableTrimmedString(j['subtitle']),
+    confidence: nullableTrimmedString(j['confidence']),
+  );
   final String label;
   final String placeQuery;
   final String? subtitle;
@@ -42,274 +75,150 @@ class MapSpotlight extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  factory MapSpotlight.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
-    return MapSpotlight(
-      title: json_value.trimmedString(json['title'], 'Map highlights'),
-      pins: [
-        for (final pin in json_value.strictMapList(json['pins']))
-          MapSpotlightPin.fromJson(pin),
-      ],
-      focusZoom: json_value.nullableDouble(json['focusZoom']),
+  factory MapSpotlight.fromContext(CatalogItemContext ctx) {
+    final j = map(ctx.data);
+    return .new(
+      title: trimmedString(j['title'], 'Map highlights'),
+      pins: [for (final p in strictMapList(j['pins'])) .fromJson(p)],
+      focusZoom: nullableDouble(j['focusZoom']),
     );
   }
-
   final String title;
   final List<MapSpotlightPin> pins;
   final double? focusZoom;
   final GooglePlacesClient? client;
-
   @override
   State<MapSpotlight> createState() => _MapSpotlightState();
 }
 
 class _MapSpotlightState extends State<MapSpotlight>
     with PlacesClientResolver<MapSpotlight> {
-  Set<int> _resolvedMarkerIndexes = const {};
-  bool _hasResolved = false;
+  Set<int> _resolved = const {};
   bool _loading = true;
-
+  int _resolveToken = 0;
   @override
   GooglePlacesClient? get widgetPlacesClient => widget.client;
-
   @override
-  void onPlacesClientReady() {
-    if (_hasResolved) return;
-    _hasResolved = true;
-    unawaited(_resolvePins());
+  void onPlacesClientReady() => unawaited(_resolvePins());
+  @override
+  void didUpdateWidget(covariant MapSpotlight old) {
+    super.didUpdateWidget(old);
+    if (_sig(old.pins) != _sig(widget.pins) || old.client != widget.client) {
+      _loading = true;
+      _resolved = const {};
+      unawaited(_resolvePins());
+    }
   }
 
+  String _sig(List<MapSpotlightPin> pins) =>
+      pins.map((p) => '${p.label}|${p.placeQuery}|${p.subtitle}').join(';');
   Future<void> _resolvePins() async {
-    var resolvedPlaces = const <PlaceResult?>[];
+    final token = ++_resolveToken;
+    final pins = widget.pins;
+    var resolved = List<PlaceResult?>.filled(pins.length, null);
     try {
-      final queries = widget.pins.map((pin) => pin.placeQuery).toSet();
-      final resolvedEntries = await Future.wait([
-        for (final query in queries)
-          _resolveQuery(query).then((place) => MapEntry(query, place)),
+      final qs = {for (final p in pins) p.placeQuery}.toList();
+      final hits = await Future.wait([
+        for (final q in qs)
+          placesClient
+              .searchText(query: q, maxResultCount: 1)
+              .then((r) => r.firstOrNull, onError: (_) => null),
       ]);
-      final placesByQuery = Map<String, PlaceResult?>.fromEntries(
-        resolvedEntries,
-      );
-      resolvedPlaces = [
-        for (final pin in widget.pins) placesByQuery[pin.placeQuery],
-      ];
-    } on Object catch (error, stackTrace) {
-      debugPrint('MapSpotlight resolution failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
-      resolvedPlaces = List.filled(widget.pins.length, null);
+      final byQ = {for (var i = 0; i < qs.length; i++) qs[i]: hits[i]};
+      resolved = [for (final p in pins) byQ[p.placeQuery]];
+    } on Object catch (e) {
+      debugPrint('MapSpotlight resolution failed: $e');
     }
-
-    if (!mounted) return;
-
+    if (!mounted || token != _resolveToken) return;
     final markers = <MapPlaceMarker>[];
-    final resolvedMarkerIndexes = <int>{};
-    for (var index = 0; index < resolvedPlaces.length; index++) {
-      final place = resolvedPlaces[index];
-      final latitude = place?.latitude;
-      final longitude = place?.longitude;
-      if (!_isValidCoordinate(latitude, longitude)) continue;
-
-      final pin = widget.pins[index];
-      markers.add(
-        MapPlaceMarker(
-          id: 'map-spotlight-$index-${place!.id}',
-          label: pin.label,
-          subtitle: pin.subtitle,
-          coordinate: LocationCoordinate(
-            latitude: latitude!,
-            longitude: longitude!,
+    final idxs = <int>{};
+    var lat = 0.0;
+    var lng = 0.0;
+    for (final (i, place) in resolved.indexed) {
+      if (place case PlaceResult(:final latitude?, :final longitude?)) {
+        final c = LocationCoordinate(latitude: latitude, longitude: longitude);
+        if (!c.isValid) continue;
+        lat += latitude;
+        lng += longitude;
+        idxs.add(i);
+        markers.add(
+          .new(
+            id: 'map-spotlight-$i-${place.id}',
+            label: pins[i].label,
+            subtitle: pins[i].subtitle,
+            coordinate: c,
+            kind: .modelAnnotation,
+            googleMapsUri: place.googleMapsUri,
           ),
-          kind: MapPlaceMarkerKind.modelAnnotation,
-          googleMapsUri: place.googleMapsUri,
-        ),
-      );
-      resolvedMarkerIndexes.add(index);
-    }
-
-    setState(() {
-      _resolvedMarkerIndexes = Set.unmodifiable(resolvedMarkerIndexes);
-      _loading = false;
-    });
-
-    try {
-      if (markers.isNotEmpty) {
-        MapPlaceOverlayScope.maybeOf(context)?.showModelAnnotations(markers);
-
-        final latitude =
-            markers.fold<double>(
-              0,
-              (sum, marker) => sum + marker.coordinate.latitude,
-            ) /
-            markers.length;
-        final longitude =
-            markers.fold<double>(
-              0,
-              (sum, marker) => sum + marker.coordinate.longitude,
-            ) /
-            markers.length;
-        MapFocusScope.maybeOf(context)?.focus(
-          LocationCoordinate(latitude: latitude, longitude: longitude),
-          zoom: widget.focusZoom ?? (markers.length == 1 ? 15 : 13),
         );
       }
-    } on Object catch (error, stackTrace) {
-      debugPrint('MapSpotlight map update failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
     }
-  }
-
-  Future<PlaceResult?> _resolveQuery(String query) async {
+    setState(() {
+      _resolved = .unmodifiable(idxs);
+      _loading = false;
+    });
+    if (markers.isEmpty) return;
     try {
-      final results = await placesClient.searchText(
-        query: query,
-        maxResultCount: 1,
+      final n = markers.length;
+      MapPlaceOverlayScope.maybeOf(context)?.showModelAnnotations(markers);
+      MapFocusScope.maybeOf(context)?.focus(
+        .new(latitude: lat / n, longitude: lng / n),
+        zoom: widget.focusZoom ?? (n == 1 ? 15 : 13),
       );
-      return results.isEmpty ? null : results.first;
-    } on Object catch (error) {
-      debugPrint('MapSpotlight could not resolve "$query": $error');
-      return null;
+    } on Object catch (e) {
+      debugPrint('MapSpotlight map update failed: $e');
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(15),
-      decoration: bayHopCardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.assistant_navigation,
-                size: 19,
-                color: BayHopColors.aiPurple,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.title,
-                  style: BayHopText.body(size: 15, weight: FontWeight.w800),
-                ),
-              ),
-            ],
+  Widget build(BuildContext context) => bayHopCard(
+    padding: const .all(15),
+    child: _col([
+      _row([
+        _ic(Icons.assistant_navigation, 19, BayHopColors.aiPurple),
+        Expanded(child: Text(widget.title, style: BayHopText.bold15)),
+      ], 8),
+      if (_loading)
+        _row([
+          _ic(Icons.location_searching, 17, BayHopColors.muted),
+          Text('Finding places on the map…', style: BayHopText.muted),
+        ], 8)
+      else
+        for (final (i, pin) in widget.pins.indexed)
+          _pin(pin, i, _resolved.contains(i)),
+    ], 10),
+  );
+  Widget _pin(MapSpotlightPin pin, int i, bool ok) => KeyedSubtree(
+    key: ValueKey('map-spotlight-pin-$i'),
+    child: Opacity(
+      opacity: ok ? 1 : 0.5,
+      child: _row(
+        [
+          CircleAvatar(
+            radius: 12,
+            backgroundColor: BayHopColors.aiPurple.withValues(alpha: 0.12),
+            child: _ic(Icons.place_rounded, 17, BayHopColors.aiPurple),
           ),
-          const SizedBox(height: 12),
-          if (_loading)
-            Row(
-              children: [
-                const Icon(
-                  Icons.location_searching,
-                  size: 17,
-                  color: BayHopColors.muted,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Finding places on the map…',
-                  style: BayHopText.body(size: 12, color: BayHopColors.muted),
-                ),
-              ],
-            )
-          else
-            for (var index = 0; index < widget.pins.length; index++) ...[
-              if (index > 0) const SizedBox(height: 10),
-              _MapSpotlightPinRow(
-                key: ValueKey('map-spotlight-pin-$index'),
-                pin: widget.pins[index],
-                resolved: _resolvedMarkerIndexes.contains(index),
-              ),
-            ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MapSpotlightPinRow extends StatelessWidget {
-  const _MapSpotlightPinRow({
-    required this.pin,
-    required this.resolved,
-    super.key,
-  });
-
-  final MapSpotlightPin pin;
-  final bool resolved;
-
-  @override
-  Widget build(BuildContext context) {
-    return Opacity(
-      opacity: resolved ? 1 : 0.5,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: BayHopColors.aiPurple.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.place_rounded,
-              size: 17,
-              color: BayHopColors.aiPurple,
-            ),
-          ),
-          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  pin.label,
-                  style: BayHopText.body(size: 13, weight: FontWeight.w700),
-                ),
-                if (pin.subtitle case final subtitle?) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: BayHopText.body(
-                      size: 12,
-                      color: BayHopColors.muted,
-                    ),
-                  ),
-                ],
-                if (!resolved) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    'not found on map',
-                    style: BayHopText.body(
-                      size: 11,
-                      weight: FontWeight.w600,
-                      color: BayHopColors.muted,
-                    ),
-                  ),
-                ],
-                if (pin.confidence == 'estimated') ...[
-                  const SizedBox(height: 5),
-                  const BayHopConfidenceBadge(
-                    confidence: BayHopConfidence.estimated,
-                    pill: true,
-                  ),
-                ],
-              ],
-            ),
+            child: _col([
+              Text(pin.label, style: BayHopText.bold),
+              if (pin.subtitle case final sub?)
+                Text(sub, style: BayHopText.muted),
+              if (!ok) Text('not found on map', style: BayHopText.muted),
+              if (pin.confidence == 'estimated')
+                const BayHopConfidenceBadge(confidence: .estimated, pill: true),
+            ], 3),
           ),
         ],
+        10,
+        .start,
       ),
-    );
-  }
+    ),
+  );
 }
 
-bool _isValidCoordinate(double? latitude, double? longitude) {
-  if (latitude == null || longitude == null) return false;
-  return latitude.isFinite &&
-      longitude.isFinite &&
-      latitude >= -90 &&
-      latitude <= 90 &&
-      longitude >= -180 &&
-      longitude <= 180;
-}
+Widget _col(List<Widget> c, double s) =>
+    Column(crossAxisAlignment: .start, spacing: s, children: c);
+Widget _row(List<Widget> c, double s, [CrossAxisAlignment a = .center]) =>
+    Row(crossAxisAlignment: a, spacing: s, children: c);
+Icon _ic(IconData d, double s, Color c) => Icon(d, size: s, color: c);

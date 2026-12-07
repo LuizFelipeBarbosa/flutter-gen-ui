@@ -8,17 +8,12 @@ import 'package:geolocator/geolocator.dart';
 
 abstract class UserLocationGateway {
   Future<bool> isLocationServiceEnabled();
-
   Future<LocationPermission> checkPermission();
-
   Future<LocationPermission> requestPermission();
-
   Future<Position?> getLastKnownPosition();
-
   Future<Position> getCurrentPosition({
     required LocationSettings locationSettings,
   });
-
   Stream<Position> getPositionStream({
     required LocationSettings locationSettings,
   });
@@ -26,37 +21,25 @@ abstract class UserLocationGateway {
 
 class GeolocatorUserLocationGateway implements UserLocationGateway {
   const GeolocatorUserLocationGateway();
-
   @override
   Future<bool> isLocationServiceEnabled() =>
       Geolocator.isLocationServiceEnabled();
-
   @override
   Future<LocationPermission> checkPermission() => Geolocator.checkPermission();
-
   @override
   Future<LocationPermission> requestPermission() =>
       Geolocator.requestPermission();
-
   @override
-  Future<Position?> getLastKnownPosition() {
-    if (kIsWeb) return Future.value();
-    return Geolocator.getLastKnownPosition();
-  }
-
+  Future<Position?> getLastKnownPosition() =>
+      kIsWeb ? Future.value() : Geolocator.getLastKnownPosition();
   @override
   Future<Position> getCurrentPosition({
     required LocationSettings locationSettings,
-  }) {
-    return Geolocator.getCurrentPosition(locationSettings: locationSettings);
-  }
-
+  }) => Geolocator.getCurrentPosition(locationSettings: locationSettings);
   @override
   Stream<Position> getPositionStream({
     required LocationSettings locationSettings,
-  }) {
-    return Geolocator.getPositionStream(locationSettings: locationSettings);
-  }
+  }) => Geolocator.getPositionStream(locationSettings: locationSettings);
 }
 
 class UserLocationController extends ValueNotifier<LocationSnapshot> {
@@ -64,223 +47,142 @@ class UserLocationController extends ValueNotifier<LocationSnapshot> {
     this.gateway = const GeolocatorUserLocationGateway(),
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
-       super(LocationSnapshot.idle(capturedAt: (now ?? DateTime.now)()));
-
+       super(.idle(capturedAt: (now ?? DateTime.now)()));
+  static const _t10 = Duration(seconds: 10);
   final UserLocationGateway gateway;
   final DateTime Function() _now;
-  bool _isDisposed = false;
-  bool _requestInFlight = false;
-  Future<LocationPermission>? _pendingPermission;
-  StreamSubscription<Position>? _positionSubscription;
-
-  /// Whether a continuous position stream is currently feeding [value].
-  bool get isTracking => _positionSubscription != null;
-
+  bool _disposed = false;
+  bool _busy = false;
+  int _trackingToken = 0;
+  int _fixGeneration = 0;
+  Future<LocationPermission>? _perm;
+  StreamSubscription<Position>? _sub;
+  bool get isTracking => _sub != null;
   Future<void> refresh() async {
-    if (_requestInFlight) return;
-    // The stream is already delivering fixes; re-entering "locating" would
-    // only flash the banner over a live dot.
-    if (isTracking && value.hasLocation) return;
-
-    _requestInFlight = true;
-    _setSnapshot(LocationSnapshot.locating(capturedAt: _now()));
-
-    var emittedCachedFix = false;
+    if (_busy || (isTracking && value.hasLocation)) return;
+    _busy = true;
+    final gen = _fixGeneration;
+    _set(.locating(capturedAt: _now()));
+    var emitted = false;
     try {
-      final failure = await _preflight();
-      if (failure != null) {
-        _setSnapshot(failure);
-        return;
-      }
-
+      if (await _preflight() case final fail?) return _set(fail);
       final cached = await gateway.getLastKnownPosition();
-      if (cached != null) {
-        emittedCachedFix = true;
-        _setSnapshot(_snapshotFromPosition(cached));
+      if (cached != null && _fixGeneration == gen) {
+        emitted = true;
+        _set(_fromPos(cached));
       }
-
       final fresh = await gateway.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
+        locationSettings: const .new(accuracy: .high, timeLimit: _t10),
       );
-      _setSnapshot(_snapshotFromPosition(fresh));
-    } on TimeoutException {
-      if (!emittedCachedFix) {
-        _setSnapshot(
-          LocationSnapshot.unavailable(
-            capturedAt: _now(),
-            message: 'Location timed out.',
-          ),
-        );
-      }
-    } on Exception catch (error) {
-      if (!emittedCachedFix) {
-        _setSnapshot(
-          LocationSnapshot.unavailable(
-            capturedAt: _now(),
-            message: error.toString(),
-          ),
-        );
+      if (_fixGeneration == gen) _set(_fromPos(fresh));
+    } on Object catch (e) {
+      if (!emitted && _fixGeneration == gen) {
+        _unavail(e is TimeoutException ? 'Location timed out.' : '$e');
       }
     } finally {
-      _requestInFlight = false;
+      _busy = false;
     }
   }
 
-  /// Subscribes to the platform position stream so [value] follows the user
-  /// as they move. No-op while already tracking.
   Future<void> startTracking() async {
-    if (_isDisposed || isTracking) return;
-
+    if (_disposed || isTracking) return;
+    final token = ++_trackingToken;
     try {
-      final failure = await _preflight();
-      if (_isDisposed) return;
-      if (failure != null) {
-        _setSnapshot(failure);
-        return;
-      }
-    } on Exception catch (error) {
-      _handleTrackingError(error);
+      final fail = await _preflight();
+      if (_disposed || token != _trackingToken || isTracking) return;
+      if (fail != null) return _set(fail);
+    } on Object catch (e) {
+      if (!_disposed && token == _trackingToken) _onError(e);
       return;
     }
-
-    if (isTracking) return;
-    _positionSubscription = gateway
+    _sub = gateway
         .getPositionStream(locationSettings: _trackingSettings())
-        .listen(
-          (position) => _setSnapshot(_snapshotFromPosition(position)),
-          onError: _handleTrackingError,
-        );
+        .listen((p) {
+          _fixGeneration++;
+          _set(_fromPos(p));
+        }, onError: _onError);
   }
 
   void stopTracking() {
-    unawaited(_positionSubscription?.cancel());
-    _positionSubscription = null;
+    _trackingToken++;
+    unawaited(_sub?.cancel());
+    _sub = null;
   }
 
-  /// Service + permission checks shared by [refresh] and [startTracking];
-  /// returns the failure snapshot to publish, or null when clear to proceed.
   Future<LocationSnapshot?> _preflight() async {
-    final servicesEnabled = await gateway.isLocationServiceEnabled();
-    if (!servicesEnabled) {
-      return LocationSnapshot.serviceDisabled(capturedAt: _now());
+    if (!await gateway.isLocationServiceEnabled()) {
+      return .serviceDisabled(capturedAt: _now());
     }
-
-    final permission = await _resolvePermission();
-    if (!_isPermissionGranted(permission)) {
-      return _permissionSnapshot(permission);
-    }
-    return null;
-  }
-
-  void _handleTrackingError(Object error) {
-    if (error is LocationServiceDisabledException) {
-      stopTracking();
-      _setSnapshot(LocationSnapshot.serviceDisabled(capturedAt: _now()));
-      return;
-    }
-    if (error is PermissionDeniedException) {
-      stopTracking();
-      _setSnapshot(LocationSnapshot.permissionDenied(capturedAt: _now()));
-      return;
-    }
-    // A transient stream error must not clobber a good fix.
-    if (!value.hasLocation) {
-      _setSnapshot(
-        LocationSnapshot.unavailable(
-          capturedAt: _now(),
-          message: error.toString(),
-        ),
-      );
-    }
-  }
-
-  LocationSettings _trackingSettings() {
-    const distanceFilterMeters = 5;
-    if (kIsWeb) {
-      return const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: distanceFilterMeters,
-      );
-    }
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.android => AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: distanceFilterMeters,
-        intervalDuration: const Duration(seconds: 2),
-      ),
-      TargetPlatform.iOS || TargetPlatform.macOS => AppleSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: distanceFilterMeters,
-        activityType: ActivityType.otherNavigation,
-        pauseLocationUpdatesAutomatically: true,
-      ),
-      _ => const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: distanceFilterMeters,
-      ),
+    return switch (await _resolvePermission()) {
+      .whileInUse || .always => null,
+      .deniedForever => .permissionDeniedForever(capturedAt: _now()),
+      _ => .permissionDenied(capturedAt: _now()),
     };
   }
 
-  /// [refresh] and [startTracking] preflight concurrently at startup, but
-  /// platforms reject overlapping permission prompts — so all callers share
-  /// one in-flight resolution.
-  Future<LocationPermission> _resolvePermission() {
-    return _pendingPermission ??= _checkAndRequestPermission().whenComplete(
-      () => _pendingPermission = null,
-    );
-  }
-
-  Future<LocationPermission> _checkAndRequestPermission() async {
-    final permission = await gateway.checkPermission();
-    if (permission == LocationPermission.denied ||
-        permission == LocationPermission.unableToDetermine) {
-      return gateway.requestPermission();
+  void _onError(Object e) {
+    if (e is LocationServiceDisabledException ||
+        e is PermissionDeniedException) {
+      stopTracking();
+      _set(
+        e is PermissionDeniedException
+            ? .permissionDenied(capturedAt: _now())
+            : .serviceDisabled(capturedAt: _now()),
+      );
+    } else if (!value.hasLocation) {
+      _unavail('$e');
     }
-    return permission;
   }
 
-  bool _isPermissionGranted(LocationPermission permission) =>
-      permission == LocationPermission.whileInUse ||
-      permission == LocationPermission.always;
-
-  LocationSnapshot _permissionSnapshot(LocationPermission permission) {
-    if (permission == LocationPermission.deniedForever) {
-      return LocationSnapshot.permissionDeniedForever(capturedAt: _now());
-    }
-    return LocationSnapshot.permissionDenied(capturedAt: _now());
-  }
-
-  LocationSnapshot _snapshotFromPosition(Position position) {
-    final fix = UserLocationFix(
-      coordinate: LocationCoordinate(
-        latitude: position.latitude,
-        longitude: position.longitude,
-      ),
-      accuracyMeters: position.accuracy,
-      timestamp: position.timestamp,
-      headingDegrees: position.heading,
-      speedMetersPerSecond: position.speed,
-    );
-
-    return LocationSnapshot.available(
+  Future<LocationPermission> _resolvePermission() => _perm ??= () async {
+    final p = await gateway.checkPermission();
+    return p == .denied || p == .unableToDetermine
+        ? await gateway.requestPermission()
+        : p;
+  }().whenComplete(() => _perm = null);
+  LocationSnapshot _fromPos(Position p) {
+    final c = LocationCoordinate(latitude: p.latitude, longitude: p.longitude);
+    return .available(
       capturedAt: _now(),
-      fix: fix,
-      nearestStop: nearestBayAreaTransitStop(fix.coordinate),
+      fix: .new(
+        coordinate: c,
+        accuracyMeters: p.accuracy,
+        timestamp: p.timestamp,
+        headingDegrees: p.heading,
+        speedMetersPerSecond: p.speed,
+      ),
+      nearestStop: nearestBayAreaTransitStop(c),
     );
   }
 
-  void _setSnapshot(LocationSnapshot snapshot) {
-    if (_isDisposed) return;
-    value = snapshot;
+  void _unavail(String msg) =>
+      _set(.unavailable(capturedAt: _now(), message: msg));
+  void _set(LocationSnapshot s) {
+    if (!_disposed) value = s;
   }
 
   @override
   void dispose() {
-    _isDisposed = true;
+    _disposed = true;
     stopTracking();
     super.dispose();
   }
 }
+
+const _baseTrack = LocationSettings(accuracy: .high, distanceFilter: 5);
+LocationSettings _trackingSettings() => kIsWeb
+    ? _baseTrack
+    : switch (defaultTargetPlatform) {
+        .android => AndroidSettings(
+          accuracy: .high,
+          distanceFilter: 5,
+          intervalDuration: const Duration(seconds: 2),
+        ),
+        .iOS || .macOS => AppleSettings(
+          accuracy: .high,
+          distanceFilter: 5,
+          activityType: .otherNavigation,
+          pauseLocationUpdatesAutomatically: true,
+        ),
+        _ => _baseTrack,
+      };

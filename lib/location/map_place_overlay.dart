@@ -16,24 +16,23 @@ class MapPlaceMarker {
   });
 
   factory MapPlaceMarker.fromPlaceResult(PlaceResult place) {
-    final latitude = place.latitude;
-    final longitude = place.longitude;
-    if (!_isValidCoordinate(latitude, longitude)) {
+    final lat = place.latitude;
+    final lng = place.longitude;
+    final coord = lat != null && lng != null
+        ? LocationCoordinate(latitude: lat, longitude: lng)
+        : null;
+    if (coord == null || !coord.isValid) {
       throw ArgumentError.value(
         place.id,
         'place',
         'Place markers require valid latitude and longitude.',
       );
     }
-
     return MapPlaceMarker(
       id: place.id,
       label: place.displayName,
       subtitle: place.formattedAddress,
-      coordinate: LocationCoordinate(
-        latitude: latitude!,
-        longitude: longitude!,
-      ),
+      coordinate: coord,
       kind: MapPlaceMarkerKind.searchResult,
       googleMapsUri: place.googleMapsUri,
     );
@@ -49,67 +48,64 @@ class MapPlaceMarker {
 
   static List<MapPlaceMarker> searchResultsFromPlaces(
     Iterable<PlaceResult> places,
-  ) {
-    return [
-      for (final place in places)
-        if (_isValidCoordinate(place.latitude, place.longitude))
-          MapPlaceMarker.fromPlaceResult(place),
-    ];
-  }
+  ) => [
+    for (final p in places)
+      if (p.latitude != null &&
+          p.longitude != null &&
+          LocationCoordinate(
+            latitude: p.latitude!,
+            longitude: p.longitude!,
+          ).isValid)
+        MapPlaceMarker.fromPlaceResult(p),
+  ];
 }
 
 class MapPlaceOverlayController extends ValueNotifier<List<MapPlaceMarker>> {
   MapPlaceOverlayController() : super(const []);
 
-  List<MapPlaceMarker> _searchResultMarkers = const [];
-  List<MapPlaceMarker> _savedItineraryMarkers = const [];
-  List<MapPlaceMarker> _modelAnnotationMarkers = const [];
+  List<MapPlaceMarker> _search = const [];
+  List<MapPlaceMarker> _saved = const [];
+  List<MapPlaceMarker> _annotations = const [];
 
-  List<MapPlaceMarker> get searchResultMarkers => _searchResultMarkers;
-
-  List<MapPlaceMarker> get savedItineraryMarkers => _savedItineraryMarkers;
-
-  List<MapPlaceMarker> get modelAnnotationMarkers => _modelAnnotationMarkers;
+  List<MapPlaceMarker> get searchResultMarkers => _search;
+  List<MapPlaceMarker> get savedItineraryMarkers => _saved;
+  List<MapPlaceMarker> get modelAnnotationMarkers => _annotations;
 
   void showSearchResults(Iterable<MapPlaceMarker> markers) {
-    _searchResultMarkers = List.unmodifiable(markers);
+    _search = List.unmodifiable(markers);
     _publish();
   }
 
   void clearSearchResults() {
-    if (_searchResultMarkers.isEmpty) return;
-    _searchResultMarkers = const [];
+    if (_search.isEmpty) return;
+    _search = const [];
     _publish();
   }
 
   void showSavedItineraryMarkers(Iterable<MapPlaceMarker> markers) {
-    _savedItineraryMarkers = List.unmodifiable(markers);
+    _saved = List.unmodifiable(markers);
     _publish();
   }
 
   void clearSavedItineraryMarkers() {
-    if (_savedItineraryMarkers.isEmpty) return;
-    _savedItineraryMarkers = const [];
+    if (_saved.isEmpty) return;
+    _saved = const [];
     _publish();
   }
 
   void showModelAnnotations(Iterable<MapPlaceMarker> markers) {
-    _modelAnnotationMarkers = List.unmodifiable(markers);
+    _annotations = List.unmodifiable(markers);
     _publish();
   }
 
   void clearModelAnnotations() {
-    if (_modelAnnotationMarkers.isEmpty) return;
-    _modelAnnotationMarkers = const [];
+    if (_annotations.isEmpty) return;
+    _annotations = const [];
     _publish();
   }
 
   void _publish() {
-    value = List.unmodifiable([
-      ..._modelAnnotationMarkers,
-      ..._savedItineraryMarkers,
-      ..._searchResultMarkers,
-    ]);
+    value = List.unmodifiable([..._annotations, ..._saved, ..._search]);
   }
 }
 
@@ -122,24 +118,10 @@ class MapPlaceOverlayScope extends InheritedWidget {
 
   final MapPlaceOverlayController controller;
 
-  static MapPlaceOverlayController? maybeOf(BuildContext context) {
-    return context
-        .getInheritedWidgetOfExactType<MapPlaceOverlayScope>()
-        ?.controller;
-  }
+  static MapPlaceOverlayController? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<MapPlaceOverlayScope>()?.controller;
 
   @override
-  bool updateShouldNotify(MapPlaceOverlayScope oldWidget) {
-    return oldWidget.controller != controller;
-  }
-}
-
-bool _isValidCoordinate(double? latitude, double? longitude) {
-  if (latitude == null || longitude == null) return false;
-  return latitude.isFinite &&
-      longitude.isFinite &&
-      latitude >= -90 &&
-      latitude <= 90 &&
-      longitude >= -180 &&
-      longitude <= 180;
+  bool updateShouldNotify(MapPlaceOverlayScope oldWidget) =>
+      oldWidget.controller != controller;
 }

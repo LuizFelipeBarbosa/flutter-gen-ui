@@ -17,29 +17,31 @@ class TransitJourney {
   });
 
   factory TransitJourney.fromJson(Map<String, Object?> json) {
-    final rawLegs = json_value
-        .mapList(json['legs'])
-        .map(TransitLeg.fromJson)
-        .toList();
-    final legs = _normalizeOakConnectorLegs(rawLegs);
-    final legDuration = legs.fold<int>(0, (total, leg) => total + leg.minutes);
+    final legs = [
+      for (final leg
+          in json_value.mapList(json['legs']).map(TransitLeg.fromJson))
+        _isOakConnectorRide(leg)
+            ? leg.copyWith(
+                minutes: oakAirportConnectorMinutes,
+                stops: oakAirportConnectorStops,
+              )
+            : leg,
+    ];
+    final legDuration = legs.fold<int>(0, (t, l) => t + l.minutes);
     final depart = json_value.string(json['depart'], '--:--');
-    final suppliedDuration = json_value.integer(json['duration']);
-    final duration = suppliedDuration > 0 ? suppliedDuration : legDuration;
-
+    final supplied = json_value.integer(json['duration']);
     var arrive = json_value.string(json['arrive']);
-    if (!_hasUsableArrival(arrive)) {
+    if (arrive.trim().isEmpty || arrive.trim() == '--:--') {
       arrive = legDuration > 0
           ? formatClockMinutes(parseClockMinutes(depart) + legDuration)
           : '';
     }
-
     return TransitJourney(
       from: json_value.string(json['from'], 'Origin'),
       to: json_value.string(json['to'], 'Destination'),
       depart: depart,
       arrive: arrive,
-      duration: duration,
+      duration: supplied > 0 ? supplied : legDuration,
       changes: json_value.integer(json['changes']),
       fare: json_value.string(json['fare']),
       crowd: json_value.string(json['crowd']),
@@ -80,35 +82,31 @@ class TransitJourney {
   String get fareLabel {
     final text = fare.trim();
     if (text.isEmpty) return '';
-    // Bare amounts keep the historic dollar prefix; fares that already carry
-    // a currency symbol or code render as supplied (£2.80, ¥210, 2.40 PLN).
-    final bareAmount = RegExp(r'^[\d.,\s\-–]+$').hasMatch(text);
-    return bareAmount ? '\$$text' : text;
+    return RegExp(r'^[\d.,\s\-–]+$').hasMatch(text) ? '\$$text' : text;
   }
 
-  String get factsLabel {
-    final changeText = changes == 0
-        ? 'Direct'
-        : changes == 1
-        ? '1 change'
-        : '$changes changes';
-    if (fareLabel.isEmpty) return changeText;
-    return '$changeText - $fareLabel';
-  }
+  bool get hasUsableTiming =>
+      duration > 0 &&
+      depart.isNotEmpty &&
+      depart != '--:--' &&
+      legs.any((leg) => leg.minutes > 0);
 
-  bool get hasUsableTiming {
-    if (duration <= 0) return false;
-    if (depart.isEmpty || depart == '--:--') return false;
-    return legs.any((leg) => leg.minutes > 0);
-  }
+  Map<String, Object?> toJson() => {
+    'from': from,
+    'to': to,
+    'depart': depart,
+    'arrive': arrive,
+    'duration': duration,
+    'changes': changes,
+    if (fare.isNotEmpty) 'fare': fare,
+    if (crowd.isNotEmpty) 'crowd': crowd,
+    if (recommended) 'recommended': recommended,
+    if (tag.isNotEmpty) 'tag': tag,
+    'legs': [for (final leg in legs) leg.toJson()],
+  };
 }
 
 enum TransitLegType { ride, change, walk }
-
-bool _hasUsableArrival(String arrive) {
-  final normalized = arrive.trim();
-  return normalized.isNotEmpty && normalized != '--:--';
-}
 
 class TransitLeg {
   const TransitLeg({
@@ -124,42 +122,22 @@ class TransitLeg {
     this.operatorName = '',
   });
 
-  factory TransitLeg.fromJson(Map<String, Object?> json) {
-    return TransitLeg(
-      type: switch (json_value.string(json['type'])) {
-        'change' => TransitLegType.change,
-        'walk' => TransitLegType.walk,
-        _ => TransitLegType.ride,
-      },
-      line: json_value.string(json['line']),
-      from: json_value.string(json['from']),
-      to: json_value.string(json['to']),
-      station: json_value.string(json['station']),
-      minutes: json_value.integer(json['mins']),
-      stops: json_value.nullableInteger(json['stops']),
-      lineColor: json_value.string(json['lineColor']),
-      lineLabel: json_value.string(json['lineLabel']),
-      operatorName: json_value.string(json['operatorName']),
-    );
-  }
-
-  TransitLeg copyWith({
-    int? minutes,
-    int? stops,
-  }) {
-    return TransitLeg(
-      type: type,
-      line: line,
-      from: from,
-      to: to,
-      station: station,
-      minutes: minutes ?? this.minutes,
-      stops: stops ?? this.stops,
-      lineColor: lineColor,
-      lineLabel: lineLabel,
-      operatorName: operatorName,
-    );
-  }
+  factory TransitLeg.fromJson(Map<String, Object?> json) => TransitLeg(
+    type: switch (json_value.string(json['type'])) {
+      'change' => TransitLegType.change,
+      'walk' => TransitLegType.walk,
+      _ => TransitLegType.ride,
+    },
+    line: json_value.string(json['line']),
+    from: json_value.string(json['from']),
+    to: json_value.string(json['to']),
+    station: json_value.string(json['station']),
+    minutes: json_value.integer(json['mins']),
+    stops: json_value.nullableInteger(json['stops']),
+    lineColor: json_value.string(json['lineColor']),
+    lineLabel: json_value.string(json['lineLabel']),
+    operatorName: json_value.string(json['operatorName']),
+  );
 
   final TransitLegType type;
   final String line;
@@ -172,12 +150,50 @@ class TransitLeg {
   final String lineLabel;
   final String operatorName;
 
+  TransitLeg copyWith({int? minutes, int? stops}) => TransitLeg(
+    type: type,
+    line: line,
+    from: from,
+    to: to,
+    station: station,
+    minutes: minutes ?? this.minutes,
+    stops: stops ?? this.stops,
+    lineColor: lineColor,
+    lineLabel: lineLabel,
+    operatorName: operatorName,
+  );
+
   TransitLine get resolvedLine => resolvedLineFor(
     id: line,
     colorHex: lineColor,
     label: lineLabel,
     operatorName: operatorName,
   );
+
+  Map<String, Object?> toJson() => switch (type) {
+    TransitLegType.ride => {
+      'type': 'ride',
+      'line': line,
+      'from': from,
+      'to': to,
+      'mins': minutes,
+      'stops': ?stops,
+      if (lineColor.isNotEmpty) 'lineColor': lineColor,
+      if (lineLabel.isNotEmpty) 'lineLabel': lineLabel,
+      if (operatorName.isNotEmpty) 'operatorName': operatorName,
+    },
+    TransitLegType.change => {
+      'type': 'change',
+      'station': station,
+      'mins': minutes,
+    },
+    TransitLegType.walk => {
+      'type': 'walk',
+      if (from.isNotEmpty) 'from': from,
+      'to': to,
+      'mins': minutes,
+    },
+  };
 }
 
 class TransitDeparture {
@@ -197,23 +213,25 @@ class TransitDeparture {
     this.lineColorHex,
   });
 
-  factory TransitDeparture.fromJson(Map<String, Object?> json) {
-    return TransitDeparture(
-      line: json_value.string(json['line'], fallbackTransitLine.id),
-      destination: json_value.string(json['dest'], 'Train'),
-      platform: json_value.nullableString(json['plat']),
-      minutes: json_value.integer(json['mins']),
-      live: json_value.boolean(json['live'], fallback: false),
-      lineLabel: json_value.nullableString(json['lineLabel']),
-      operatorName: json_value.nullableString(json['operatorName']),
-      operatorId: json_value.nullableString(json['operatorId']),
-      mode: json_value.nullableString(json['mode']),
-      serviceTime: _dateTime(json['serviceTime']),
-      serviceTimeKind: json_value.nullableString(json['serviceTimeKind']),
-      timeStatusLabel: json_value.nullableString(json['timeStatusLabel']),
-      lineColorHex: json_value.nullableString(json['lineColor']),
-    );
-  }
+  factory TransitDeparture.fromJson(Map<String, Object?> json) =>
+      TransitDeparture(
+        line: json_value.string(json['line'], fallbackTransitLine.id),
+        destination: json_value.string(json['dest'], 'Train'),
+        platform: json_value.nullableString(json['plat']),
+        minutes: json_value.integer(json['mins']),
+        live: json_value.boolean(json['live'], fallback: false),
+        lineLabel: json_value.nullableString(json['lineLabel']),
+        operatorName: json_value.nullableString(json['operatorName']),
+        operatorId: json_value.nullableString(json['operatorId']),
+        mode: json_value.nullableString(json['mode']),
+        serviceTime: switch (json['serviceTime']) {
+          final DateTime dt => dt,
+          final v => DateTime.tryParse(json_value.string(v)),
+        },
+        serviceTimeKind: json_value.nullableString(json['serviceTimeKind']),
+        timeStatusLabel: json_value.nullableString(json['timeStatusLabel']),
+        lineColorHex: json_value.nullableString(json['lineColor']),
+      );
 
   final String line;
   final String destination;
@@ -239,74 +257,10 @@ class TransitDeparture {
   );
 }
 
-class TransitTimeline {
-  const TransitTimeline({required this.steps, required this.arrive});
-
-  factory TransitTimeline.fromJourney(TransitJourney journey) {
-    var time = parseClockMinutes(journey.depart);
-    final steps = <TransitTimelineStep>[
-      TransitTimelineStep.origin(
-        station: journey.from,
-        time: formatClockMinutes(time),
-      ),
-    ];
-
-    for (final leg in journey.legs) {
-      final start = time;
-      time += leg.minutes;
-      switch (leg.type) {
-        case TransitLegType.ride:
-          steps.add(
-            TransitTimelineStep.ride(
-              line: leg.line,
-              to: leg.to,
-              minutes: leg.minutes,
-              stops: leg.stops,
-              startTime: formatClockMinutes(start),
-              lineColor: leg.lineColor,
-              lineLabel: leg.lineLabel,
-              operatorName: leg.operatorName,
-            ),
-          );
-        case TransitLegType.change:
-          steps.add(
-            TransitTimelineStep.change(
-              station: leg.station,
-              minutes: leg.minutes,
-              time: formatClockMinutes(start),
-            ),
-          );
-        case TransitLegType.walk:
-          steps.add(
-            TransitTimelineStep.walk(
-              to: leg.to,
-              minutes: leg.minutes,
-              startTime: formatClockMinutes(start),
-            ),
-          );
-      }
-    }
-
-    final computedArrive = journey.arrive.isEmpty
-        ? formatClockMinutes(time)
-        : journey.arrive;
-    steps.add(
-      TransitTimelineStep.destination(
-        station: journey.to,
-        time: computedArrive,
-      ),
-    );
-    return TransitTimeline(steps: steps, arrive: computedArrive);
-  }
-
-  final List<TransitTimelineStep> steps;
-  final String arrive;
-}
-
 enum TransitTimelineStepKind { origin, ride, change, walk, destination }
 
 class TransitTimelineStep {
-  const TransitTimelineStep._({
+  const TransitTimelineStep({
     required this.kind,
     required this.time,
     this.line = '',
@@ -318,77 +272,6 @@ class TransitTimelineStep {
     this.lineLabel = '',
     this.operatorName = '',
   });
-
-  factory TransitTimelineStep.origin({
-    required String station,
-    required String time,
-  }) {
-    return TransitTimelineStep._(
-      kind: TransitTimelineStepKind.origin,
-      station: station,
-      time: time,
-    );
-  }
-
-  factory TransitTimelineStep.ride({
-    required String line,
-    required String to,
-    required int minutes,
-    required String startTime,
-    int? stops,
-    String lineColor = '',
-    String lineLabel = '',
-    String operatorName = '',
-  }) {
-    return TransitTimelineStep._(
-      kind: TransitTimelineStepKind.ride,
-      line: line,
-      to: to,
-      minutes: minutes,
-      stops: stops,
-      time: startTime,
-      lineColor: lineColor,
-      lineLabel: lineLabel,
-      operatorName: operatorName,
-    );
-  }
-
-  factory TransitTimelineStep.change({
-    required String station,
-    required int minutes,
-    required String time,
-  }) {
-    return TransitTimelineStep._(
-      kind: TransitTimelineStepKind.change,
-      station: station,
-      minutes: minutes,
-      time: time,
-    );
-  }
-
-  factory TransitTimelineStep.walk({
-    required String to,
-    required int minutes,
-    required String startTime,
-  }) {
-    return TransitTimelineStep._(
-      kind: TransitTimelineStepKind.walk,
-      to: to,
-      minutes: minutes,
-      time: startTime,
-    );
-  }
-
-  factory TransitTimelineStep.destination({
-    required String station,
-    required String time,
-  }) {
-    return TransitTimelineStep._(
-      kind: TransitTimelineStepKind.destination,
-      station: station,
-      time: time,
-    );
-  }
 
   final TransitTimelineStepKind kind;
   final String time;
@@ -409,23 +292,62 @@ class TransitTimelineStep {
   );
 }
 
-DateTime? _dateTime(Object? value) {
-  if (value is DateTime) return value;
-  final text = json_value.nullableString(value);
-  if (text == null || text.isEmpty) return null;
-  return DateTime.tryParse(text);
-}
+class TransitTimeline {
+  const TransitTimeline({required this.steps, required this.arrive});
 
-List<TransitLeg> _normalizeOakConnectorLegs(List<TransitLeg> legs) {
-  return [
-    for (final leg in legs)
-      _isOakConnectorRide(leg)
-          ? leg.copyWith(
-              minutes: oakAirportConnectorMinutes,
-              stops: oakAirportConnectorStops,
-            )
-          : leg,
-  ];
+  factory TransitTimeline.fromJourney(TransitJourney journey) {
+    var time = parseClockMinutes(journey.depart);
+    final steps = <TransitTimelineStep>[
+      TransitTimelineStep(
+        kind: TransitTimelineStepKind.origin,
+        station: journey.from,
+        time: formatClockMinutes(time),
+      ),
+    ];
+    for (final leg in journey.legs) {
+      final start = formatClockMinutes(time);
+      time += leg.minutes;
+      steps.add(switch (leg.type) {
+        TransitLegType.ride => TransitTimelineStep(
+          kind: TransitTimelineStepKind.ride,
+          time: start,
+          line: leg.line,
+          to: leg.to,
+          minutes: leg.minutes,
+          stops: leg.stops,
+          lineColor: leg.lineColor,
+          lineLabel: leg.lineLabel,
+          operatorName: leg.operatorName,
+        ),
+        TransitLegType.change => TransitTimelineStep(
+          kind: TransitTimelineStepKind.change,
+          time: start,
+          station: leg.station,
+          minutes: leg.minutes,
+        ),
+        TransitLegType.walk => TransitTimelineStep(
+          kind: TransitTimelineStepKind.walk,
+          time: start,
+          to: leg.to,
+          minutes: leg.minutes,
+        ),
+      });
+    }
+    final arrive = journey.arrive.isEmpty
+        ? formatClockMinutes(time)
+        : journey.arrive;
+    steps.add(
+      TransitTimelineStep(
+        kind: TransitTimelineStepKind.destination,
+        station: journey.to,
+        time: arrive,
+      ),
+    );
+    return TransitTimeline(steps: steps, arrive: arrive);
+  }
+
+  final List<TransitTimelineStep> steps;
+  final String arrive;
 }
 
 bool _isOakConnectorRide(TransitLeg leg) {
@@ -433,58 +355,63 @@ bool _isOakConnectorRide(TransitLeg leg) {
       leg.line != oakAirportConnectorLineId) {
     return false;
   }
+  int kind(String value) {
+    final norm = value.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+    if (norm == 'cols' || norm == 'coliseum' || norm == 'coliseumbart') {
+      return 1;
+    }
+    if (const {
+      'oak',
+      'oakl',
+      'oakairport',
+      'oaklandairport',
+      'oaklandinternationalairport',
+    }.contains(norm)) {
+      return 2;
+    }
+    return 0;
+  }
 
-  final from = _oakConnectorStationKind(leg.from);
-  final to = _oakConnectorStationKind(leg.to);
-  return (from == _OakConnectorStation.coliseum &&
-          to == _OakConnectorStation.oakAirport) ||
-      (from == _OakConnectorStation.oakAirport &&
-          to == _OakConnectorStation.coliseum);
+  final f = kind(leg.from);
+  final t = kind(leg.to);
+  return (f == 1 && t == 2) || (f == 2 && t == 1);
 }
 
-enum _OakConnectorStation { coliseum, oakAirport }
-
-_OakConnectorStation? _oakConnectorStationKind(String value) {
-  final normalized = value.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
-  return switch (normalized) {
-    'cols' || 'coliseum' || 'coliseumbart' => _OakConnectorStation.coliseum,
-    'oak' ||
-    'oakl' ||
-    'oakairport' ||
-    'oaklandairport' ||
-    'oaklandinternationalairport' => _OakConnectorStation.oakAirport,
-    _ => null,
-  };
+int? tryParseClockMinutes(String value) {
+  final match = RegExp(
+    r'(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?',
+    caseSensitive: false,
+  ).firstMatch(value);
+  if (match == null) return null;
+  var hour = int.tryParse(match.group(1) ?? '');
+  final minute = int.tryParse(match.group(2) ?? '');
+  if (hour == null || minute == null || minute > 59) return null;
+  final suffix = match.group(3)?.toLowerCase();
+  if (suffix != null) {
+    if (hour < 1 || hour > 12) return null;
+    if (suffix == 'a' && hour == 12) hour = 0;
+    if (suffix == 'p' && hour != 12) hour += 12;
+  } else if (hour > 23) {
+    return null;
+  }
+  return (hour * 60 + minute) % 1440;
 }
 
-/// Minutes since midnight parsed from an `H:MM` clock string; 0 when no
-/// clock is present.
-int parseClockMinutes(String value) {
-  final match = RegExp(r'(\d{1,2}):(\d{2})').firstMatch(value);
-  if (match == null) return 0;
-  final hours = int.tryParse(match.group(1) ?? '') ?? 0;
-  final minutes = int.tryParse(match.group(2) ?? '') ?? 0;
-  return hours * 60 + minutes;
-}
+int parseClockMinutes(String value) => tryParseClockMinutes(value) ?? 0;
 
-/// An `H:MM` clock label for [minutes] since midnight, wrapping at 24h.
 String formatClockMinutes(int minutes) {
-  final normalized = minutes % 1440;
-  final hours = normalized ~/ 60;
-  final mins = normalized % 60;
-  return '$hours:${mins.toString().padLeft(2, '0')}';
+  final n = minutes % 1440;
+  return '${n ~/ 60}:${(n % 60).toString().padLeft(2, '0')}';
 }
 
-/// A stable identity for a journey's data, used to run select-on-appear
-/// side effects exactly once per distinct journey payload.
-String transitJourneyStateKey(TransitJourney journey) {
-  final legs = journey.legs
+String transitJourneyStateKey(TransitJourney j) {
+  final legs = j.legs
       .map(
-        (leg) =>
-            '${leg.type.name}:${leg.line}:${leg.from}:${leg.to}:'
-            '${leg.station}:${leg.minutes}:${leg.stops}',
+        (l) =>
+            '${l.type.name}:${l.line}:${l.from}:${l.to}:${l.station}:'
+            '${l.minutes}:${l.stops}',
       )
       .join('|');
-  return '${journey.from}|${journey.to}|${journey.depart}|${journey.arrive}|'
-      '${journey.duration}|${journey.changes}|$legs';
+  return '${j.from}|${j.to}|${j.depart}|${j.arrive}|${j.duration}|'
+      '${j.changes}|$legs';
 }

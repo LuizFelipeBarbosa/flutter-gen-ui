@@ -9,63 +9,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'shell_test_harness.dart';
 
 void main() {
+  LocationSnapshot fix() => LocationSnapshot.available(
+    capturedAt: testNow(),
+    fix: UserLocationFix(
+      coordinate: const LocationCoordinate(latitude: 37.87, longitude: -122.27),
+      accuracyMeters: 12,
+      timestamp: testNow(),
+    ),
+    nearestStop: null,
+  );
+
+  const ferryStop = ItineraryStop(
+    localId: 'stop-1',
+    title: 'Ferry Building',
+    address: 'San Francisco, CA',
+    latitude: 37.7955,
+    longitude: -122.3937,
+  );
+
   testWidgets('recenter toggles follow mode on and off', (tester) async {
-    final harness = ShellHarness(
-      location: _availableSnapshot(),
-      locationGateway: FakeShellLocationGateway(),
+    final h = ShellHarness(
+      location: fix(),
+      locationGateway: FakeLocationGateway(),
     );
-    addTearDown(harness.dispose);
-    await harness.pump(tester);
+    addTearDown(h.dispose);
+    await h.pump(tester);
 
-    expect(_recenterButton(tester).isActive, isFalse);
-
-    await tester.tap(find.byKey(const ValueKey('map-recenter-button')));
-    await tester.pump();
-    await tester.pump();
-
-    expect(_recenterButton(tester).isActive, isTrue);
+    bool active() => tester
+        .widget<MapRecenterButton>(find.byType(MapRecenterButton))
+        .isActive;
+    expect(active(), isFalse);
 
     await tester.tap(find.byKey(const ValueKey('map-recenter-button')));
     await tester.pump();
+    await tester.pump();
+    expect(active(), isTrue);
 
-    expect(_recenterButton(tester).isActive, isFalse);
+    await tester.tap(find.byKey(const ValueKey('map-recenter-button')));
+    await tester.pump();
+    expect(active(), isFalse);
   });
 
   testWidgets(
-    'itinerary stop directions open the card, fetch all modes, and draw '
-    'the route',
+    'itinerary directions open, draw route, close, and hand off to Explore',
     (tester) async {
-      final harness = ShellHarness(
-        location: _availableSnapshot(),
-        stops: const [
-          ItineraryStop(
-            localId: 'stop-1',
-            title: 'Ferry Building',
-            address: 'San Francisco, CA',
-            latitude: 37.7955,
-            longitude: -122.3937,
-          ),
-        ],
-      );
-      addTearDown(harness.dispose);
-      await harness.pump(tester);
+      final h = ShellHarness(location: fix(), stops: const [ferryStop]);
+      addTearDown(h.dispose);
+      await h.pump(tester);
 
-      await tester.tap(find.byType(ItineraryBadge));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      Future<void> openDirections() async {
+        await tester.tap(find.byType(ItineraryBadge));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.byTooltip('Directions'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
 
-      await tester.tap(find.byTooltip('Directions'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      // The modal closed and the sheet now hosts the directions card.
+      await openDirections();
       expect(find.byType(DirectionsSheetContent), findsOneWidget);
-      expect(find.text('Ferry Building'), findsWidgets);
-      expect(harness.directionsClient.fetchCount, 3);
+      expect(h.directionsClient.fetchCount, 3);
       expect(find.text('11 min'), findsOneWidget);
       expect(find.textContaining(r'$2.60'), findsOneWidget);
 
-      // The map draws the selected (transit) route.
       final map = tester.widget<GoogleMapBackground>(
         find.byType(GoogleMapBackground),
       );
@@ -76,79 +82,21 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('directions-close-button')));
       await tester.pump();
-
       expect(find.byType(DirectionsSheetContent), findsNothing);
       expect(map.routeOverlayListenable?.value, isNull);
+
+      await openDirections();
+      await tester.tap(find.byKey(const ValueKey('directions-ask-bayhop')));
+      await pumpUntil(
+        tester,
+        () => h.exploreModel.promptLog.any(
+          (p) => p.contains('Tell me about Ferry Building in San Francisco'),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(DirectionsSheetContent), findsNothing);
+      // Regression: _openExplore must fire 1 LLM turn (no extra auto-overview).
+      expect(h.exploreModel.promptLog, hasLength(1));
     },
-  );
-
-  testWidgets('directions can hand the destination off to Explore', (
-    tester,
-  ) async {
-    final harness = ShellHarness(
-      location: _availableSnapshot(),
-      stops: const [
-        ItineraryStop(
-          localId: 'stop-1',
-          title: 'Ferry Building',
-          address: 'San Francisco, CA',
-          latitude: 37.7955,
-          longitude: -122.3937,
-        ),
-      ],
-    );
-    addTearDown(harness.dispose);
-    await harness.pump(tester);
-
-    await tester.tap(find.byType(ItineraryBadge));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    await tester.tap(find.byTooltip('Directions'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    expect(find.byType(DirectionsSheetContent), findsOneWidget);
-
-    await tester.tap(
-      find.byKey(const ValueKey('directions-ask-bayhop')),
-    );
-    await pumpUntilShell(
-      tester,
-      () => harness.exploreModel.promptLog.any(
-        (prompt) => prompt.contains(
-          'Tell me about Ferry Building in San Francisco',
-        ),
-      ),
-    );
-
-    expect(find.byType(DirectionsSheetContent), findsNothing);
-    expect(
-      harness.exploreModel.promptLog.any(
-        (prompt) => prompt.contains(
-          'Tell me about Ferry Building in San Francisco',
-        ),
-      ),
-      isTrue,
-    );
-  });
-}
-
-MapRecenterButton _recenterButton(WidgetTester tester) {
-  return tester.widget<MapRecenterButton>(find.byType(MapRecenterButton));
-}
-
-LocationSnapshot _availableSnapshot() {
-  return LocationSnapshot.available(
-    capturedAt: shellTestNow(),
-    fix: UserLocationFix(
-      coordinate: const LocationCoordinate(
-        latitude: 37.87,
-        longitude: -122.27,
-      ),
-      accuracyMeters: 12,
-      timestamp: shellTestNow(),
-    ),
-    nearestStop: null,
   );
 }

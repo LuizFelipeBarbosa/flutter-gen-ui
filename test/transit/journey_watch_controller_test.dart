@@ -1,233 +1,109 @@
+import 'dart:async';
+
 import 'package:bayhop/transit/journey_watch.dart';
 import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+typedef _B = LiveDepartureBoard;
+typedef _C = JourneyWatchController;
+typedef _S = JourneyWatchStatus;
+const _db = 'Downtown Berkeley';
+
 void main() {
-  group('JourneyWatchController', () {
-    test(
-      'requires two consecutive late matches and recovers immediately',
-      () async {
-        final clock = _FakeClock(DateTime(2026, 7, 10, 9));
-        final client = _ScriptedClient([
-          _board(minutes: 15),
-          _board(minutes: 14),
-          _board(minutes: 12),
-        ]);
-        final controller = _controller(client, clock);
-        addTearDown(controller.dispose);
-
-        expect(await controller.startWatching(_target()), isTrue);
-        await _flush();
-        expect(controller.state.status, JourneyWatchStatus.watching);
-
-        await controller.pollNow();
-        expect(controller.state.status, JourneyWatchStatus.delayed);
-
-        await controller.pollNow();
-        expect(controller.state.status, JourneyWatchStatus.watching);
-        expect(controller.state.driftMinutes, 2);
-      },
+  void eq(Object? a, Object? b) => expect(a, b);
+  final reqs = <String>[];
+  late _Cl cl;
+  late bool ok;
+  Future<_S> p(_C c) => c.pollNow().then((_) => c.state.status);
+  Future<_C> go(_Cl client, {int m = 0, bool cal = false}) async {
+    final c = _C(
+      client: cl = client,
+      onReplan: reqs.add,
+      now: () => DateTime(2026, 7, 10, 9, m),
+      pollInterval: const Duration(days: 1),
     );
+    addTearDown(c.dispose);
+    ok = await c.startWatching(_tgt(cal: cal));
+    await Future<void>.delayed(Duration.zero);
+    return c;
+  }
 
-    test(
-      'Caltrain unknown probe fails closed and never starts polling',
-      () async {
-        final clock = _FakeClock(DateTime(2026, 7, 10, 9));
-        final client = _ScriptedClient([_emptyBoard]);
-        final controller = _controller(client, clock);
-        addTearDown(controller.dispose);
-
-        expect(
-          await controller.startWatching(
-            _target(source: JourneyWatchSource.caltrain511, lineId: 'caltrain'),
-          ),
-          isFalse,
-        );
-        expect(controller.state.status, JourneyWatchStatus.idle);
-        expect(controller.activeTarget, isNull);
-        expect(client.fetchCount, 1);
-
-        await controller.pollNow();
-        expect(client.fetchCount, 1);
-      },
-    );
-
-    test('two unknown polls after a successful start stop quietly', () async {
-      final clock = _FakeClock(DateTime(2026, 7, 10, 9));
-      final client = _ScriptedClient([
-        _board(minutes: 10),
-        _emptyBoard,
-        _emptyBoard,
-      ]);
-      final controller = _controller(client, clock);
-      addTearDown(controller.dispose);
-
-      await controller.startWatching(_target());
-      await _flush();
-      await controller.pollNow();
-      expect(controller.state.status, JourneyWatchStatus.watching);
-      await controller.pollNow();
-
-      expect(controller.state.status, JourneyWatchStatus.idle);
-      expect(controller.activeTarget, isNull);
-    });
-
-    test(
-      'a zero-minute matched row expires as departed and stops polling',
-      () async {
-        final clock = _FakeClock(DateTime(2026, 7, 10, 9, 10));
-        final client = _ScriptedClient([_board(minutes: 0)]);
-        final controller = _controller(client, clock);
-        addTearDown(controller.dispose);
-
-        await controller.startWatching(
-          _target(expectedBoardTime: DateTime(2026, 7, 10, 9, 10)),
-        );
-        await _flush();
-        expect(controller.state.status, JourneyWatchStatus.departed);
-
-        await controller.pollNow();
-        expect(client.fetchCount, 1);
-      },
-    );
-
-    test('replan sends the exact delayed request then stops', () async {
-      final clock = _FakeClock(DateTime(2026, 7, 10, 9));
-      final client = _ScriptedClient([
-        _board(minutes: 15),
-        _board(minutes: 14),
-      ]);
-      final requests = <String>[];
-      final controller = _controller(client, clock, onReplan: requests.add);
-      addTearDown(controller.dispose);
-
-      await controller.startWatching(_target());
-      await _flush();
-      await controller.pollNow();
-      controller.replan();
-
-      expect(requests, hasLength(1));
-      expect(
-        requests.single,
-        'LIVE UPDATE from the live departures feed: the Red Line from '
-        'Downtown Berkeley scheduled at 9:10 is now estimated in 14 min '
-        '(about +4 min late). Replan my trip from Downtown Berkeley to '
-        'Powell St leaving now; keep 1-3 best options.',
-      );
-      expect(controller.state.status, JourneyWatchStatus.idle);
-      expect(controller.activeTarget, isNull);
-    });
-
-    test('replan sends the exact missing request then stops', () async {
-      final clock = _FakeClock(DateTime(2026, 7, 10, 9));
-      final client = _ScriptedClient([
-        _board(minutes: 30),
-        _board(minutes: 29),
-      ]);
-      final requests = <String>[];
-      final controller = _controller(client, clock, onReplan: requests.add);
-      addTearDown(controller.dispose);
-
-      await controller.startWatching(_target());
-      await _flush();
-      await controller.pollNow();
-      expect(controller.state.status, JourneyWatchStatus.missing);
-      controller.replan();
-
-      expect(requests, hasLength(1));
-      expect(
-        requests.single,
-        'LIVE UPDATE from the live departures feed: the Red Line from '
-        'Downtown Berkeley scheduled at 9:10 no longer appears on the '
-        'live board. Replan my trip from Downtown Berkeley to Powell St '
-        'leaving now; keep 1-3 best options.',
-      );
-      expect(controller.state.status, JourneyWatchStatus.idle);
-    });
+  test('watch lifecycle, failures, replan, and overlap guard', () async {
+    final c = await go(_Cl.mins([15, 14, 12, null, null]));
+    eq([ok, c.state.status], [true, _S.watching]);
+    eq(await p(c), _S.delayed);
+    eq([await p(c), c.state.driftMinutes], [_S.watching, 2]);
+    eq(await p(c), _S.watching);
+    eq([await p(c), c.activeTarget], [_S.idle, null]);
+    final cal = await go(_Cl.mins([null]), cal: true);
+    await cal.pollNow();
+    eq([ok, cal.state.status], [false, _S.idle]);
+    eq([cal.activeTarget, cl.fetches], [null, 1]);
+    final dep = await go(_Cl.mins([0]), m: 10);
+    await dep.pollNow();
+    eq([dep.state.status, cl.fetches], [_S.departed, 1]);
+    String msg(String body) =>
+        'LIVE UPDATE from the live departures feed: the Red Line from $_db '
+        'scheduled at 9:10 $body Replan my trip from $_db to Powell St '
+        'leaving now; keep 1-3 best options.';
+    final rc = await go(_Cl.mins([15, 14]));
+    await rc.pollNow();
+    rc.replan();
+    eq(reqs.single, msg('is now estimated in 14 min (about +4 min late).'));
+    eq([rc.state.status, rc.activeTarget], [_S.idle, null]);
+    final mc = await go(_Cl.mins([30, 29]));
+    eq(await p(mc), _S.missing);
+    mc.replan();
+    eq(reqs.last, msg('no longer appears on the live board.'));
+    eq(mc.state.status, _S.idle);
+    final gate = Completer<_B>();
+    final gCl = _Cl((n) => n == 2 ? gate.future : Future.value(_b(10)));
+    final oc = await go(gCl);
+    final first = oc.pollNow();
+    await oc.pollNow();
+    eq(cl.fetches, 2);
+    gate.complete(_b(10));
+    await first;
+    await oc.pollNow();
+    eq(cl.fetches, 3);
   });
 }
 
-JourneyWatchController _controller(
-  LiveDeparturesClient client,
-  _FakeClock clock, {
-  void Function(String)? onReplan,
-}) => JourneyWatchController(
-  client: client,
-  onReplan: onReplan ?? (_) {},
-  now: clock.call,
-  pollInterval: const Duration(days: 1),
-);
-
-JourneyWatchTarget _target({
-  JourneyWatchSource source = JourneyWatchSource.bart,
-  String lineId = 'bart-red',
-  DateTime? expectedBoardTime,
-}) => JourneyWatchTarget(
-  source: source,
-  stationIdentifier: source == JourneyWatchSource.bart
-      ? 'DBRK'
-      : 'San Francisco Caltrain',
-  lineId: lineId,
+JourneyWatchTarget _tgt({bool cal = false}) => JourneyWatchTarget(
+  source: cal ? .caltrain511 : .bart,
+  stationIdentifier: cal ? 'San Francisco Caltrain' : 'DBRK',
+  lineId: cal ? 'caltrain' : 'bart-red',
   travelTowardListEnd: true,
-  toStationIndex: lineId == 'caltrain' ? 13 : 12,
-  expectedBoardTime: expectedBoardTime ?? DateTime(2026, 7, 10, 9, 10),
-  lineLabel: lineId == 'caltrain' ? 'Caltrain' : 'Red Line',
-  stationName: source == JourneyWatchSource.bart
-      ? 'Downtown Berkeley'
-      : 'San Francisco Caltrain',
-  journeyFrom: 'Downtown Berkeley',
+  toStationIndex: cal ? 13 : 12,
+  expectedBoardTime: DateTime(2026, 7, 10, 9, 10),
+  lineLabel: cal ? 'Caltrain' : 'Red Line',
+  stationName: cal ? 'San Francisco Caltrain' : _db,
+  journeyFrom: _db,
   journeyTo: 'Powell St',
   originalDepart: '9:10',
 );
-
-LiveDepartureBoard _board({required int minutes}) => LiveDepartureBoard(
-  station: 'Downtown Berkeley',
+_B _b(int? m) => _B(
+  station: _db,
   departures: [
-    LiveDeparture(
-      line: 'bart-red',
-      destination: 'Millbrae',
-      minutes: minutes,
-    ),
+    if (m != null)
+      LiveDeparture(line: 'bart-red', destination: 'Millbrae', minutes: m),
   ],
 );
 
-const _emptyBoard = LiveDepartureBoard(station: 'Station', departures: []);
-
-class _FakeClock {
-  _FakeClock(this.value);
-
-  DateTime value;
-  DateTime call() => value;
-}
-
-class _ScriptedClient extends LiveDeparturesClient {
-  _ScriptedClient(this.results);
-
-  final List<Object> results;
-  int fetchCount = 0;
-
-  Future<LiveDepartureBoard> _next() async {
-    fetchCount++;
-    final result = results.removeAt(0);
-    if (result is Exception) throw result;
-    return result as LiveDepartureBoard;
-  }
-
+class _Cl extends LiveDeparturesClient {
+  _Cl(this._fn);
+  _Cl.mins(List<int?> ms) : _fn = ((_) async => _b(ms.removeAt(0)));
+  final Future<_B> Function(int) _fn;
+  int fetches = 0;
   @override
-  Future<LiveDepartureBoard> fetchBartDepartures(String stationAbbr) => _next();
-
+  Future<_B> fetchBartDepartures(String s) => _fn(++fetches);
   @override
-  Future<LiveDepartureBoard> fetch511Departures({
+  Future<_B> fetch511Departures({
     String? agency,
     String? agencyName,
     String? stopCode,
     String? stopName,
     String? lineFilter,
-  }) => _next();
-}
-
-Future<void> _flush() async {
-  await Future<void>.delayed(Duration.zero);
-  await Future<void>.delayed(Duration.zero);
+  }) => _fn(++fetches);
 }

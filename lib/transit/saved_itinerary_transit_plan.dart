@@ -3,133 +3,57 @@ import 'package:bayhop/transit/google_routes_transit_client.dart';
 
 enum SavedItineraryTransitPlanStatus { available, partial, unavailable }
 
-class SavedItineraryTransitPlan {
-  const SavedItineraryTransitPlan({
-    required this.status,
-    required this.segments,
-    this.notes = const [],
-  });
+typedef SavedItineraryModeOption = ({
+  int minutes,
+  int distanceMeters,
+  String departClock,
+  String arriveClock,
+});
 
+class SavedItineraryTransitPlan {
+  const SavedItineraryTransitPlan(
+    this.status,
+    this.segments, [
+    this.notes = const [],
+  ]);
   final SavedItineraryTransitPlanStatus status;
   final List<SavedItineraryTransitSegment> segments;
   final List<String> notes;
-
   bool get available => status == SavedItineraryTransitPlanStatus.available;
-  bool get hasAvailableSegments {
-    return segments.any((segment) => segment.available);
-  }
+  bool get hasAvailableSegments => segments.any((s) => s.available);
+  bool get hasRenderableSegments => segments.any((s) => s.renderable);
 
-  /// Whether any hop gives the user a route to select — a transit journey or
-  /// walk/drive options. Gates whether a TransitItinerary is rendered at all.
-  bool get hasRenderableSegments {
-    return segments.any((segment) => segment.renderable);
-  }
-
-  /// The ready-to-render TransitItinerary component payload: the model is
-  /// instructed to copy this JSON verbatim as one component, so every
-  /// stop-to-stop hop becomes one page of the itinerary pager card.
-  Map<String, Object?> toStructuredJson() {
-    return {
-      'component': 'TransitItinerary',
-      'segments': _structuredSegments(),
-    };
-  }
-
+  Map<String, Object?> toStructuredJson() => {
+    'component': 'TransitItinerary',
+    'segments': [
+      for (final (i, s) in segments.indexed)
+        s._toJson(i + 1, i == segments.indexWhere((x) => x.available)),
+    ],
+  };
   String toPromptContext() {
-    final buffer = StringBuffer(
-      'Saved itinerary transit planner status: ${status.name}. ',
-    );
-    if (notes.isNotEmpty) buffer.write('Notes: ${notes.join(' ')} ');
-    if (segments.isEmpty) return buffer.toString().trim();
-
-    buffer.write('Segments: ');
-    for (var index = 0; index < segments.length; index++) {
-      if (index > 0) buffer.write(' ');
-      buffer.write('${index + 1}. ${segments[index].toPromptFacts()}');
-    }
-    return buffer.toString().trim();
-  }
-
-  List<Map<String, Object?>> _structuredSegments() {
-    final firstAvailableIndex = segments.indexWhere(
-      (segment) => segment.available,
-    );
-
+    final segs = [
+      for (final (i, s) in segments.indexed) '${i + 1}. ${s._facts()}',
+    ].join(' ');
     return [
-      for (var index = 0; index < segments.length; index++)
-        segments[index].toStructuredJson(
-          index: index + 1,
-          recommended: index == firstAvailableIndex,
-        ),
-    ];
-  }
-}
-
-/// A data-backed walk or drive time for a hop with no usable transit route.
-/// Clocks are computed from the hop's requested departure — the Routes API
-/// does not accept a departure time for WALK or DRIVE.
-class SavedItineraryModeOption {
-  const SavedItineraryModeOption({
-    required this.minutes,
-    required this.distanceMeters,
-    required this.departClock,
-    required this.arriveClock,
-  });
-
-  final int minutes;
-  final int distanceMeters;
-  final String departClock;
-  final String arriveClock;
-
-  Map<String, Object?> toJson() {
-    return {
-      'mins': minutes,
-      if (distanceMeters > 0) 'distanceMeters': distanceMeters,
-      'depart': departClock,
-      'arrive': arriveClock,
-    };
-  }
-
-  String toPromptFacts(String modeLabel) {
-    return '$modeLabel $minutes min (depart $departClock, '
-        'arrive $arriveClock)';
+      'Saved itinerary transit planner status: ${status.name}.',
+      if (notes.isNotEmpty) 'Notes: ${notes.join(' ')}',
+      if (segs.isNotEmpty) 'Segments: $segs',
+    ].join(' ');
   }
 }
 
 class SavedItineraryTransitSegment {
-  const SavedItineraryTransitSegment.available({
-    required this.fromName,
-    required this.toName,
-    required this.journey,
+  const SavedItineraryTransitSegment(
+    this.fromName,
+    this.toName,
     this.requestedDepartureTime,
     this.origin,
-    this.destination,
-  }) : note = null,
-       walkOption = null,
-       driveOption = null;
-
-  const SavedItineraryTransitSegment.unavailable({
-    required this.fromName,
-    required this.toName,
-    required this.note,
-    this.requestedDepartureTime,
-    this.origin,
-    this.destination,
-  }) : journey = null,
-       walkOption = null,
-       driveOption = null;
-
-  const SavedItineraryTransitSegment.alternatives({
-    required this.fromName,
-    required this.toName,
-    required this.note,
+    this.destination, {
+    this.journey,
     this.walkOption,
     this.driveOption,
-    this.requestedDepartureTime,
-    this.origin,
-    this.destination,
-  }) : journey = null;
-
+    this.note,
+  });
   final String fromName;
   final String toName;
   final DateTime? requestedDepartureTime;
@@ -139,90 +63,47 @@ class SavedItineraryTransitSegment {
   final LocationCoordinate? origin;
   final LocationCoordinate? destination;
   final String? note;
-
   bool get available => journey != null;
   bool get hasModeOptions => walkOption != null || driveOption != null;
-
-  /// Whether this hop gives the user a route to select — a transit journey
-  /// or at least one walk/drive option.
   bool get renderable => available || hasModeOptions;
 
-  Map<String, Object?> toStructuredJson({
-    required int index,
-    required bool recommended,
-  }) {
-    final segment = {
-      'index': index,
-      'status': available
-          ? 'available'
-          : hasModeOptions
-          ? 'alternatives'
-          : 'unavailable',
-      'from': fromName,
-      'to': toName,
-      'fromLat': _roundCoordinate(origin?.latitude),
-      'fromLng': _roundCoordinate(origin?.longitude),
-      'toLat': _roundCoordinate(destination?.latitude),
-      'toLng': _roundCoordinate(destination?.longitude),
-      'requestedDeparture': requestedDepartureTime == null
-          ? null
-          : _formatDateTime(requestedDepartureTime!),
-    };
-
-    final journey = this.journey;
-    if (journey == null) {
-      return {
-        ...segment,
-        'walk': walkOption?.toJson(),
-        'drive': driveOption?.toJson(),
-        'note': note,
-      }..removeWhere((_, value) => value == null || value == '');
-    }
-
-    return {
-      ...segment,
-      'journey': journey.toTransitJourneyJson(
-        recommended: recommended,
-        tag: '',
-      ),
-    }..removeWhere((_, value) => value == null || value == '');
-  }
-
-  String toPromptFacts() {
-    final routeLabel = '$fromName to $toName';
-    final plannedAt = requestedDepartureTime == null
-        ? ''
-        : ' requested departure ${_formatDateTime(requestedDepartureTime!)}.';
-    final journey = this.journey;
-    if (journey == null) {
-      if (hasModeOptions) {
-        final options = [
-          if (walkOption case final walk?) walk.toPromptFacts('walk'),
-          if (driveOption case final drive?) drive.toPromptFacts('drive'),
-        ].join(' or ');
-        return '$routeLabel has no transit route; data-backed options: '
-                '$options.$plannedAt'
-            .trim();
-      }
-      return '$routeLabel unavailable.$plannedAt ${note ?? ''}'.trim();
-    }
-
-    return '${journey.toPromptFacts(label: routeLabel)}$plannedAt';
+  Map<String, Object?> _toJson(int index, bool rec) => {
+    'index': index,
+    'status': available
+        ? 'available'
+        : hasModeOptions
+        ? 'alternatives'
+        : 'unavailable',
+    'from': fromName,
+    'to': toName,
+    'fromLat': _r(origin?.latitude),
+    'fromLng': _r(origin?.longitude),
+    'toLat': _r(destination?.latitude),
+    'toLng': _r(destination?.longitude),
+    if (requestedDepartureTime case final dt?)
+      'requestedDeparture': '${dt.isUtc ? dt.toLocal() : dt}'.substring(0, 16),
+    'journey': journey?.toTransitJourneyJson(recommended: rec, tag: ''),
+    'walk': _modeJson(walkOption),
+    'drive': _modeJson(driveOption),
+    'note': note,
+  }..removeWhere((_, v) => v == null || v == '');
+  String _facts() {
+    final l = '$fromName to $toName';
+    if (journey case final j?) return j.toPromptFacts(label: l);
+    if (!hasModeOptions) return '$l unavailable. ${note ?? ''}'.trim();
+    return '$l: ${[
+      if (walkOption case final w?) 'walk ${w.minutes} min',
+      if (driveOption case final d?) 'drive ${d.minutes} min',
+    ].join(' or ')}.';
   }
 }
 
-/// 5 decimals ≈ 1 m — plenty for route endpoints, and keeps the
-/// LLM-copied JSON compact.
-double? _roundCoordinate(double? value) {
-  if (value == null) return null;
-  return double.parse(value.toStringAsFixed(5));
-}
-
-String _formatDateTime(DateTime value) {
-  final local = value.isUtc ? value.toLocal() : value;
-  final hour = local.hour.toString().padLeft(2, '0');
-  final minute = local.minute.toString().padLeft(2, '0');
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${local.month.toString().padLeft(2, '0')}-'
-      '${local.day.toString().padLeft(2, '0')} $hour:$minute';
-}
+Map<String, Object?>? _modeJson(SavedItineraryModeOption? o) => o == null
+    ? null
+    : {
+        'mins': o.minutes,
+        if (o.distanceMeters > 0) 'distanceMeters': o.distanceMeters,
+        'depart': o.departClock,
+        'arrive': o.arriveClock,
+      };
+double? _r(double? v) => v == null ? null : double.parse(v.toStringAsFixed(5));

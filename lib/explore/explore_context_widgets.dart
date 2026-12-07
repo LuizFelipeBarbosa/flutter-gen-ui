@@ -1,224 +1,68 @@
 import 'package:bayhop/explore/explore_context_scope.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
-import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
+import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
-/// A horizontal strip of tappable context chips (weather/budget/vibe cues)
-/// that ask the model to lean into that theme for the next suggestions.
+typedef _C = BayHopColors;
+
 class ContextChipRow extends StatelessWidget {
-  /// Creates a [ContextChipRow].
   const ContextChipRow({
     required this.chips,
     required this.onAction,
     super.key,
   });
-
-  /// Builds a [ContextChipRow] from a catalog item's JSON data.
-  factory ContextChipRow.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
-    return ContextChipRow(
-      chips: json_value
-          .stringList(json['chips'])
-          .take(8)
-          .toList(growable: false),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
-    );
-  }
-
-  /// The chip labels, 1-8 entries.
+  factory ContextChipRow.fromContext(CatalogItemContext ctx) => ContextChipRow(
+    chips: j.stringList(j.map(ctx.data)['chips']).take(8).toList(),
+    onAction: exploreActionDispatcher(ctx),
+  );
   final List<String> chips;
-
-  /// Called with `'regenerate'` and an instruction/label context when a
-  /// chip is tapped.
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
-  Widget build(BuildContext context) {
-    if (chips.isEmpty) return const SizedBox.shrink();
-
-    return BayHopEdgeFadeChipStrip(
-      child: SizedBox(
-        height: 38,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: chips.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 8),
-          itemBuilder: (context, index) {
-            final chip = chips[index];
-            return ActionChip(
-              label: Text(chip),
-              labelStyle: BayHopText.body(
-                size: 12.5,
-                weight: FontWeight.w600,
-              ),
-              backgroundColor: _chipTintFor(chip),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => onAction('regenerate', {
-                'instruction': 'Lean into "$chip" for the next suggestions.',
-                'label': chip,
-              }),
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => exStrip(38, chips.length, (_, i) {
+    final c = chips[i];
+    final ins = 'Lean into "$c" for the next suggestions.';
+    void f() => onAction('regenerate', {'instruction': ins, 'label': c});
+    return exChip(c, f, bg: _tint(c), st: exSt(12.5, _C.ink, .w600));
+  });
 }
 
-/// A single regeneration suggestion offered by [RegenerationActions].
 class RegenerationAction {
-  /// Creates a [RegenerationAction].
   const RegenerationAction({required this.label, required this.instruction});
-
-  /// Parses a [RegenerationAction] from JSON.
-  factory RegenerationAction.fromJson(JsonMap json) {
-    return RegenerationAction(
-      label: json_value.string(json['label']),
-      instruction: json_value.string(json['instruction']),
-    );
-  }
-
-  /// The short label shown on the chip.
+  factory RegenerationAction.fromJson(JsonMap m) => RegenerationAction(
+    label: j.string(m['label']),
+    instruction: j.string(m['instruction']),
+  );
   final String label;
-
-  /// The instruction sent to the model when the chip is tapped.
   final String instruction;
 }
 
-/// A horizontal strip of "regenerate with this instruction" action chips.
 class RegenerationActions extends StatelessWidget {
-  /// Creates a [RegenerationActions] strip.
   const RegenerationActions({
     required this.actions,
     required this.onAction,
     super.key,
   });
-
-  /// Builds a [RegenerationActions] strip from a catalog item's JSON data.
-  factory RegenerationActions.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory RegenerationActions.fromContext(CatalogItemContext ctx) {
+    final raw = j.mapList(j.map(ctx.data)['actions']).take(8);
     return RegenerationActions(
-      actions: [
-        for (final item in json_value.mapList(json['actions']))
-          RegenerationAction.fromJson(item),
-      ].take(8).toList(growable: false),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      actions: [for (final m in raw) RegenerationAction.fromJson(m)],
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
-  /// The 2-8 regeneration suggestions.
   final List<RegenerationAction> actions;
-
-  /// Called with `'regenerate'` and an instruction/label context when an
-  /// action chip is tapped.
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
-  Widget build(BuildContext context) {
-    if (actions.isEmpty) return const SizedBox.shrink();
-
-    return BayHopEdgeFadeChipStrip(
-      child: SizedBox(
-        height: 40,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: actions.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 8),
-          itemBuilder: (context, index) {
-            final action = actions[index];
-            return ActionChip(
-              avatar: const Icon(Icons.auto_awesome_rounded, size: 15),
-              label: Text(action.label),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => onAction('regenerate', {
-                'instruction': action.instruction,
-                'label': action.label,
-              }),
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => exStrip(40, actions.length, (_, i) {
+    final a = actions[i];
+    final d = {'instruction': a.instruction, 'label': a.label};
+    void f() => onAction('regenerate', d);
+    return exChip(a.label, f, ic: Icons.auto_awesome_rounded);
+  });
 }
 
-/// Renders a fact's value, replacing it with a muted italic `Unknown` (never
-/// hidden, never bold) when the model marked it `'unknown'`.
-class _FactValue extends StatelessWidget {
-  const _FactValue(this.value, {this.style});
-
-  final String value;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
-    final base = style ?? BayHopText.body(size: 12.5, color: BayHopColors.ink2);
-    if (value.trim().toLowerCase() != 'unknown') {
-      return Text(value, style: base);
-    }
-
-    return Text(
-      'Unknown',
-      style: base.copyWith(
-        color: BayHopColors.muted,
-        fontStyle: FontStyle.italic,
-        fontWeight: FontWeight.w500,
-      ),
-    );
-  }
-}
-
-class _NoteRow extends StatelessWidget {
-  const _NoteRow({required this.icon, required this.value});
-
-  final IconData icon;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 15, color: BayHopColors.muted),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _FactValue(
-            value,
-            style: BayHopText.body(
-              size: 12.5,
-              color: BayHopColors.ink2,
-              height: 1.3,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// A grounded context card surfacing live weather/time plus day, crowd,
-/// safety, and accessibility notes, with a sources footer.
 class ContextInfoPanel extends StatelessWidget {
-  /// Creates a [ContextInfoPanel].
   const ContextInfoPanel({
     this.weatherLabel,
     this.localTimeLabel,
@@ -231,205 +75,72 @@ class ContextInfoPanel extends StatelessWidget {
     this.text,
     super.key,
   });
-
-  /// Builds a [ContextInfoPanel] from a catalog item's JSON data.
-  factory ContextInfoPanel.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory ContextInfoPanel.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
     return ContextInfoPanel(
-      weatherLabel: json_value.nullableString(json['weatherLabel']),
-      localTimeLabel: json_value.nullableString(json['localTimeLabel']),
-      dayNote: json_value.nullableString(json['dayNote']),
-      crowdNote: json_value.nullableString(json['crowdNote']),
-      safetyNote: json_value.nullableString(json['safetyNote']),
-      accessibilityNote: json_value.nullableString(json['accessibilityNote']),
-      sources: json_value
-          .stringList(json['sources'])
-          .take(4)
-          .toList(growable: false),
-      tone: json_value.string(json['tone'], 'info'),
-      text: json_value.nullableString(json['text']),
+      weatherLabel: j.nullableString(m['weatherLabel']),
+      localTimeLabel: j.nullableString(m['localTimeLabel']),
+      dayNote: j.nullableString(m['dayNote']),
+      crowdNote: j.nullableString(m['crowdNote']),
+      safetyNote: j.nullableString(m['safetyNote']),
+      accessibilityNote: j.nullableString(m['accessibilityNote']),
+      sources: j.stringList(m['sources']).take(4).toList(),
+      tone: j.string(m['tone'], 'info'),
+      text: j.nullableString(m['text']),
     );
   }
-
-  /// A model-drafted weather label, overwritten by the live value when an
-  /// [ExploreContextScope] is available.
   final String? weatherLabel;
-
-  /// A model-drafted local-time label, overwritten by the live value when
-  /// an [ExploreContextScope] is available.
   final String? localTimeLabel;
-
-  /// A short note about the day (holidays, events), subject to the
-  /// "unknown" convention.
   final String? dayNote;
-
-  /// A short note about expected crowds, subject to the "unknown"
-  /// convention.
   final String? crowdNote;
-
-  /// A short safety note, subject to the "unknown" convention.
   final String? safetyNote;
-
-  /// A short accessibility note, subject to the "unknown" convention.
   final String? accessibilityNote;
-
-  /// Up to four data source ids: `google_places`, `google_routes`,
-  /// `open_meteo`, or `model_estimate`.
   final List<String> sources;
-
-  /// The panel's tone: `info` or `warning`.
   final String tone;
-
-  /// An optional paragraph shown above the fact rows.
   final String? text;
-
   @override
   Widget build(BuildContext context) {
-    final warning = tone.trim().toLowerCase() == 'warning';
-    final accent = warning ? BayHopColors.warn : BayHopColors.aiBlue;
-
-    final controller = ExploreContextScope.maybeOf(context);
-    final liveWeather = controller?.weather?.promptLabel;
-    final liveLocalTime = controller?.cityLocalTime;
-    final resolvedWeather = liveWeather ?? weatherLabel;
-    final resolvedLocalTime = liveLocalTime == null
-        ? localTimeLabel
-        : _formatLocalDayTime(liveLocalTime);
-
-    final rows = <Widget>[
-      if (resolvedWeather != null)
-        _NoteRow(icon: Icons.wb_sunny_rounded, value: resolvedWeather),
-      if (resolvedLocalTime != null)
-        _NoteRow(icon: Icons.schedule_rounded, value: resolvedLocalTime),
-      if (dayNote != null) _NoteRow(icon: Icons.event_rounded, value: dayNote!),
-      if (crowdNote != null)
-        _NoteRow(icon: Icons.groups_rounded, value: crowdNote!),
-      if (safetyNote != null)
-        _NoteRow(icon: Icons.shield_rounded, value: safetyNote!),
-      if (accessibilityNote != null)
-        _NoteRow(icon: Icons.accessible_rounded, value: accessibilityNote!),
+    final warn = tone.trim().toLowerCase() == 'warning';
+    final acc = warn ? _C.warn : _C.aiBlue;
+    final c = ExploreContextScope.maybeOf(context);
+    final t = c?.cityLocalTime;
+    final tm = t == null ? localTimeLabel : j.formatLocalDayTime(t);
+    final st = exSt(12.5, _C.ink2, .w500, 1.3);
+    final rows = [
+      (Icons.wb_sunny_rounded, c?.weather?.promptLabel ?? weatherLabel),
+      (Icons.schedule_rounded, tm),
+      (Icons.event_rounded, dayNote),
+      (Icons.groups_rounded, crowdNote),
+      (Icons.shield_rounded, safetyNote),
+      (Icons.accessible_rounded, accessibilityNote),
     ];
-
-    return Container(
-      width: double.infinity,
-      decoration: bayHopCardDecoration(),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(width: 4, color: accent),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          warning
-                              ? Icons.warning_amber_rounded
-                              : Icons.info_outline_rounded,
-                          size: 18,
-                          color: accent,
-                        ),
-                        if (text != null) ...[
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              text!,
-                              style: BayHopText.body(
-                                color: BayHopColors.ink2,
-                                height: 1.35,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (rows.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      for (var index = 0; index < rows.length; index++)
-                        Padding(
-                          padding: EdgeInsets.only(
-                            bottom: index == rows.length - 1 ? 0 : 7,
-                          ),
-                          child: rows[index],
-                        ),
-                    ],
-                    if (sources.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Sources: ${_sourceLabels(sources).join(' · ')}',
-                        style: BayHopText.body(
-                          size: 11,
-                          color: BayHopColors.faint,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    final d = warn ? Icons.warning_amber_rounded : Icons.info_outline_rounded;
+    final src = sources.map((s) => _src[s] ?? s).join(' · ');
+    final tx = text == null ? null : exE(Text(text!, style: BayHopText.ink2));
+    final kids = <Widget>[
+      exRow([exIc(d, 18, acc), ?tx], 8),
+      for (final (i, v) in rows)
+        if (v != null)
+          ExploreFactRow(icon: i, value: v, iconSize: 15, textStyle: st),
+      if (sources.isNotEmpty) Text('Sources: $src', style: BayHopText.faint),
+    ];
+    final bd = exE(exPad(exCol(kids, 8), 14));
+    final r = exRowS([Container(width: 4, color: acc), bd]);
+    return exCard0(IntrinsicHeight(child: r));
   }
 }
 
-// ---------------------------------------------------------------------------
-// Keyword tint + source label + JSON helpers (unchanged behavior).
-// ---------------------------------------------------------------------------
-
-Color _chipTintFor(String label) {
-  final lower = label.toLowerCase();
-  if (_matchesAny(lower, const ['rain', 'indoor', 'cozy'])) {
-    return BayHopColors.aiBlue.withValues(alpha: 0.12);
-  }
-  if (_matchesAny(lower, const ['cheap', 'free', 'budget'])) {
-    return BayHopColors.good.withValues(alpha: 0.12);
-  }
-  if (_matchesAny(lower, const ['scenic', 'view', 'sunny'])) {
-    return BayHopColors.aiPurple.withValues(alpha: 0.12);
-  }
-  if (_matchesAny(lower, const ['night', 'late'])) {
-    return BayHopColors.ink.withValues(alpha: 0.08);
-  }
-  return BayHopColors.chipBg;
+Color _tint(String s) {
+  bool h(String k) => k.split('|').any(s.toLowerCase().contains);
+  if (h('rain|indoor|cozy')) return _C.aiBlue.withValues(alpha: 0.12);
+  if (h('cheap|free|budget')) return _C.good.withValues(alpha: 0.12);
+  if (h('scenic|view|sunny')) return _C.aiPurple.withValues(alpha: 0.12);
+  return h('night|late') ? _C.ink.withValues(alpha: 0.08) : _C.chipBg;
 }
 
-bool _matchesAny(String value, List<String> keywords) =>
-    keywords.any(value.contains);
-
-List<String> _sourceLabels(List<String> sources) {
-  return [for (final source in sources) _sourceLabel(source)];
-}
-
-String _sourceLabel(String source) {
-  return switch (source) {
-    'google_places' => 'Google Places',
-    'google_routes' => 'Google Routes',
-    'open_meteo' => 'Open-Meteo',
-    'model_estimate' => 'model estimate',
-    _ => source,
-  };
-}
-
-const List<String> _weekdayAbbreviations = [
-  'Mon',
-  'Tue',
-  'Wed',
-  'Thu',
-  'Fri',
-  'Sat',
-  'Sun',
-];
-
-String _formatLocalDayTime(DateTime time) {
-  final hour = time.hour.toString().padLeft(2, '0');
-  final minute = time.minute.toString().padLeft(2, '0');
-  return '${_weekdayAbbreviations[time.weekday - 1]} $hour:$minute';
-}
+const Map<String, String> _src = {
+  'google_places': 'Google Places',
+  'google_routes': 'Google Routes',
+  'open_meteo': 'Open-Meteo',
+  'model_estimate': 'model estimate',
+};

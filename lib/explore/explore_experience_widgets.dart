@@ -1,23 +1,22 @@
-import 'dart:async';
-
 import 'package:bayhop/explore/explore_context_scope.dart';
 import 'package:bayhop/explore/explore_widgets.dart';
+import 'package:bayhop/explore/itinerary_scope.dart';
 import 'package:bayhop/places/places.dart';
 import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
-import 'package:bayhop/util/strings.dart' as strings;
+import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
-/// An image-forward hero card introducing a city's recommendation theme.
-///
-/// Enriches [placeQuery] with a Google Places photo when provided (falling
-/// back to the BayHop AI gradient otherwise), and prefers the live
-/// weather/local-time from [ExploreContextScope] over the model-drafted
-/// [contextLine]. Not tappable: this card has no action.
-class ExploreHeroCard extends StatefulWidget {
-  /// Creates an [ExploreHeroCard].
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+const Color _w = Colors.white;
+const Color _bBg = Color(0x33FFFFFF);
+const Color _bBd = Color(0x47FFFFFF);
+const Color _cBg = Color(0x29FFFFFF);
+const IconData _bmOn = Icons.bookmark_added_rounded;
+
+class ExploreHeroCard extends StatelessWidget {
   const ExploreHeroCard({
     required this.city,
     required this.theme,
@@ -28,325 +27,67 @@ class ExploreHeroCard extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  /// Builds an [ExploreHeroCard] from a catalog item's JSON data.
-  factory ExploreHeroCard.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory ExploreHeroCard.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
     return ExploreHeroCard(
-      city: json_value.string(json['city'], 'Your city'),
-      theme: json_value.string(json['theme']),
-      greeting: json_value.nullableString(json['greeting']),
-      contextLine: json_value.nullableString(json['contextLine']),
-      badges: json_value
-          .stringList(json['badges'])
-          .take(4)
-          .toList(growable: false),
-      placeQuery: json_value.nullableString(json['placeQuery']),
+      city: j.string(m['city'], 'Your city'),
+      theme: j.string(m['theme']),
+      greeting: j.nullableString(m['greeting']),
+      contextLine: j.nullableString(m['contextLine']),
+      badges: j.stringList(m['badges']).take(4).toList(),
+      placeQuery: j.nullableString(m['placeQuery']),
     );
   }
-
-  /// The city this recommendation theme is for.
   final String city;
-
-  /// A one-sentence recommendation theme.
   final String theme;
-
-  /// An optional short greeting shown above [city].
   final String? greeting;
-
-  /// A model-drafted weather/time line, overwritten by live values when an
-  /// [ExploreContextScope] is available.
   final String? contextLine;
-
-  /// Up to four short badge labels overlaid on the header photo.
   final List<String> badges;
-
-  /// A Google Places text-search query used to enrich the header photo.
   final String? placeQuery;
-
-  /// Injectable Places client, mainly for tests.
   final GooglePlacesClient? client;
-
   @override
-  State<ExploreHeroCard> createState() => _ExploreHeroCardState();
-}
-
-class _ExploreHeroCardState extends State<ExploreHeroCard>
-    with PlacesClientResolver<ExploreHeroCard> {
-  Uri? _photoUri;
-
-  @override
-  GooglePlacesClient? get widgetPlacesClient => widget.client;
-
-  @override
-  void onPlacesClientReady() => unawaited(_loadPhoto());
-
-  @override
-  void didUpdateWidget(covariant ExploreHeroCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.placeQuery != widget.placeQuery) {
-      _photoUri = null;
-      unawaited(_loadPhoto());
-    }
-  }
-
-  Future<void> _loadPhoto() async {
-    final placeQuery = widget.placeQuery?.trim();
-    if (placeQuery == null || placeQuery.isEmpty) return;
-
-    try {
-      final results = await placesClient.searchText(
-        query: placeQuery,
-        maxResultCount: 1,
-      );
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-      if (results.isEmpty) return;
-
-      final photo = results.first.primaryPhoto;
-      if (photo == null) return;
-      setState(() {
-        _photoUri = placesClient.photoMediaUri(
-          photo,
-          maxWidthPx: 1200,
-          maxHeightPx: 720,
-        );
-      });
-    } on Object {
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final contextLine = _liveContextLine(context) ?? widget.contextLine;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: SizedBox(
-        width: double.infinity,
-        height: 240,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            ExploreNetworkImage(
-              imageUrl: _photoUri?.toString(),
-              fallbackImageUrl: null,
-              fallbackIcon: Icons.travel_explore_rounded,
-              logicalHeight: 240,
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.06),
-                    Colors.black.withValues(alpha: 0.74),
-                  ],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (widget.badges.isNotEmpty)
-                    Wrap(
-                      spacing: 7,
-                      runSpacing: 7,
-                      children: [
-                        for (final badge in widget.badges)
-                          _HeroBadgeChip(label: badge),
-                      ],
-                    ),
-                  const Spacer(),
-                  if (widget.greeting != null) ...[
-                    Text(
-                      widget.greeting!,
-                      style: BayHopText.body(
-                        size: 13,
-                        color: Colors.white.withValues(alpha: 0.8),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                  ],
-                  Text(
-                    widget.city,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: BayHopText.display(
-                      size: 26,
-                      color: Colors.white,
-                      height: 1.05,
-                    ),
-                  ),
-                  if (widget.theme.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      widget.theme,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: BayHopText.body(
-                        color: Colors.white.withValues(alpha: 0.9),
-                        height: 1.3,
-                      ),
-                    ),
-                  ],
-                  if (contextLine != null) ...[
-                    const SizedBox(height: 12),
-                    _LiveContextStrip(text: contextLine),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Composes `'<weather> · <weekday HH:MM local>'` from the live
-  /// [ExploreContextScope], or returns null when no scope (or no live
-  /// weather/time) is available so the caller falls back to
-  /// [ExploreHeroCard.contextLine].
-  String? _liveContextLine(BuildContext context) {
-    final controller = ExploreContextScope.maybeOf(context);
-    if (controller == null) return null;
-
-    final weatherLabel = controller.weather?.promptLabel;
-    final localTime = controller.cityLocalTime;
-    if (weatherLabel == null && localTime == null) return null;
-
-    return [
-      ?weatherLabel,
-      if (localTime != null) _formatLocalDayTime(localTime),
-    ].join(' · ');
-  }
-}
-
-class _HeroBadgeChip extends StatelessWidget {
-  const _HeroBadgeChip({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: BayHopText.body(
-          size: 11.5,
-          weight: FontWeight.w800,
-          color: Colors.white,
-        ),
-      ),
-    );
-  }
-}
-
-class _LiveContextStrip extends StatelessWidget {
-  const _LiveContextStrip({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) => ExPlaceEnricher(
+    placeQuery,
+    (ctx, e) {
+      final sc = ExploreContextScope.maybeOf(ctx);
+      final (w, t) = (sc?.weather?.promptLabel, sc?.cityLocalTime);
+      final line = w == null && t == null
+          ? contextLine
+          : [?w, if (t != null) j.formatLocalDayTime(t)].join(' · ');
+      final pills = [
+        for (final b in badges) exWpill(b, 11.5, bg: _bBg, b: _bBd),
+      ];
+      final cp = line == null
+          ? null
+          : exWpill(line, 11.5, bg: _cBg, ic: Icons.wb_sunny_rounded);
+      final tSt = exSt(14, const Color(0xE6FFFFFF), .w500, 1.3);
+      final gSt = exSt(13, const Color(0xCCFFFFFF));
+      final col = exCol([
+        if (badges.isNotEmpty) exWrap(pills),
+        const Spacer(),
+        if (greeting != null) Text(greeting!, style: gSt),
+        exTxt(city, _T.display(size: 26, color: _w, height: 1.05), 2),
+        if (theme.isNotEmpty) exTxt(theme, tSt, 2),
+        if (cp != null) exPadE(const .only(top: 6), cp),
+      ], 5);
+      final u = e?.photoUri?.toString();
+      final img = exImg(u, Icons.travel_explore_rounded, null, 240);
+      final st = Stack(
+        fit: .expand,
         children: [
-          const Icon(Icons.wb_sunny_rounded, size: 13, color: Colors.white),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: BayHopText.body(
-                size: 11.5,
-                weight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
+          img,
+          exScrim(const [0.06, 0.74]),
+          exPad(col, 18),
         ],
-      ),
-    );
-  }
+      );
+      return exClip(exW(st, 240), 18);
+    },
+    client: client,
+    maxPx: const (1200, 720),
+  );
 }
 
-/// Renders a fact's value, replacing it with a muted italic `Unknown` (never
-/// hidden, never bold) when the model marked it `'unknown'`. Shared by
-/// [GeneratedExperienceCard] and [PlaceStoryCard].
-class _FactValue extends StatelessWidget {
-  const _FactValue(this.value, {this.style});
-
-  final String value;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
-    final base = style ?? BayHopText.body(size: 12.5, color: BayHopColors.ink2);
-    if (value.trim().toLowerCase() != 'unknown') {
-      return Text(value, style: base);
-    }
-
-    return Text(
-      'Unknown',
-      style: base.copyWith(
-        color: BayHopColors.muted,
-        fontStyle: FontStyle.italic,
-        fontWeight: FontWeight.w500,
-      ),
-    );
-  }
-}
-
-/// A small icon + fact value used in [GeneratedExperienceCard]'s meta row.
-class _FactRow extends StatelessWidget {
-  const _FactRow({required this.icon, required this.value});
-
-  final IconData icon;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 13, color: BayHopColors.muted),
-        const SizedBox(width: 4),
-        _FactValue(
-          value,
-          style: BayHopText.body(
-            size: 12,
-            weight: FontWeight.w600,
-            color: BayHopColors.ink2,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The workhorse experience-recommendation card: a drill-down suggestion
-/// with an optional photo, "why recommended" reasoning, and quick facts.
-class GeneratedExperienceCard extends StatefulWidget {
-  /// Creates a [GeneratedExperienceCard].
+class GeneratedExperienceCard extends StatelessWidget {
   const GeneratedExperienceCard({
     required this.title,
     required this.description,
@@ -365,323 +106,113 @@ class GeneratedExperienceCard extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  /// Builds a [GeneratedExperienceCard] from a catalog item's JSON data.
-  factory GeneratedExperienceCard.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory GeneratedExperienceCard.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
     return GeneratedExperienceCard(
-      title: json_value.string(json['title'], 'Experience'),
-      description: json_value.string(json['description']),
-      query: json_value.string(json['query']),
-      theme: json_value.nullableString(json['theme']),
-      whyRecommended: json_value.nullableString(json['whyRecommended']),
-      durationLabel: json_value.nullableString(json['durationLabel']),
-      transitDifficulty: json_value.nullableString(json['transitDifficulty']),
-      walkingLabel: json_value.nullableString(json['walkingLabel']),
-      budgetLabel: json_value.nullableString(json['budgetLabel']),
-      bestTime: json_value.nullableString(json['bestTime']),
-      confidence: json_value.string(json['confidence'], 'estimated'),
-      placeQuery: json_value.nullableString(json['placeQuery']),
-      actionName: json_value.string(json['actionName'], 'open_experience'),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      title: j.string(m['title'], 'Experience'),
+      description: j.string(m['description']),
+      query: j.string(m['query']),
+      theme: j.nullableString(m['theme']),
+      whyRecommended: j.nullableString(m['whyRecommended']),
+      durationLabel: j.nullableString(m['durationLabel']),
+      transitDifficulty: j.nullableString(m['transitDifficulty']),
+      walkingLabel: j.nullableString(m['walkingLabel']),
+      budgetLabel: j.nullableString(m['budgetLabel']),
+      bestTime: j.nullableString(m['bestTime']),
+      confidence: j.string(m['confidence'], 'estimated'),
+      placeQuery: j.nullableString(m['placeQuery']),
+      actionName: j.string(m['actionName'], 'open_experience'),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
-  /// The experience's title.
   final String title;
-
-  /// A short description of the experience.
   final String description;
-
-  /// The drill-down request sent when the card is tapped.
   final String query;
-
-  /// A short theme label shown as a chip next to the title.
   final String? theme;
-
-  /// A one-sentence reason this experience was recommended.
   final String? whyRecommended;
-
-  /// A short duration label, e.g. `2-3 hrs`.
   final String? durationLabel;
-
-  /// Transit difficulty: `easy`, `moderate`, `hard`, or `unknown`.
   final String? transitDifficulty;
-
-  /// A short walking-distance label.
   final String? walkingLabel;
-
-  /// A short budget label, overwritten by enrichment when null or unknown.
   final String? budgetLabel;
-
-  /// A short best-time-to-visit label.
   final String? bestTime;
-
-  /// How grounded these facts are: `live`, `verified`, `estimated`, or
-  /// `unknown`.
   final String confidence;
-
-  /// A Google Places text-search query used to enrich the card.
   final String? placeQuery;
-
-  /// The action name dispatched when the card is tapped.
   final String actionName;
-
-  /// Injectable Places client, mainly for tests.
   final GooglePlacesClient? client;
-
-  /// Called with the action name and its context when the card is tapped.
   final void Function(String actionName, JsonMap context) onAction;
-
+  Widget _btn(String tip, IconData ic, Color c, VoidCallback f) => IconButton(
+    tooltip: tip,
+    visualDensity: .compact,
+    iconSize: 18,
+    color: c,
+    onPressed: f,
+    icon: Icon(ic),
+  );
   @override
-  State<GeneratedExperienceCard> createState() =>
-      _GeneratedExperienceCardState();
-}
-
-class _GeneratedExperienceCardState extends State<GeneratedExperienceCard>
-    with PlacesClientResolver<GeneratedExperienceCard> {
-  _ExperiencePlaceEnrichment? _enrichment;
-
-  @override
-  GooglePlacesClient? get widgetPlacesClient => widget.client;
-
-  @override
-  void onPlacesClientReady() => unawaited(_loadEnrichment());
-
-  @override
-  void didUpdateWidget(covariant GeneratedExperienceCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.placeQuery != widget.placeQuery) {
-      _enrichment = null;
-      unawaited(_loadEnrichment());
-    }
-  }
-
-  Future<void> _loadEnrichment() async {
-    final placeQuery = widget.placeQuery?.trim();
-    if (placeQuery == null || placeQuery.isEmpty) return;
-
-    try {
-      final results = await placesClient.searchText(
-        query: placeQuery,
-        maxResultCount: 1,
-      );
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-      if (results.isEmpty) return;
-
-      final place = results.first;
-      final photo = place.primaryPhoto;
-      setState(() {
-        _enrichment = _ExperiencePlaceEnrichment(
-          place: place,
-          photoUri: photo == null
-              ? null
-              : placesClient.photoMediaUri(photo, maxWidthPx: 320),
-        );
-      });
-    } on Object {
-      if (!mounted || widget.placeQuery?.trim() != placeQuery) return;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final placeQuery = widget.placeQuery?.trim();
-    final hasPlaceQuery = placeQuery != null && placeQuery.isNotEmpty;
-    final confidence = bayHopConfidenceFromJson(widget.confidence);
-    final budget = _resolvedBudget();
-    final transitDisplay = widget.transitDifficulty == null
-        ? null
-        : _titleCase(widget.transitDifficulty!);
-
-    final facts = <Widget>[
-      if (widget.durationLabel != null)
-        _FactRow(icon: Icons.schedule_rounded, value: widget.durationLabel!),
-      if (transitDisplay != null)
-        _FactRow(icon: Icons.tram_rounded, value: transitDisplay),
-      if (widget.walkingLabel != null)
-        _FactRow(
-          icon: Icons.directions_walk_rounded,
-          value: widget.walkingLabel!,
-        ),
-      if (budget != null) _FactRow(icon: Icons.payments_rounded, value: budget),
-      if (widget.bestTime != null)
-        _FactRow(icon: Icons.access_time_rounded, value: widget.bestTime!),
-    ];
-
-    final actionContext = <String, Object?>{
-      'title': widget.title,
-      'query': widget.query,
-      'theme': widget.theme,
-      'placeQuery': placeQuery,
-      'whyRecommended': widget.whyRecommended,
-      if (_enrichment != null) 'place': _enrichment!.place.toJson(),
-    }..removeWhere((_, value) => value == null);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => widget.onAction(widget.actionName, actionContext),
-        child: Stack(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(15),
-              decoration: bayHopCardDecoration(),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (hasPlaceQuery) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: SizedBox(
-                        width: 96,
-                        height: 96,
-                        child: ExploreNetworkImage(
-                          imageUrl: _enrichment?.photoUri?.toString(),
-                          fallbackImageUrl: null,
-                          semanticLabel: widget.title,
-                          fallbackIcon: Icons.explore_rounded,
-                          logicalWidth: 96,
-                          logicalHeight: 96,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 60),
-                          child: Text(
-                            widget.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: BayHopText.display(size: 17),
-                          ),
-                        ),
-                        if (widget.theme != null) ...[
-                          const SizedBox(height: 6),
-                          BayHopChip(label: widget.theme!),
-                        ],
-                        const SizedBox(height: 8),
-                        Text(
-                          widget.description,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: BayHopText.body(
-                            color: BayHopColors.ink2,
-                            height: 1.32,
-                          ),
-                        ),
-                        if (widget.whyRecommended != null) ...[
-                          const SizedBox(height: 8),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 14,
-                                color: BayHopColors.aiPurple,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  widget.whyRecommended!,
-                                  style:
-                                      BayHopText.body(
-                                        size: 12.5,
-                                        color: BayHopColors.ink2,
-                                        height: 1.3,
-                                      ).copyWith(
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                        if (facts.isNotEmpty) ...[
-                          const SizedBox(height: 9),
-                          Wrap(spacing: 12, runSpacing: 6, children: facts),
-                        ],
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            IconButton(
-                              tooltip: 'Save to itinerary',
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              color: BayHopColors.muted,
-                              onPressed: () => widget.onAction(
-                                'save_experience',
-                                actionContext,
-                              ),
-                              icon: const Icon(Icons.bookmark_add_outlined),
-                            ),
-                            IconButton(
-                              tooltip: 'Share',
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              color: BayHopColors.muted,
-                              onPressed: () => widget.onAction('share', {
-                                ...actionContext,
-                                'description': widget.description,
-                              }),
-                              icon: const Icon(Icons.ios_share_rounded),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Positioned(
-              top: 12,
-              right: 12,
-              child: BayHopConfidenceBadge(confidence: confidence, pill: true),
-            ),
-          ],
-        ),
-      ),
+  Widget build(BuildContext context) => ExPlaceEnricher(placeQuery, (ctx, e) {
+    final pq = placeQuery?.trim();
+    final hasPq = pq != null && pq.isNotEmpty;
+    final b = budgetLabel != null && !isUnknownFact(budgetLabel!)
+        ? budgetLabel
+        : (e?.place.priceLabel ?? budgetLabel);
+    final td = transitDifficulty;
+    final tr = td == null ? null : j.capitalize(td.toLowerCase());
+    Widget f(IconData i, String v) => ExploreFactRow(
+      icon: i,
+      value: v,
+      expanded: false,
+      iconSize: 13,
+      textStyle: exSt(12, _C.ink2, .w600),
     );
-  }
-
-  String? _resolvedBudget() {
-    final modelBudget = widget.budgetLabel;
-    final isUnknown =
-        modelBudget == null || modelBudget.trim().toLowerCase() == 'unknown';
-    if (!isUnknown) return modelBudget;
-
-    final enrichedBudget = _enrichment?.place.toCardData().priceLabel;
-    return enrichedBudget ?? modelBudget;
-  }
+    final facts = [
+      if (durationLabel != null) f(Icons.schedule_rounded, durationLabel!),
+      if (tr != null) f(Icons.tram_rounded, tr),
+      if (walkingLabel != null) f(Icons.directions_walk_rounded, walkingLabel!),
+      if (b != null) f(Icons.payments_rounded, b),
+      if (bestTime != null) f(Icons.access_time_rounded, bestTime!),
+    ];
+    final data = <String, Object?>{
+      'title': title,
+      'query': query,
+      'theme': ?theme,
+      if (hasPq) 'placeQuery': pq,
+      'whyRecommended': ?whyRecommended,
+      if (e != null) 'place': e.place.toJson(),
+    };
+    final saved =
+        ItineraryScope.maybeOf(ctx)?.containsActionContext(data) ?? false;
+    final wSt = _T.ink2.copyWith(fontSize: 12.5, fontStyle: .italic);
+    final cf = bayHopConfidenceFromJson(confidence);
+    final bdg = BayHopConfidenceBadge(confidence: cf, pill: true);
+    final ttl = exE(exTxt(title, _T.display(size: 17), 2));
+    final sv = _btn(
+      saved ? 'In itinerary' : 'Save to itinerary',
+      saved ? _bmOn : Icons.bookmark_add_outlined,
+      saved ? _C.aiPurple : _C.muted,
+      () => onAction('save_experience', data),
+    );
+    void share() => onAction('share', {...data, 'description': description});
+    final sh = _btn('Share', Icons.ios_share_rounded, _C.muted, share);
+    final wIc = exIc(Icons.auto_awesome_rounded, 14, _C.aiPurple);
+    final wr = whyRecommended;
+    final why = wr == null ? null : exRow([wIc, exE(Text(wr, style: wSt))], 6);
+    final col = exCol([
+      exRow([ttl, bdg], 8),
+      if (theme != null) BayHopChip(label: theme!),
+      exTxt(description, _T.ink2, 3),
+      ?why,
+      if (facts.isNotEmpty) Wrap(spacing: 12, runSpacing: 6, children: facts),
+      Row(mainAxisAlignment: .end, children: [sv, sh]),
+    ], 7);
+    final u = e?.photoUri?.toString();
+    final pic = exImg(u, Icons.explore_rounded, 96, 96, title);
+    final row = exRow([if (hasPq) exSq(96, pic), exE(col)], 12);
+    final card = bayHopCard(padding: const .all(15), child: row);
+    return exTap(card, () => onAction(actionName, data));
+  }, client: client);
 }
 
-class _ExperiencePlaceEnrichment {
-  const _ExperiencePlaceEnrichment({required this.place, this.photoUri});
-
-  final PlaceResult place;
-  final Uri? photoUri;
-}
-
-/// A single-place spotlight card: narrative copy, quick facts pulled from
-/// Google Places, and save/share actions.
-class PlaceStoryCard extends StatefulWidget {
-  /// Creates a [PlaceStoryCard].
+class PlaceStoryCard extends StatelessWidget {
   const PlaceStoryCard({
     required this.title,
     required this.placeQuery,
@@ -697,423 +228,109 @@ class PlaceStoryCard extends StatefulWidget {
     this.client,
     super.key,
   });
-
-  /// Builds a [PlaceStoryCard] from a catalog item's JSON data.
-  factory PlaceStoryCard.fromContext(CatalogItemContext context) {
-    final json = context.data as JsonMap;
+  factory PlaceStoryCard.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
     return PlaceStoryCard(
-      title: json_value.string(json['title'], 'Place'),
-      placeQuery: json_value.string(json['placeQuery']),
-      story: json_value.string(json['story']),
-      whatToNotice: json_value.nullableString(json['whatToNotice']),
-      whoWouldLikeIt: json_value.nullableString(json['whoWouldLikeIt']),
-      nearestStop: json_value.nullableString(json['nearestStop']),
-      weatherFit: json_value.nullableString(json['weatherFit']),
-      nearbyPairings: json_value
-          .stringList(
-            json['nearbyPairings'],
-          )
-          .take(3)
-          .toList(growable: false),
-      budgetLabel: json_value.nullableString(json['budgetLabel']),
-      confidence: json_value.string(json['confidence'], 'estimated'),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      title: j.string(m['title'], 'Place'),
+      placeQuery: j.string(m['placeQuery']),
+      story: j.string(m['story']),
+      whatToNotice: j.nullableString(m['whatToNotice']),
+      whoWouldLikeIt: j.nullableString(m['whoWouldLikeIt']),
+      nearestStop: j.nullableString(m['nearestStop']),
+      weatherFit: j.nullableString(m['weatherFit']),
+      nearbyPairings: j.stringList(m['nearbyPairings']).take(3).toList(),
+      budgetLabel: j.nullableString(m['budgetLabel']),
+      confidence: j.string(m['confidence'], 'estimated'),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
-  /// The place's title.
   final String title;
-
-  /// A Google Places text-search query used to enrich this card.
   final String placeQuery;
-
-  /// The narrative story paragraph.
   final String story;
-
-  /// A short note on what to notice at the place.
   final String? whatToNotice;
-
-  /// A short note on who would like this place.
   final String? whoWouldLikeIt;
-
-  /// The nearest transit stop, subject to the "unknown" convention.
   final String? nearestStop;
-
-  /// How well the place suits the current weather.
   final String? weatherFit;
-
-  /// Up to three nearby places that pair well with this one.
   final List<String> nearbyPairings;
-
-  /// A short budget label.
   final String? budgetLabel;
-
-  /// How grounded these facts are: `live`, `verified`, `estimated`, or
-  /// `unknown`.
   final String confidence;
-
-  /// Injectable Places client, mainly for tests.
   final GooglePlacesClient? client;
-
-  /// Called with the action name and its context for save/share/pairings.
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
-  State<PlaceStoryCard> createState() => _PlaceStoryCardState();
-}
-
-class _PlaceStoryCardState extends State<PlaceStoryCard>
-    with PlacesClientResolver<PlaceStoryCard> {
-  _StoryPlaceEnrichment? _enrichment;
-
-  @override
-  GooglePlacesClient? get widgetPlacesClient => widget.client;
-
-  @override
-  void onPlacesClientReady() => unawaited(_loadEnrichment());
-
-  @override
-  void didUpdateWidget(covariant PlaceStoryCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.placeQuery != widget.placeQuery) {
-      _enrichment = null;
-      unawaited(_loadEnrichment());
-    }
-  }
-
-  Future<void> _loadEnrichment() async {
-    final placeQuery = widget.placeQuery.trim();
-    if (placeQuery.isEmpty) return;
-
-    try {
-      final results = await placesClient.searchText(
-        query: placeQuery,
-        maxResultCount: 1,
+  Widget build(BuildContext context) => ExPlaceEnricher(
+    placeQuery,
+    (ctx, e) {
+      final (p, o) = (e?.place, e?.place.openNow);
+      final open = o == null ? null : (o ? 'Open now' : 'Closed');
+      final desc = p?.weekdayDescriptions ?? const [];
+      final sc = ExploreContextScope.maybeOf(ctx);
+      final day = (sc?.cityLocalTime ?? DateTime.now()).weekday - 1;
+      final hours = day >= 0 && day < desc.length ? desc[day] : null;
+      final cat = p != null && p.types.isNotEmpty
+          ? j.typeLabel(p.types.first)
+          : null;
+      final saveCtx = <String, Object?>{
+        'title': p?.displayName ?? title,
+        'placeQuery': placeQuery,
+        if (p != null) ...p.toJson(),
+        'category': ?cat,
+      }..removeWhere((_, v) => v == null);
+      final it = ItineraryScope.maybeOf(ctx);
+      final saved = it?.containsActionContext(saveCtx) ?? false;
+      Widget pill(String l, [Color fg = _C.ink2]) =>
+          ExplorePill(label: l, fg: fg, fontSize: 12, unknownAware: true);
+      final chips = [
+        if (p?.ratingLabel case final r?) pill(r),
+        if (open != null) pill(open, o! ? _C.good : _C.warn),
+        if (budgetLabel != null) pill(budgetLabel!),
+      ];
+      final secs = [
+        ('WHAT TO NOTICE', whatToNotice),
+        ("WHO IT'S FOR", whoWouldLikeIt),
+        ('NEAREST TRANSIT STOP', nearestStop),
+        ('WEATHER FIT', weatherFit),
+        ('HOURS', hours),
+      ];
+      final fSt = exSt(13, _C.ink2, .w500, 1.3);
+      final u = e?.photoUri?.toString();
+      final pic = exImg(u, Icons.photo_camera_back_rounded, null, 180, title);
+      final hero = exW(pic, 180);
+      final conf = bayHopConfidenceFromJson(confidence);
+      Widget tb(IconData i, String l, VoidCallback f) =>
+          TextButton.icon(onPressed: f, icon: exIc(i), label: Text(l));
+      final shD = {'title': title, 'story': story, 'placeQuery': placeQuery};
+      void share() => onAction('share', shD);
+      final sv = tb(
+        saved ? _bmOn : Icons.bookmark_add_rounded,
+        saved ? 'Saved' : 'Save',
+        () => onAction('add_itinerary_stop', saveCtx),
       );
-      if (!mounted || widget.placeQuery.trim() != placeQuery) return;
-      if (results.isEmpty) return;
+      final sh = tb(Icons.ios_share_rounded, 'Share', share);
+      Widget pChip(String pr) {
+        final d = {'query': 'Tell me about $pr near $title', 'placeQuery': pr};
+        return exChip(pr, () => onAction('open_place', d));
+      }
 
-      final place = results.first;
-      final photo = place.primaryPhoto;
-      setState(() {
-        _enrichment = _StoryPlaceEnrichment(
-          place: place,
-          photoUri: photo == null
-              ? null
-              : placesClient.photoMediaUri(
-                  photo,
-                  maxWidthPx: 800,
-                  maxHeightPx: 480,
-                ),
-        );
-      });
-    } on Object {
-      if (!mounted || widget.placeQuery.trim() != placeQuery) return;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final place = _enrichment?.place;
-    final ratingLabel = place?.toCardData().ratingLabel;
-    final openLabel = switch (place?.openNow) {
-      true => 'Open now',
-      false => 'Closed',
-      null => null,
-    };
-    final todayHours = _todayHours(place);
-
-    final chips = <Widget>[
-      if (ratingLabel != null) _StoryChip(value: ratingLabel),
-      if (openLabel != null)
-        _StoryChip(
-          value: openLabel,
-          color: place?.openNow == true ? BayHopColors.good : BayHopColors.warn,
-        ),
-      if (widget.budgetLabel != null) _StoryChip(value: widget.budgetLabel!),
-    ];
-
-    return Container(
-      width: double.infinity,
-      decoration: bayHopCardDecoration(),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: double.infinity,
-            height: 180,
-            child: ExploreNetworkImage(
-              imageUrl: _enrichment?.photoUri?.toString(),
-              fallbackImageUrl: null,
-              semanticLabel: widget.title,
-              fallbackIcon: Icons.photo_camera_back_rounded,
-              logicalHeight: 180,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(widget.title, style: BayHopText.display()),
-                    ),
-                    const SizedBox(width: 8),
-                    BayHopConfidenceBadge(
-                      pill: true,
-                      confidence: bayHopConfidenceFromJson(widget.confidence),
-                    ),
-                  ],
-                ),
-                if (chips.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 7, runSpacing: 7, children: chips),
-                ],
-                const SizedBox(height: 10),
-                Text(
-                  widget.story,
-                  style: BayHopText.body(
-                    color: BayHopColors.ink2,
-                    height: 1.4,
-                  ),
-                ),
-                if (widget.whatToNotice != null) ...[
-                  const SizedBox(height: 12),
-                  _LabeledSection(
-                    label: 'WHAT TO NOTICE',
-                    value: widget.whatToNotice!,
-                  ),
-                ],
-                if (widget.whoWouldLikeIt != null) ...[
-                  const SizedBox(height: 12),
-                  _LabeledSection(
-                    label: "WHO IT'S FOR",
-                    value: widget.whoWouldLikeIt!,
-                  ),
-                ],
-                if (widget.nearestStop != null) ...[
-                  const SizedBox(height: 12),
-                  _LabeledSection(
-                    label: 'NEAREST TRANSIT STOP',
-                    value: widget.nearestStop!,
-                  ),
-                ],
-                if (widget.weatherFit != null) ...[
-                  const SizedBox(height: 12),
-                  _LabeledSection(
-                    label: 'WEATHER FIT',
-                    value: widget.weatherFit!,
-                  ),
-                ],
-                if (todayHours != null) ...[
-                  const SizedBox(height: 12),
-                  _LabeledSection(label: 'HOURS', value: todayHours),
-                ],
-                if (place?.wheelchairAccessibleEntrance == true) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.accessible_rounded,
-                        size: 15,
-                        color: BayHopColors.aiBlue,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Step-free entrance',
-                        style: BayHopText.body(
-                          size: 12.5,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (widget.nearbyPairings.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    'PAIRS WELL WITH',
-                    style: BayHopText.body(
-                      size: 10.5,
-                      weight: FontWeight.w800,
-                      color: BayHopColors.faint,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 7,
-                    children: [
-                      for (final pairing in widget.nearbyPairings)
-                        ActionChip(
-                          label: Text(pairing),
-                          onPressed: () => widget.onAction('open_place', {
-                            'query':
-                                'Tell me about $pairing near ${widget.title}',
-                            'placeQuery': pairing,
-                          }),
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => widget.onAction(
-                        'add_itinerary_stop',
-                        _saveContext(),
-                      ),
-                      icon: const Icon(Icons.bookmark_add_rounded, size: 18),
-                      label: const Text('Save'),
-                    ),
-                    const SizedBox(width: 4),
-                    TextButton.icon(
-                      onPressed: () => widget.onAction('share', {
-                        'title': widget.title,
-                        'story': widget.story,
-                        'placeQuery': widget.placeQuery,
-                      }),
-                      icon: const Icon(Icons.ios_share_rounded, size: 18),
-                      label: const Text('Share'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String? _todayHours(PlaceResult? place) {
-    final descriptions = place?.weekdayDescriptions ?? const [];
-    if (descriptions.isEmpty) return null;
-
-    final index = DateTime.now().weekday - 1;
-    if (index < 0 || index >= descriptions.length) return null;
-    return descriptions[index];
-  }
-
-  JsonMap _saveContext() {
-    final place = _enrichment?.place;
-    return <String, Object?>{
-      'title': place?.displayName ?? widget.title,
-      'placeQuery': widget.placeQuery,
-      if (place != null) ...place.toJson(),
-      if (place != null) 'category': _placeCategoryLabel(place),
-    }..removeWhere((_, value) => value == null);
-  }
-}
-
-class _StoryPlaceEnrichment {
-  const _StoryPlaceEnrichment({required this.place, this.photoUri});
-
-  final PlaceResult place;
-  final Uri? photoUri;
-}
-
-class _StoryChip extends StatelessWidget {
-  const _StoryChip({required this.value, this.color});
-
-  final String value;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: BayHopColors.chipBg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: _FactValue(
-        value,
-        style: BayHopText.body(
-          size: 12,
-          weight: FontWeight.w700,
-          color: color ?? BayHopColors.ink2,
-        ),
-      ),
-    );
-  }
-}
-
-class _LabeledSection extends StatelessWidget {
-  const _LabeledSection({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: BayHopText.body(
-            size: 10.5,
-            weight: FontWeight.w800,
-            color: BayHopColors.faint,
-            letterSpacing: 0.6,
-          ),
-        ),
-        const SizedBox(height: 4),
-        _FactValue(
-          value,
-          style: BayHopText.body(
-            size: 13,
-            color: BayHopColors.ink2,
-            height: 1.3,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// JSON + small formatting helpers (unchanged behavior).
-// ---------------------------------------------------------------------------
-
-const List<String> _weekdayAbbreviations = [
-  'Mon',
-  'Tue',
-  'Wed',
-  'Thu',
-  'Fri',
-  'Sat',
-  'Sun',
-];
-
-String _formatLocalDayTime(DateTime time) {
-  final hour = time.hour.toString().padLeft(2, '0');
-  final minute = time.minute.toString().padLeft(2, '0');
-  return '${_weekdayAbbreviations[time.weekday - 1]} $hour:$minute';
-}
-
-String _titleCase(String value) {
-  final trimmed = value.trim();
-  if (trimmed.isEmpty) return trimmed;
-  return '${trimmed[0].toUpperCase()}${trimmed.substring(1).toLowerCase()}';
-}
-
-String? _placeCategoryLabel(PlaceResult place) {
-  if (place.types.isEmpty) return null;
-  return strings.typeLabel(place.types.first);
+      final pairs = [for (final pr in nearbyPairings) pChip(pr)];
+      final sfIc = exIc(Icons.accessible_rounded, 15, _C.aiBlue);
+      final sfTx = Text('Step-free entrance', style: exSt(12.5, _C.ink, .w600));
+      final bdg = BayHopConfidenceBadge(pill: true, confidence: conf);
+      Widget sec(String l, String v) =>
+          exCol([Text(l, style: _T.label), ExploreFactText(v, style: fSt)], 4);
+      final col = exCol([
+        exRow([exE(Text(title, style: _T.display())), bdg], 8),
+        if (chips.isNotEmpty) exWrap(chips),
+        Text(story, style: _T.ink2),
+        for (final (l, v) in secs)
+          if (v != null) sec(l, v),
+        if (p?.wheelchairAccessibleEntrance == true) exRowC([sfIc, sfTx], 6),
+        if (pairs.isNotEmpty)
+          exCol([Text('PAIRS WELL WITH', style: _T.label), exWrap(pairs)], 6),
+        exRow([sv, sh], 4),
+      ], 11);
+      return exCard0(exCol([hero, exPad(col)]));
+    },
+    client: client,
+    maxPx: const (800, 480),
+  );
 }

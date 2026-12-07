@@ -1,12 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:bayhop/location/location_point.dart';
-import 'package:bayhop/transit/google_routes_api_key.dart';
-import 'package:bayhop/transit/google_routes_common.dart' as routes_common;
+import 'package:bayhop/transit/google_routes_common.dart';
 import 'package:bayhop/transit/transit_lines.dart';
-import 'package:bayhop/util/http_json.dart' as http_json;
-import 'package:bayhop/util/json.dart' as json_util;
+import 'package:bayhop/transit/transit_models.dart';
+import 'package:bayhop/util/http_json.dart';
+import 'package:bayhop/util/json.dart' as j;
 import 'package:http/http.dart' as http;
 
 enum TransitRoutingPreference {
@@ -14,7 +14,6 @@ enum TransitRoutingPreference {
   lessWalking('LESS_WALKING');
 
   const TransitRoutingPreference(this.apiValue);
-
   final String apiValue;
 }
 
@@ -27,41 +26,42 @@ abstract class TransitRouteClient {
     String destinationName = 'Destination',
     TransitRoutingPreference? routingPreference,
   });
-
   void close();
 }
 
 class GoogleRoutesTransitException implements Exception {
   const GoogleRoutesTransitException(this.message);
-
   final String message;
-
   @override
   String toString() => 'GoogleRoutesTransitException: $message';
 }
 
-class GoogleRoutesTransitClient implements TransitRouteClient {
+class GoogleRoutesTransitClient
+    extends JsonHttpClient<GoogleRoutesTransitException>
+    implements TransitRouteClient {
   GoogleRoutesTransitClient({
-    http.Client? httpClient,
+    super.httpClient,
     String? apiKey,
     this.baseUrl = 'https://routes.googleapis.com',
-    this.timeout = const Duration(seconds: 8),
-  }) : apiKey = googleRoutesApiKey(explicit: apiKey),
-       _httpClient = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+    super.timeout = const Duration(seconds: 8),
+  }) : apiKey = googleRoutesApiKey(explicit: apiKey);
 
   static const defaultFieldMask =
-      'routes.duration,'
-      'routes.travelAdvisory.transitFare,'
-      'routes.legs.steps.travelMode,'
-      'routes.legs.steps.staticDuration,'
+      'routes.duration,routes.travelAdvisory.transitFare,'
+      'routes.legs.steps.travelMode,routes.legs.steps.staticDuration,'
       'routes.legs.steps.transitDetails';
-
-  final http.Client _httpClient;
-  final bool _ownsClient;
   final String apiKey;
   final String baseUrl;
-  final Duration timeout;
+
+  @override
+  GoogleRoutesTransitException buildException(
+    String message, {
+    int? statusCode,
+  }) => GoogleRoutesTransitException(message);
+
+  @override
+  GoogleRoutesTransitException errorForResponse(http.Response response) =>
+      GoogleRoutesTransitException(routesErrorMessage(response));
 
   @override
   Future<GoogleRoutesTransitJourney> fetchBestRoute({
@@ -74,62 +74,31 @@ class GoogleRoutesTransitClient implements TransitRouteClient {
   }) async {
     final key = apiKey.trim();
     if (key.isEmpty) {
-      throw const GoogleRoutesTransitException(
-        'GOOGLE_MAPS_API_KEY or GOOGLE_ROUTES_API_KEY is required for '
-        'transit route timing.',
-      );
+      _fail('GOOGLE_MAPS_API_KEY or GOOGLE_ROUTES_API_KEY is required.');
     }
-
-    try {
-      final decoded = await http_json.fetchJson(
-        send: () => _httpClient.post(
-          http_json.resolveApiPath(baseUrl, '/directions/v2:computeRoutes'),
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Api-Key': key,
-            'X-Goog-FieldMask': defaultFieldMask,
-          },
-          body: jsonEncode(
-            _requestBody(
-              origin: origin,
-              destination: destination,
-              departureTime: departureTime,
-              routingPreference: routingPreference,
-            ),
-          ),
-        ),
-        timeout: timeout,
-        onErrorResponse: (response) => GoogleRoutesTransitException(
-          routes_common.routesErrorMessage(response),
-        ),
-      );
-
-      return _journeyFromResponse(
-        decoded,
-        originName: originName,
-        destinationName: destinationName,
-        fallbackDeparture: departureTime,
-      );
-    } on GoogleRoutesTransitException {
-      rethrow;
-    } on TimeoutException {
-      throw const GoogleRoutesTransitException(
-        'Google Routes request timed out',
-      );
-    } on FormatException {
-      throw const GoogleRoutesTransitException(
-        'Google Routes returned invalid JSON',
-      );
-    } on Object catch (error) {
-      throw GoogleRoutesTransitException(
-        'Google Routes request failed: $error',
-      );
-    }
-  }
-
-  @override
-  void close() {
-    if (_ownsClient) _httpClient.close();
+    final decoded = await requestJson(
+      () => httpClient.post(
+        resolveApiPath(baseUrl, '/directions/v2:computeRoutes'),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': key,
+          'X-Goog-FieldMask': defaultFieldMask,
+        },
+        body: jsonEncode({
+          'origin': waypoint(origin),
+          'destination': waypoint(destination),
+          'travelMode': 'TRANSIT',
+          if (departureTime != null)
+            'departureTime': departureTime.toUtc().toIso8601String(),
+          if (routingPreference case final p?)
+            'transitPreferences': {'routingPreference': p.apiValue},
+        }),
+      ),
+      timeoutMessage: 'Google Routes request timed out',
+      formatMessage: 'Google Routes returned invalid JSON',
+      networkPrefix: 'Google Routes request failed',
+    );
+    return _parseJourney(decoded, originName, destinationName, departureTime);
   }
 }
 
@@ -161,90 +130,61 @@ class GoogleRoutesTransitJourney {
   Map<String, Object?> toTransitJourneyJson({
     bool recommended = true,
     String tag = 'Planner-backed',
-  }) {
-    return {
-      'recommended': recommended,
-      'tag': tag,
-      'from': from,
-      'to': to,
-      'depart': departClock,
-      'arrive': arriveClock,
-      'duration': durationMinutes,
-      'changes': changes,
-      'fare': fare,
-      'crowd': 'Some seats',
-      'legs': [for (final leg in legs) leg.toTransitJourneyJson()],
-    }..removeWhere((_, value) => value == null || value == '');
-  }
+  }) => {
+    'recommended': recommended,
+    'tag': tag,
+    'from': from,
+    'to': to,
+    'depart': departClock,
+    'arrive': arriveClock,
+    'duration': durationMinutes,
+    'changes': changes,
+    'fare': fare,
+    'crowd': 'Some seats',
+    'legs': [for (final leg in legs) leg.toTransitJourneyJson()],
+  }..removeWhere((_, v) => v == null || v == '');
 
-  String toPromptFacts({String? label}) {
-    final routeLabel = label ?? '$from to $to';
-    final changeLabel = switch (changes) {
-      0 => 'direct',
-      1 => '1 change',
-      _ => '$changes changes',
-    };
-    return 'Planner-backed route facts for $routeLabel: '
-        'depart $departClock; arrive $arriveClock; '
-        'duration $durationMinutes min; $changeLabel; '
-        '${fare.isEmpty ? '' : 'fare $fare; '}'
-        'legs ${legs.map((leg) => leg.toPromptFacts()).join(' | ')}. '
-        'Use these TransitJourney fields exactly.';
-  }
+  String toPromptFacts({String? label}) =>
+      '${label ?? '$from to $to'}: $departClock-$arriveClock '
+      '($durationMinutes min, '
+      '${changes == 0 ? 'direct' : '$changes change${changes == 1 ? '' : 's'}'}'
+      '${fare.isEmpty ? '' : ', $fare'}).';
 }
 
 class GoogleRoutesTransitLeg {
-  const GoogleRoutesTransitLeg._({
-    required this.type,
-    required this.durationMinutes,
-    this.lineId = '',
-    this.from = '',
+  const GoogleRoutesTransitLeg._(
+    this.type,
+    this.durationMinutes, {
     this.to = '',
     this.station = '',
+  }) : lineId = '',
+       from = '',
+       stopCount = null,
+       lineColor = '',
+       lineLabel = '',
+       operatorName = '';
+
+  const GoogleRoutesTransitLeg.ride({
+    required this.durationMinutes,
+    required this.lineId,
+    required this.from,
+    required this.to,
     this.stopCount,
     this.lineColor = '',
     this.lineLabel = '',
     this.operatorName = '',
-  });
-
-  const GoogleRoutesTransitLeg.ride({
-    required int durationMinutes,
-    required String lineId,
-    required String from,
-    required String to,
-    int? stopCount,
-    String lineColor = '',
-    String lineLabel = '',
-    String operatorName = '',
-  }) : this._(
-         type: 'ride',
-         durationMinutes: durationMinutes,
-         lineId: lineId,
-         from: from,
-         to: to,
-         stopCount: stopCount,
-         lineColor: lineColor,
-         lineLabel: lineLabel,
-         operatorName: operatorName,
-       );
+  }) : type = 'ride',
+       station = '';
 
   const GoogleRoutesTransitLeg.walk({
     required int durationMinutes,
     required String to,
-  }) : this._(
-         type: 'walk',
-         durationMinutes: durationMinutes,
-         to: to,
-       );
+  }) : this._('walk', durationMinutes, to: to);
 
   const GoogleRoutesTransitLeg.change({
     required int durationMinutes,
     required String station,
-  }) : this._(
-         type: 'change',
-         durationMinutes: durationMinutes,
-         station: station,
-       );
+  }) : this._('change', durationMinutes, station: station);
 
   final String type;
   final String lineId;
@@ -257,303 +197,134 @@ class GoogleRoutesTransitLeg {
   final String lineLabel;
   final String operatorName;
 
-  Map<String, Object?> toTransitJourneyJson() {
-    return {
-      'type': type,
-      'line': lineId,
-      'from': from,
-      'to': to,
-      'station': station,
-      'mins': durationMinutes,
-      'stops': stopCount,
-      'lineColor': lineColor,
-      'lineLabel': lineLabel,
-      'operatorName': operatorName,
-    }..removeWhere((_, value) => value == null || value == '');
-  }
-
-  String toPromptFacts() {
-    return switch (type) {
-      'ride' =>
-        'ride ${lineId.isEmpty ? regionalTransitLineId : lineId}'
-            '${_rideLineFacts()} from $from '
-            'to $to for $durationMinutes min'
-            '${stopCount == null ? '' : ' ($stopCount stops)'}',
-      'walk' => 'walk to $to for $durationMinutes min',
-      'change' => 'change at $station for $durationMinutes min',
-      _ => '$type for $durationMinutes min',
-    };
-  }
-
-  String _rideLineFacts() {
-    final parts = [
-      if (lineLabel.isNotEmpty) 'lineLabel $lineLabel',
-      if (operatorName.isNotEmpty) 'operatorName $operatorName',
-      if (lineColor.isNotEmpty) 'lineColor $lineColor',
-    ];
-    return parts.isEmpty ? '' : ' (${parts.join(', ')})';
-  }
+  Map<String, Object?> toTransitJourneyJson() => {
+    'type': type,
+    'line': lineId,
+    'from': from,
+    'to': to,
+    'station': station,
+    'mins': durationMinutes,
+    'stops': stopCount,
+    'lineColor': lineColor,
+    'lineLabel': lineLabel,
+    'operatorName': operatorName,
+  }..removeWhere((_, v) => v == null || v == '');
 }
 
-Map<String, Object?> _requestBody({
-  required LocationCoordinate origin,
-  required LocationCoordinate destination,
-  DateTime? departureTime,
-  TransitRoutingPreference? routingPreference,
-}) {
-  final body = <String, Object?>{
-    'origin': routes_common.waypoint(origin),
-    'destination': routes_common.waypoint(destination),
-    'travelMode': 'TRANSIT',
-    if (departureTime != null)
-      'departureTime': departureTime.toUtc().toIso8601String(),
-    if (routingPreference != null)
-      'transitPreferences': {'routingPreference': routingPreference.apiValue},
-  };
-  return body;
-}
+Never _fail(String message) => throw GoogleRoutesTransitException(message);
 
-GoogleRoutesTransitJourney _journeyFromResponse(
-  Object? data, {
-  required String originName,
-  required String destinationName,
-  required DateTime? fallbackDeparture,
-}) {
-  final routes = json_util.strictMapList(json_util.map(data)['routes']);
-  if (routes.isEmpty) {
-    throw const GoogleRoutesTransitException(
-      'Google Routes did not return a transit route',
-    );
-  }
-
+GoogleRoutesTransitJourney _parseJourney(
+  Object? data,
+  String from,
+  String to,
+  DateTime? fallback,
+) {
+  final routes = j.strictMapList(j.map(data)['routes']);
+  if (routes.isEmpty) _fail('Google Routes did not return a transit route');
   final route = routes.first;
   final legs = <GoogleRoutesTransitLeg>[];
-  DateTime? firstTransitDeparture;
-  DateTime? lastTransitArrival;
-  DateTime? previousRideArrival;
-  var leadingWalkMinutes = 0;
-  var trailingWalkMinutes = 0;
-  var hasSeenRide = false;
-  var pendingWalkSeconds = 0.0;
+  DateTime? firstDep;
+  DateTime? lastArr;
+  DateTime? prevArr;
+  GoogleRoutesTransitLeg? prevRide;
+  var lead = 0;
+  var trail = 0;
+  var walkSec = 0.0;
 
-  // Google returns one WALK step per turn maneuver; each contiguous walking
-  // stretch collapses into a single leg with its total time, labeled by
-  // where it leads rather than by a turn instruction.
-  void flushWalk(String to) {
-    if (pendingWalkSeconds <= 0) return;
-    final minutes = routes_common.minutesFromSeconds(pendingWalkSeconds);
-    pendingWalkSeconds = 0;
-    legs.add(
-      GoogleRoutesTransitLeg.walk(
-        durationMinutes: minutes,
-        to: to.trim().isEmpty ? 'next stop' : to,
-      ),
-    );
-    if (hasSeenRide) {
-      trailingWalkMinutes += minutes;
-    } else {
-      leadingWalkMinutes += minutes;
-    }
+  void flushWalk(String target) {
+    if (walkSec <= 0) return;
+    final m = minutesFromSeconds(walkSec);
+    walkSec = 0;
+    final dest = target.trim().isEmpty ? 'next stop' : target;
+    legs.add(GoogleRoutesTransitLeg.walk(durationMinutes: m, to: dest));
+    prevRide == null ? lead += m : trail += m;
   }
 
-  for (final routeLeg in json_util.strictMapList(route['legs'])) {
-    for (final step in json_util.strictMapList(routeLeg['steps'])) {
-      final transitDetails = json_util.map(step['transitDetails']);
-      if (transitDetails.isEmpty) {
-        final travelMode = json_util.trimmedString(step['travelMode']);
-        if (travelMode.toUpperCase() != 'WALK') continue;
-        pendingWalkSeconds += _stepDurationSeconds(step);
-        continue;
+  for (final step
+      in j
+          .strictMapList(route['legs'])
+          .expand((l) => j.strictMapList(l['steps']))) {
+    final td = j.map(step['transitDetails']);
+    if (td.isEmpty) {
+      if (j.trimmedString(step['travelMode']).toUpperCase() == 'WALK') {
+        walkSec += _stepSec(step);
       }
-
-      final parsed = _rideLegFromStep(step, transitDetails);
-      flushWalk(parsed.leg.from);
-      // trailingWalkMinutes holds the walking since the previous ride here,
-      // so the wait leg covers only the gap left after the transfer walk.
-      _addTransferWaitIfNeeded(
-        legs,
-        parsed,
-        previousRideArrival,
-        walkedMinutes: trailingWalkMinutes,
-      );
-      legs.add(parsed.leg);
-      firstTransitDeparture ??= parsed.departureTime;
-      lastTransitArrival = parsed.arrivalTime ?? lastTransitArrival;
-      previousRideArrival = parsed.arrivalTime;
-      hasSeenRide = true;
-      trailingWalkMinutes = 0;
+      continue;
     }
-  }
-  flushWalk(destinationName);
-
-  if (legs.isEmpty) {
-    throw const GoogleRoutesTransitException(
-      'Google Routes did not return transit route steps',
+    final stops = j.map(td['stopDetails']);
+    final line = j.map(td['transitLine']);
+    final id = transitLineIdFor(line, j.map(line['vehicle']));
+    final st = regionalLineIds.contains(id) ? transitLineStyleFor(line) : null;
+    final dep = DateTime.tryParse(j.trimmedString(stops['departureTime']));
+    final raw = DateTime.tryParse(j.trimmedString(stops['arrivalTime']));
+    final mins =
+        _minutesBetween(dep, raw) ?? minutesFromSeconds(_stepSec(step));
+    final arr = dep != null && (raw?.isAfter(dep) ?? false)
+        ? raw
+        : dep?.add(Duration(minutes: mins));
+    final leg = GoogleRoutesTransitLeg.ride(
+      durationMinutes: mins,
+      lineId: id,
+      from: j.trimmedString(j.map(stops['departureStop'])['name']),
+      to: j.trimmedString(j.map(stops['arrivalStop'])['name']),
+      stopCount: j.strictNullableInteger(td['stopCount']),
+      lineColor: st?.colorHex ?? '',
+      lineLabel: st?.label ?? '',
+      operatorName: st?.operatorName ?? '',
     );
-  }
-
-  final durationMinutes = _routeDurationMinutes(route, legs);
-  final departureDateTime =
-      firstTransitDeparture?.subtract(Duration(minutes: leadingWalkMinutes)) ??
-      fallbackDeparture;
-  final arrivalDateTime =
-      lastTransitArrival?.add(Duration(minutes: trailingWalkMinutes)) ??
-      departureDateTime?.add(Duration(minutes: durationMinutes));
-
-  return GoogleRoutesTransitJourney(
-    from: originName,
-    to: destinationName,
-    departClock: _clock(departureDateTime),
-    arriveClock: _clock(arrivalDateTime),
-    durationMinutes: durationMinutes,
-    changes: _changeCount(legs),
-    fare: routes_common.fareText(route),
-    legs: legs,
-    departureDateTime: departureDateTime,
-    arrivalDateTime: arrivalDateTime,
-  );
-}
-
-void _addTransferWaitIfNeeded(
-  List<GoogleRoutesTransitLeg> legs,
-  _ParsedTransitLeg nextRide,
-  DateTime? previousRideArrival, {
-  required int walkedMinutes,
-}) {
-  GoogleRoutesTransitLeg? previousRide;
-  for (final leg in legs.reversed) {
-    if (leg.type == 'ride') {
-      previousRide = leg;
-      break;
+    flushWalk(leg.from);
+    final gap = prevRide == null ? null : _minutesBetween(prevArr, dep);
+    if (gap != null && gap > trail) {
+      final at = leg.from.isNotEmpty
+          ? leg.from
+          : (prevRide!.to.isEmpty ? 'transfer stop' : prevRide.to);
+      final w = gap - trail;
+      legs.add(GoogleRoutesTransitLeg.change(durationMinutes: w, station: at));
     }
+    legs.add(leg);
+    firstDep ??= dep;
+    lastArr = arr ?? lastArr;
+    prevArr = arr;
+    prevRide = leg;
+    trail = 0;
   }
-  if (previousRide == null) return;
+  flushWalk(to);
+  if (legs.isEmpty) _fail('Google Routes did not return transit route steps');
 
-  final gapMinutes = _minutesBetween(
-    previousRideArrival,
-    nextRide.departureTime,
-  );
-  if (gapMinutes == null) return;
-
-  // A transfer walk consumes part of the gap; only the remainder is spent
-  // waiting at the boarding stop.
-  final waitMinutes = gapMinutes - walkedMinutes;
-  if (waitMinutes <= 0) return;
-
-  legs.add(
-    GoogleRoutesTransitLeg.change(
-      durationMinutes: waitMinutes,
-      station: _transferStation(previousRide, nextRide.leg),
-    ),
-  );
-}
-
-String _transferStation(
-  GoogleRoutesTransitLeg previousRide,
-  GoogleRoutesTransitLeg nextRide,
-) {
-  if (nextRide.from.isNotEmpty) return nextRide.from;
-  if (previousRide.to.isNotEmpty) return previousRide.to;
-  return 'transfer stop';
-}
-
-int _routeDurationMinutes(
-  Map<String, Object?> route,
-  List<GoogleRoutesTransitLeg> legs,
-) {
-  final routeDuration = routes_common.durationMinutes(route['duration']);
-  if (routeDuration > 0) return routeDuration;
-  return legs.fold<int>(0, (total, leg) => total + leg.durationMinutes);
-}
-
-int _changeCount(List<GoogleRoutesTransitLeg> legs) {
-  final rides = legs.where((leg) => leg.type == 'ride').length;
-  return rides <= 1 ? 0 : rides - 1;
-}
-
-_ParsedTransitLeg _rideLegFromStep(
-  Map<String, Object?> step,
-  Map<String, Object?> transitDetails,
-) {
-  final stopDetails = json_util.map(transitDetails['stopDetails']);
-  final departureStop = json_util.map(stopDetails['departureStop']);
-  final arrivalStop = json_util.map(stopDetails['arrivalStop']);
-  final line = json_util.map(transitDetails['transitLine']);
-  final vehicle = json_util.map(line['vehicle']);
-  final lineId = transitLineIdFor(line, vehicle);
-  final style = regionalLineIds.contains(lineId)
-      ? transitLineStyleFor(line)
-      : null;
-  final departureTime = _dateTime(stopDetails['departureTime']);
-  final rawArrivalTime = _dateTime(stopDetails['arrivalTime']);
-  final durationMinutes =
-      _minutesBetween(departureTime, rawArrivalTime) ??
-      _stepDurationMinutes(step);
-  final arrivalTime =
-      rawArrivalTime != null &&
-          departureTime != null &&
-          rawArrivalTime.isAfter(departureTime)
-      ? rawArrivalTime
-      : departureTime?.add(Duration(minutes: durationMinutes));
-
-  return _ParsedTransitLeg(
-    departureTime: departureTime,
-    arrivalTime: arrivalTime,
-    leg: GoogleRoutesTransitLeg.ride(
-      durationMinutes: durationMinutes,
-      lineId: lineId,
-      from: json_util.trimmedString(departureStop['name']),
-      to: json_util.trimmedString(arrivalStop['name']),
-      stopCount: json_util.strictNullableInteger(transitDetails['stopCount']),
-      lineColor: style?.colorHex ?? '',
-      lineLabel: style?.label ?? '',
-      operatorName: style?.operatorName ?? '',
-    ),
+  final rm = durationMinutes(route['duration']);
+  final dur = rm > 0 ? rm : legs.fold<int>(0, (t, l) => t + l.durationMinutes);
+  final dep = firstDep?.subtract(Duration(minutes: lead)) ?? fallback;
+  final arr =
+      lastArr?.add(Duration(minutes: trail)) ??
+      dep?.add(Duration(minutes: dur));
+  return GoogleRoutesTransitJourney(
+    from: from,
+    to: to,
+    departClock: _clock(dep),
+    arriveClock: _clock(arr),
+    durationMinutes: dur,
+    changes: math.max(0, legs.where((l) => l.type == 'ride').length - 1),
+    fare: fareText(route),
+    legs: legs,
+    departureDateTime: dep,
+    arrivalDateTime: arr,
   );
 }
 
-class _ParsedTransitLeg {
-  const _ParsedTransitLeg({
-    required this.leg,
-    this.departureTime,
-    this.arrivalTime,
-  });
-
-  final GoogleRoutesTransitLeg leg;
-  final DateTime? departureTime;
-  final DateTime? arrivalTime;
-}
-
-int _stepDurationMinutes(Map<String, Object?> step) {
-  final staticDuration = routes_common.durationMinutes(step['staticDuration']);
-  if (staticDuration > 0) return staticDuration;
-  final duration = routes_common.durationMinutes(step['duration']);
-  return duration <= 0 ? 1 : duration;
-}
-
-double _stepDurationSeconds(Map<String, Object?> step) {
-  final staticSeconds = routes_common.durationSeconds(step['staticDuration']);
-  if (staticSeconds > 0) return staticSeconds;
-  final seconds = routes_common.durationSeconds(step['duration']);
-  // Keep the old at-least-a-minute floor for steps with no duration at all.
-  return seconds <= 0 ? 60 : seconds;
+double _stepSec(j.JsonObject s) {
+  final a = durationSeconds(s['staticDuration']);
+  final b = a > 0 ? a : durationSeconds(s['duration']);
+  return b > 0 ? b : 60;
 }
 
 int? _minutesBetween(DateTime? depart, DateTime? arrive) {
   if (depart == null || arrive == null) return null;
-  final seconds = arrive.difference(depart).inSeconds;
-  if (seconds <= 0) return null;
-  return (seconds / 60).round();
+  final s = arrive.difference(depart).inSeconds;
+  return s <= 0 ? null : math.max(1, (s / 60).round());
 }
 
-DateTime? _dateTime(Object? value) {
-  final text = json_util.trimmedString(value);
-  if (text.isEmpty) return null;
-  return DateTime.tryParse(text);
-}
-
-String _clock(DateTime? value) {
-  if (value == null) return '--:--';
-  final local = value.isUtc ? value.toLocal() : value;
-  return '${local.hour}:${local.minute.toString().padLeft(2, '0')}';
+String _clock(DateTime? v) {
+  if (v == null) return '--:--';
+  final l = v.isUtc ? v.toLocal() : v;
+  return formatClockMinutes(l.hour * 60 + l.minute);
 }

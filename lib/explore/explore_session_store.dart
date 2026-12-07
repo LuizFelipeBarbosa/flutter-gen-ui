@@ -1,9 +1,7 @@
-import 'dart:convert';
-
 import 'package:bayhop/model/model_client.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:bayhop/util/json.dart' as json_util;
+import 'package:bayhop/util/versioned_json_store.dart';
 
-/// A persisted Explore conversation associated with one city.
 class StoredExploreSession {
   const StoredExploreSession({
     required this.cityKey,
@@ -16,98 +14,78 @@ class StoredExploreSession {
   final List<ModelMessage> history;
 }
 
-/// Persists the most recent Explore session as a versioned JSON envelope.
 class ExploreSessionStore {
   ExploreSessionStore({
-    Future<SharedPreferences> Function()? preferencesLoader,
+    SharedPreferencesLoader? preferencesLoader,
     this.key = defaultKey,
-  }) : _preferencesLoader = preferencesLoader ?? SharedPreferences.getInstance;
+  }) : _store = VersionedJsonStore(
+         storageKey: key,
+         preferencesLoader: preferencesLoader,
+         decode: _decode,
+         encode: _encode,
+       );
 
   static const defaultKey = 'bayhop.explore_session.v1';
-  static const _version = 1;
   static const _maxHistoryMessages = 12;
   static const _maxPayloadChars = 150000;
   static const _maxAge = Duration(hours: 24);
 
-  final Future<SharedPreferences> Function() _preferencesLoader;
-
   final String key;
+  final VersionedJsonStore<StoredExploreSession> _store;
 
-  Future<StoredExploreSession?> load() async {
-    final preferences = await _preferencesLoader();
-    final raw = preferences.getString(key);
-    if (raw == null || raw.trim().isEmpty) return null;
+  Future<StoredExploreSession?> load() => _store.load();
 
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
+  Future<void> save(StoredExploreSession value) =>
+      _store.save(value, maxPayloadChars: _maxPayloadChars);
 
-      final payload = decoded.map(
-        (key, value) => MapEntry(key.toString(), value),
+  Future<void> clear() => _store.clear();
+
+  static StoredExploreSession? _decode(json_util.JsonObject payload) {
+    final cityKey = json_util.nullableString(payload['cityKey']);
+    final savedAtMillis = payload['savedAtMillis'];
+    if (cityKey == null || savedAtMillis is! int) return null;
+    final savedAt = DateTime.fromMillisecondsSinceEpoch(savedAtMillis);
+    if (DateTime.now().difference(savedAt) > _maxAge) return null;
+
+    final history = <ModelMessage>[];
+    for (final entry in json_util.strictMapList(payload['history'])) {
+      final role = entry['role'];
+      final text = entry['text'];
+      if (role is! String || text is! String) continue;
+      history.add(
+        role == 'model' ? ModelMessage.model(text) : ModelMessage.user(text),
       );
-      if (payload['version'] != _version) return null;
-
-      final cityKey = payload['cityKey'];
-      if (cityKey is! String || cityKey.isEmpty) return null;
-
-      final savedAtMillis = payload['savedAtMillis'];
-      if (savedAtMillis is! int) return null;
-      final savedAt = DateTime.fromMillisecondsSinceEpoch(savedAtMillis);
-      if (DateTime.now().difference(savedAt) > _maxAge) return null;
-
-      final history = <ModelMessage>[];
-      final historyJson = payload['history'];
-      if (historyJson is List) {
-        for (final entry in historyJson) {
-          if (entry is! Map) continue;
-          final role = entry['role'];
-          final text = entry['text'];
-          if (role is! String || text is! String) continue;
-          history.add(
-            role == 'model'
-                ? ModelMessage.model(text)
-                : ModelMessage.user(text),
-          );
-        }
-      }
-
-      final latestRequest = payload['latestRequest'];
-      return StoredExploreSession(
-        cityKey: cityKey,
-        latestRequest: latestRequest is String ? latestRequest : '',
-        history: history,
-      );
-    } on FormatException {
-      return null;
     }
+    return StoredExploreSession(
+      cityKey: cityKey,
+      latestRequest: payload['latestRequest'] is String
+          ? payload['latestRequest']! as String
+          : '',
+      history: history,
+    );
   }
 
-  Future<void> save(StoredExploreSession value) async {
-    final historyStart = value.history.length > _maxHistoryMessages
+  static json_util.JsonObject _encode(StoredExploreSession value) {
+    var start = value.history.length > _maxHistoryMessages
         ? value.history.length - _maxHistoryMessages
         : 0;
-    final history = value.history.skip(historyStart).map((message) {
-      return {
-        'role': message.role == MessageRole.model ? 'model' : 'user',
-        'text': message.text,
-      };
-    }).toList();
-    final payload = {
-      'version': _version,
+    if (start > 0) {
+      while (start < value.history.length &&
+          value.history[start].role == MessageRole.model) {
+        start++;
+      }
+    }
+    return {
       'cityKey': value.cityKey,
       'latestRequest': value.latestRequest,
       'savedAtMillis': DateTime.now().millisecondsSinceEpoch,
-      'history': history,
+      'history': [
+        for (final m in value.history.skip(start))
+          {
+            'role': m.role == MessageRole.model ? 'model' : 'user',
+            'text': m.text,
+          },
+      ],
     };
-    final encoded = jsonEncode(payload);
-    if (encoded.length > _maxPayloadChars) return;
-
-    final preferences = await _preferencesLoader();
-    await preferences.setString(key, encoded);
-  }
-
-  Future<void> clear() async {
-    final preferences = await _preferencesLoader();
-    await preferences.remove(key);
   }
 }

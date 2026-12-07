@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:bayhop/transit/bayhop_atoms.dart';
+import 'package:bayhop/transit/journey_watch.dart';
+import 'package:bayhop/transit/journey_watch_controller.dart';
 import 'package:bayhop/transit/live_departures_client.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_sheet_content.dart';
@@ -7,1175 +11,507 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
 
+import '../support/fakes.dart';
+
+typedef _M = Map<String, Object?>;
+typedef _Src = LiveDeparturesSource;
+
 void main() {
-  testWidgets('TransitJourneyCard renders route details', (tester) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Direct',
-          'from': 'Downtown Berkeley',
-          'to': 'SFO',
-          'depart': '9:05',
-          'arrive': '10:03',
-          'duration': 58,
-          'changes': 0,
-          'fare': '11.95',
-          'crowd': 'Some seats',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'SFO',
-              'mins': 58,
-              'stops': 18,
-            },
-          ],
-        }),
+  const db = 'Downtown Berkeley';
+  const emb = 'Embarcadero';
+  const kc = "King's Cross";
+  void eq(Object? a, Object? b) => expect(a, b);
+  void has(String s) => expect(find.text(s), findsOneWidget);
+  void hasAll(String pipe) => pipe.split(' | ').forEach(has);
+  void hasSub(String s) => expect(find.textContaining(s), findsOneWidget);
+  void none(String s) => expect(find.text(s), findsNothing);
+  Future<void> card(WidgetTester t, _M j) => _p(t, _card(j));
+  Future<void> clear(WidgetTester t) => t.pumpWidget(const SizedBox.shrink());
+  Future<void> tap(WidgetTester t, String s) async {
+    await t.tap(find.text(s));
+    await t.pump();
+  }
+
+  Future<void> live(WidgetTester t, Widget w) async {
+    await _p(t, w);
+    await t.pump();
+  }
+
+  Future<void> dep(WidgetTester t, String st, String list, [String? s]) {
+    final sl = s == null ? '' : ', "statusLabel":"$s"';
+    final j = _json('{"station":"$st", "live":true$sl, "list":[$list]}');
+    return _p(t, TransitDeparturesCard.fromJson(j));
+  }
+
+  testWidgets('TransitJourneyCard renders, selects, rejects 0m', (t) async {
+    TransitJourney? sel;
+    Future<void> show(_M j) => live(
+      t,
+      TransitRouteSelectionScope(
+        onRouteSelected: (s) => sel = s.journey,
+        child: _card(j),
       ),
     );
-
-    expect(find.text('Recommended'), findsOneWidget);
-    expect(find.text('9:05 → 10:03'), findsOneWidget);
-    expect(find.text('BART Red · 58m'), findsOneWidget);
-    expect(find.text('Ride to SFO'), findsOneWidget);
-    expect(find.textContaining('Depart Downtown Berkeley'), findsOneWidget);
-    expect(find.textContaining('Arrive SFO'), findsOneWidget);
-  });
-
-  test('fareLabel dollar-prefixes bare amounts only', () {
-    TransitJourney journey(String fare) =>
-        TransitJourney.fromJson({'from': 'A', 'to': 'B', 'fare': fare});
-
-    expect(journey('11.95').fareLabel, r'$11.95');
-    expect(journey(r'$4.20').fareLabel, r'$4.20');
-    expect(journey('£2.80').fareLabel, '£2.80');
-    expect(journey('¥210').fareLabel, '¥210');
-    expect(journey('2.40 PLN').fareLabel, '2.40 PLN');
-    expect(journey('3.75-10.50').fareLabel, r'$3.75-10.50');
-    expect(journey('').fareLabel, '');
-  });
-
-  testWidgets('TransitLegChips labels and colors each leg', (tester) async {
-    await tester.pumpWidget(
-      const _TestApp(
-        child: TransitLegChips(
-          legs: [
-            TransitLeg(type: TransitLegType.walk, minutes: 4, to: 'Station'),
-            TransitLeg(type: TransitLegType.ride, minutes: 17, line: 'muni-n'),
-            TransitLeg(
-              type: TransitLegType.change,
-              minutes: 5,
-              station: 'Embarcadero',
-            ),
-            TransitLeg(
-              type: TransitLegType.ride,
-              minutes: 30,
-              line: 'caltrain',
-            ),
-          ],
-        ),
-      ),
+    await show(_j());
+    hasAll('Recommended | 9:05 → 10:03 | BART Red · 58m | Ride to SFO');
+    hasSub('Depart $db');
+    hasSub('Arrive SFO');
+    eq(sel?.to, 'SFO');
+    sel = null;
+    await show(
+      _j1('Coffee', 'Museum', '9:00', '9:00', 0, 'regional-transit', 0),
     );
-
-    expect(find.text('4 min'), findsOneWidget);
-    expect(find.byIcon(Icons.directions_walk_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
-    // The operator is not repeated when the line name already carries it.
-    expect(find.text('Caltrain · 30m'), findsOneWidget);
-
-    final muniLine = lineFor('muni-n');
-    final chipText = tester.widget<Text>(find.text('Muni N Judah · 17m'));
-    expect(chipText.style?.color, muniLine.textColor);
-    final chipBox = tester.widget<Container>(
-      find
-          .ancestor(
-            of: find.text('Muni N Judah · 17m'),
-            matching: find.byType(Container),
-          )
-          .first,
-    );
-    expect((chipBox.decoration as BoxDecoration?)?.color, muniLine.color);
-  });
-
-  testWidgets('TransitJourneyCard auto-selects recommended route', (
-    tester,
-  ) async {
-    TransitJourney? selectedJourney;
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitRouteSelectionScope(
-          onRouteSelected: (selection) => selectedJourney = selection.journey,
-          child: TransitJourneyCard.fromJson(const {
-            'recommended': true,
-            'tag': 'Direct',
-            'from': 'Downtown Berkeley',
-            'to': 'SFO',
-            'depart': '9:05',
-            'arrive': '10:03',
-            'duration': 58,
-            'changes': 0,
-            'fare': '11.95',
-            'crowd': 'Some seats',
-            'legs': [
-              {
-                'type': 'ride',
-                'line': 'bart-red',
-                'from': 'Downtown Berkeley',
-                'to': 'SFO',
-                'mins': 58,
-                'stops': 18,
-              },
-            ],
-          }),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(selectedJourney, isNotNull);
-    expect(selectedJourney!.to, 'SFO');
-  });
-
-  testWidgets('TransitJourneyCard rejects zero-minute placeholder routes', (
-    tester,
-  ) async {
-    TransitJourney? selectedJourney;
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitRouteSelectionScope(
-          onRouteSelected: (selection) => selectedJourney = selection.journey,
-          child: TransitJourneyCard.fromJson(const {
-            'recommended': true,
-            'tag': 'Planner-backed',
-            'from': 'Coffee',
-            'to': 'Museum',
-            'depart': '9:00',
-            'arrive': '9:00',
-            'duration': 0,
-            'changes': 0,
-            'legs': [
-              {
-                'type': 'ride',
-                'line': 'regional-transit',
-                'from': 'Coffee',
-                'to': 'Museum',
-                'mins': 0,
-              },
-            ],
-          }),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(selectedJourney, isNull);
+    eq(sel, null);
     expect(find.byType(TransitNoteCard), findsOneWidget);
-    expect(
-      find.textContaining('Transit timing is unavailable'),
-      findsOneWidget,
-    );
-    expect(find.text('0'), findsNothing);
+    hasSub('Transit timing is unavailable');
+    none('0');
+    await show(_j(r: false));
+    eq(sel, null);
+    await t.tap(find.byType(TransitJourneyCard));
+    await t.pump();
+    eq(sel?.from, db);
   });
 
-  testWidgets('TransitJourneyCard selects route when tapped', (tester) async {
-    TransitJourney? selectedJourney;
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitRouteSelectionScope(
-          onRouteSelected: (selection) => selectedJourney = selection.journey,
-          child: TransitJourneyCard.fromJson(const {
-            'recommended': false,
-            'tag': 'Direct',
-            'from': 'Downtown Berkeley',
-            'to': 'SFO',
-            'depart': '9:05',
-            'arrive': '10:03',
-            'duration': 58,
-            'changes': 0,
-            'fare': '11.95',
-            'crowd': 'Some seats',
-            'legs': [
-              {
-                'type': 'ride',
-                'line': 'bart-red',
-                'from': 'Downtown Berkeley',
-                'to': 'SFO',
-                'mins': 58,
-                'stops': 18,
-              },
-            ],
-          }),
-        ),
+  test('fareLabel, leg/departure metadata, board fromJson', () {
+    const fares =
+        '11.95=\u002411.95|\u00244.20=\u00244.20|£2.80=£2.80|¥210=¥210|'
+        '2.40 PLN=2.40 PLN|3.75-10.50=\u00243.75-10.50|=';
+    for (final p in fares.split('|')) {
+      final kv = p.split('=');
+      final f = TransitJourney.fromJson({
+        'from': 'A',
+        'to': 'B',
+        'fare': kv[0],
+      }).fareLabel;
+      eq(f, kv[1]);
+    }
+    final leg = TransitLeg.fromJson(
+      _json(
+        '{"type":"ride", "line":"regional-rail", "from":"$kc", "to":"Oxford", '
+        '"mins":12, "lineColor":"0019A8", "lineLabel":"Victoria", '
+        '"operatorName":"TfL"}',
       ),
     );
-
-    expect(selectedJourney, isNull);
-
-    await tester.tap(find.byType(TransitJourneyCard));
-    await tester.pump();
-
-    expect(selectedJourney, isNotNull);
-    expect(selectedJourney!.from, 'Downtown Berkeley');
-  });
-
-  testWidgets('TransitJourneyCard normalizes OAK connector leg only', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Airport',
-          'from': 'Downtown Berkeley',
-          'to': 'Oakland Airport',
-          'depart': '11:12',
-          'arrive': '12:10',
-          'duration': 58,
-          'changes': 1,
-          'fare': '12.20',
-          'crowd': 'Some seats',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-orange',
-              'from': 'Downtown Berkeley',
-              'to': 'Coliseum',
-              'mins': 25,
-              'stops': 9,
-            },
-            {
-              'type': 'change',
-              'station': 'Coliseum',
-              'mins': 4,
-            },
-            {
-              'type': 'ride',
-              'line': 'bart-beige',
-              'from': 'Coliseum',
-              'to': 'Oakland Airport',
-              'mins': 30,
-              'stops': 2,
-            },
-          ],
-        }),
+    eq(
+      [leg.lineColor, leg.lineLabel, leg.operatorName],
+      ['0019A8', 'Victoria', 'TfL'],
+    );
+    final c = leg.copyWith(minutes: 20, stops: 4);
+    eq(
+      [c.lineColor, c.lineLabel, c.operatorName, c.minutes, c.stops],
+      ['0019A8', 'Victoria', 'TfL', 20, 4],
+    );
+    final d = TransitDeparture.fromJson(
+      _json(
+        '{"line":"regional-bus", "dest":"Airport", '
+        '"mins":6, "lineColor":"E8B62C"}',
       ),
     );
-
-    expect(find.text('58'), findsOneWidget);
-    expect(find.text('11:12 → 12:10'), findsOneWidget);
-    expect(find.textContaining('Arrive Oakland Airport'), findsOneWidget);
-    expect(find.textContaining('1 stops · 9 min'), findsOneWidget);
+    eq(
+      [d.lineColorHex, d.resolvedLine.color],
+      ['E8B62C', const Color(0xFFE8B62C)],
+    );
+    LiveTransitDeparturesBoard bd(String s) =>
+        LiveTransitDeparturesBoard.fromJson(_json(s));
+    final g = bd(
+      '{"source":"global", "stopName":"$kc", "lat":51.5308, '
+      '"lng":-0.1238, "radiusMeters":500, "lineFilter":"Victoria"}',
+    );
+    final gr = g.request;
+    eq(
+      [gr.source, gr.stopName, gr.lat, gr.lng],
+      [_Src.global, kc, 51.5308, -0.1238],
+    );
+    eq([gr.radiusMeters, gr.lineFilter, g.displayName], [500, 'Victoria', kc]);
+    final n = bd('{"stopName":"Shibuya"}').request;
+    eq([n.source, n.stopName], [_Src.global, 'Shibuya']);
+    final co = bd('{"lat":35.6595, "lng":139.7005}').request;
+    eq([co.source, co.lat, co.lng], [_Src.global, 35.6595, 139.7005]);
+    final bt = bd('{"stationAbbr":"EMBR", "stationName":"$emb"}');
+    eq(
+      [bt.request.source, bt.request.stationAbbr, bt.displayName],
+      [_Src.bart, 'EMBR', emb],
+    );
+    final sf = bd('{"agency":"SF", "stopCode":"15184"}').request;
+    eq([sf.source, sf.agency, sf.stopCode], [_Src.sf511, 'SF', '15184']);
+    final df = bd('{}').request;
+    eq([df.source, df.stationAbbr], [_Src.bart, 'EMBR']);
   });
 
-  testWidgets('TransitJourneyCard preserves planner timing over leg totals', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Direct',
-          'from': 'Downtown Berkeley',
-          'to': 'SFO',
-          'depart': '9:05',
-          'arrive': '9:25',
-          'duration': 20,
-          'changes': 0,
-          'fare': '11.95',
-          'crowd': 'Some seats',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'SFO',
-              'mins': 58,
-              'stops': 18,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('20'), findsOneWidget);
-    expect(find.text('9:05 → 9:25'), findsOneWidget);
-  });
-
-  testWidgets('TransitJourneyCard falls back to leg timing when absent', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Direct',
-          'from': 'Downtown Berkeley',
-          'to': 'SFO',
-          'depart': '9:05',
-          'changes': 0,
-          'fare': '11.95',
-          'crowd': 'Some seats',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'SFO',
-              'mins': 58,
-              'stops': 18,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('58'), findsOneWidget);
-    expect(find.text('9:05 → 10:03'), findsOneWidget);
-  });
-
-  testWidgets('TransitJourneyCard treats placeholder arrival as missing', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Direct',
-          'from': 'Downtown Berkeley',
-          'to': 'SFO',
-          'depart': '9:05',
-          'arrive': '--:--',
-          'changes': 0,
-          'fare': '11.95',
-          'crowd': 'Some seats',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-red',
-              'from': 'Downtown Berkeley',
-              'to': 'SFO',
-              'mins': 58,
-              'stops': 18,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('58'), findsOneWidget);
-    expect(find.text('9:05 → 10:03'), findsOneWidget);
-    expect(find.textContaining('--:--'), findsNothing);
-  });
-
-  testWidgets('TransitJourneyCard wraps computed arrival after midnight', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Late',
-          'from': 'Origin',
-          'to': 'Destination',
-          'depart': '23:50',
-          'changes': 0,
-          'fare': '2.75',
-          'crowd': 'Quiet',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'regional-transit',
-              'from': 'Origin',
-              'to': 'Destination',
-              'mins': 20,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('23:50 → 0:10'), findsOneWidget);
-  });
-
-  testWidgets('TransitJourneyCard leaves non-connector beige legs alone', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitJourneyCard.fromJson(const {
-          'recommended': true,
-          'tag': 'Estimate',
-          'from': 'MacArthur',
-          'to': 'SFO',
-          'depart': '10:00',
-          'arrive': '10:30',
-          'duration': 30,
-          'changes': 0,
-          'fare': '8.40',
-          'crowd': 'Quiet',
-          'legs': [
-            {
-              'type': 'ride',
-              'line': 'bart-beige',
-              'from': 'MacArthur',
-              'to': 'SFO',
-              'mins': 30,
-              'stops': 7,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('10:00 → 10:30'), findsOneWidget);
-    expect(find.textContaining('7 stops · 30 min'), findsOneWidget);
-  });
-
-  testWidgets('TransitDeparturesCard renders departure rows', (tester) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitDeparturesCard.fromJson(const {
-          'station': 'Embarcadero',
-          'live': true,
-          'list': [
-            {
-              'line': 'bart-yellow',
-              'dest': 'SFO / Millbrae',
-              'plat': '2',
-              'mins': 2,
-            },
-            {
-              'line': 'muni-n',
-              'dest': 'Ocean Beach',
-              'mins': 3,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('Embarcadero'), findsOneWidget);
-    expect(find.text('LIVE'), findsOneWidget);
-    expect(find.text('SFO / Millbrae'), findsOneWidget);
-    expect(find.text('Ocean Beach'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
-  });
-
-  testWidgets('TransitDeparturesCard renders live 511 metadata', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitDeparturesCard.fromJson(const {
-          'station': 'Ferry Building',
-          'live': true,
-          'list': [
-            {
-              'line': 'regional-ferry',
-              'lineLabel': 'Larkspur Ferry',
-              'operatorName': 'Golden Gate Ferry',
-              'mode': 'ferry',
-              'dest': 'Larkspur',
-              'mins': 5,
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('Ferry Building'), findsOneWidget);
-    expect(find.text('Larkspur'), findsOneWidget);
-    expect(
-      find.text('Larkspur Ferry - Golden Gate Ferry - ferry'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('TransitDeparturesCard renders service time before minutes', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitDeparturesCard.fromJson(const {
-          'station': 'Embarcadero',
-          'live': true,
-          'statusLabel': 'Expected',
-          'list': [
-            {
-              'line': 'muni-n',
-              'dest': 'Ocean Beach',
-              'mins': 4,
-              'serviceTime': '2026-06-26T09:12:00-07:00',
-              'serviceTimeKind': 'ExpectedDepartureTime',
-              'timeStatusLabel': 'Expected',
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('Expected'), findsOneWidget);
-    expect(find.text('9:12 AM'), findsOneWidget);
-    expect(find.text('Expected - 4 min'), findsOneWidget);
-    expect(find.text('Ocean Beach'), findsOneWidget);
-  });
-
-  testWidgets('TransitDeparturesCard renders clamped service times as now', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitDeparturesCard.fromJson(const {
-          'station': 'Embarcadero',
-          'live': true,
-          'list': [
-            {
-              'line': 'muni-t',
-              'dest': 'Sunnydale',
-              'mins': 0,
-              'serviceTime': '2026-06-26T09:00:00-07:00',
-              'serviceTimeKind': 'AimedDepartureTime',
-              'timeStatusLabel': 'Scheduled',
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('9:00 AM'), findsOneWidget);
-    expect(find.text('Scheduled - Now'), findsOneWidget);
-    expect(find.text('Sunnydale'), findsOneWidget);
-  });
-
-  testWidgets('TransitDeparturesCard keeps BART estimates relative', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitDeparturesCard.fromJson(const {
-          'station': 'Embarcadero',
-          'live': true,
-          'list': [
-            {
-              'line': 'bart-red',
-              'dest': 'Richmond',
-              'mins': 4,
-              'serviceTime': '2026-06-26T09:12:00-07:00',
-              'serviceTimeKind': 'RelativeDepartureMinutes',
-              'timeStatusLabel': 'BART estimate',
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(find.text('9:12 AM'), findsNothing);
-    expect(find.text('BART estimate - 4 min'), findsNothing);
-    expect(find.text('4'), findsOneWidget);
-    expect(find.text('min'), findsOneWidget);
-    expect(find.text('Richmond'), findsOneWidget);
-  });
-
-  testWidgets('LiveBartDeparturesBoard falls back to offline estimates', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _TestApp(
-        child: LiveBartDeparturesBoard(
-          stationAbbr: 'EMBR',
-          stationName: 'Embarcadero',
-          client: _FailingBartDeparturesClient(),
-        ),
-      ),
-    );
-
-    await tester.pump();
-
-    expect(find.byType(TransitNoteCard), findsNothing);
-    expect(find.text('BART offline estimates - retrying'), findsOneWidget);
-    expect(find.text('Embarcadero'), findsOneWidget);
-    expect(find.text('Estimated'), findsOneWidget);
-    expect(find.text('SFO / Millbrae'), findsOneWidget);
-    expect(find.text('LIVE'), findsNothing);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('LiveBartDeparturesBoard labels stale live data as cached', (
-    tester,
-  ) async {
-    final client = _CachedThenFailingBartDeparturesClient();
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: LiveBartDeparturesBoard(
-          stationAbbr: 'WCRK',
-          stationName: 'Walnut Creek',
-          client: client,
-        ),
-      ),
-    );
-
-    await tester.pump();
-    expect(find.text('LIVE'), findsOneWidget);
-
-    await tester.pump(const Duration(seconds: 30));
-    await tester.pump();
-
-    expect(find.text('Cached'), findsOneWidget);
-    expect(find.textContaining('BART cached departures'), findsOneWidget);
-    expect(find.text('Antioch'), findsOneWidget);
-    expect(find.text('LIVE'), findsNothing);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('TransitAlertCard renders status details', (tester) async {
-    await tester.pumpWidget(
-      const _TestApp(
-        child: TransitAlertCard(
-          line: 'bart-yellow',
-          status: 'minor',
-          detail: 'About 10-minute delays while trains recover.',
-        ),
-      ),
-    );
-
-    expect(find.text('Yellow Line'), findsOneWidget);
-    expect(find.text('Minor delays'), findsOneWidget);
-    expect(find.textContaining('10-minute delays'), findsOneWidget);
-  });
-
-  testWidgets('TransitExploreBranch dispatches open explore action', (
-    tester,
-  ) async {
-    String? actionName;
-    Map<String, Object?>? actionContext;
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: TransitExploreBranch(
-          title: 'Explore near SFO',
-          subtitle: 'Food and coffee after arrival',
-          badge: 'Explore',
-          destination: 'SFO',
-          query: 'Explore places near SFO after taking BART',
-          onAction: (name, context) {
-            actionName = name;
-            actionContext = context;
-          },
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Explore near SFO'));
-    await tester.pump();
-
-    expect(actionName, 'open_explore');
-    expect(
-      actionContext?['query'],
-      'Explore places near SFO after taking BART',
-    );
-    expect(actionContext?['destination'], 'SFO');
-  });
-
-  testWidgets('SuggestedFollowUps renders and dispatches a fresh query', (
-    tester,
-  ) async {
-    String? actionName;
-    Map<String, Object?>? actionContext;
-
-    await tester.pumpWidget(
-      _TestApp(
-        child: SuggestedFollowUps(
-          suggestions: const [
-            SuggestedFollowUp(
-              label: 'Leave after 6 pm',
-              query:
-                  'Show BART trips from Embarcadero to Berkeley leaving '
-                  'after 6 pm today',
-            ),
-            SuggestedFollowUp(
-              label: 'Compare with ferry',
-              query:
-                  'Compare transit trips from Embarcadero to Berkeley with '
-                  'ferry options today',
-            ),
-          ],
-          onAction: (name, context) {
-            actionName = name;
-            actionContext = context;
-          },
-        ),
-      ),
-    );
-
-    expect(find.text('Leave after 6 pm'), findsOneWidget);
-    expect(find.text('Compare with ferry'), findsOneWidget);
-
-    await tester.tap(find.text('Leave after 6 pm'));
-    await tester.pump();
-
-    expect(actionName, 'follow_up');
-    expect(
-      actionContext?['query'],
-      'Show BART trips from Embarcadero to Berkeley leaving after 6 pm today',
-    );
-    expect(actionContext?['label'], 'Leave after 6 pm');
-  });
-
-  testWidgets('TransitActionDelegate handles follow ups without fallthrough', (
-    tester,
-  ) async {
-    final suggestions = <String>[];
-    await tester.pumpWidget(
-      const _TestApp(child: SizedBox.shrink()),
-    );
-    final buildContext = tester.element(find.byType(Scaffold));
-    final delegate = TransitActionDelegate(
-      onOpenExplore: null,
-      onSuggestion: suggestions.add,
-      itineraryController: null,
-    );
-
-    final handled = delegate.handleEvent(
-      buildContext,
-      UserActionEvent(
-        name: 'follow_up',
-        sourceComponentId: 'root',
-        context: const {
-          'query': 'Show BART trips from Embarcadero to Berkeley after 6 pm',
-          'label': 'Leave after 6 pm',
-        },
-      ),
-      _FakeSurfaceContext(),
-      (_, _, _, _) => const SizedBox.shrink(),
-    );
-
-    expect(handled, isTrue);
-    expect(suggestions, [
-      'Show BART trips from Embarcadero to Berkeley after 6 pm',
-    ]);
-  });
-
-  test('TransitLeg.fromJson parses lineColor, lineLabel, and operatorName', () {
-    final leg = TransitLeg.fromJson(const {
-      'type': 'ride',
-      'line': 'regional-rail',
-      'from': "King's Cross St. Pancras",
-      'to': 'Oxford Circus',
-      'mins': 12,
-      'lineColor': '0019A8',
-      'lineLabel': 'Victoria',
-      'operatorName': 'TfL',
-    });
-
-    expect(leg.lineColor, '0019A8');
-    expect(leg.lineLabel, 'Victoria');
-    expect(leg.operatorName, 'TfL');
-  });
-
-  test(
-    'TransitLeg.copyWith preserves lineColor, lineLabel, and operatorName',
-    () {
-      const leg = TransitLeg(
-        type: TransitLegType.ride,
-        minutes: 12,
-        line: 'regional-rail',
-        lineColor: '0019A8',
-        lineLabel: 'Victoria',
-        operatorName: 'TfL',
-      );
-
-      final copied = leg.copyWith(minutes: 20, stops: 4);
-
-      expect(copied.lineColor, '0019A8');
-      expect(copied.lineLabel, 'Victoria');
-      expect(copied.operatorName, 'TfL');
-      expect(copied.minutes, 20);
-      expect(copied.stops, 4);
-    },
-  );
-
-  testWidgets(
-    'TransitJourneyCard renders a regional-rail leg with its '
-    'supplied lineColor',
-    (tester) async {
-      await tester.pumpWidget(
-        _TestApp(
-          child: TransitJourneyCard.fromJson(const {
-            'recommended': true,
-            'tag': 'Direct',
-            'from': "King's Cross St. Pancras",
-            'to': 'Oxford Circus',
-            'depart': '9:00',
-            'arrive': '9:12',
-            'duration': 12,
-            'changes': 0,
-            'fare': '2.80',
-            'crowd': 'Some seats',
-            'legs': [
-              {
-                'type': 'ride',
-                'line': 'regional-rail',
-                'from': "King's Cross St. Pancras",
-                'to': 'Oxford Circus',
-                'mins': 12,
-                'lineColor': '0019A8',
-                'lineLabel': 'Victoria',
-                'operatorName': 'TfL',
-              },
-            ],
-          }),
-        ),
-      );
-
-      expect(find.text('TfL Victoria · 12m'), findsOneWidget);
-      expect(find.textContaining('TfL Victoria · 12 min'), findsOneWidget);
-
-      final chipBox = tester.widget<Container>(
-        find
-            .ancestor(
-              of: find.text('TfL Victoria · 12m'),
-              matching: find.byType(Container),
-            )
-            .first,
-      );
-      expect(
-        (chipBox.decoration as BoxDecoration?)?.color,
-        const Color(0xFF0019A8),
-      );
-    },
-  );
-
-  testWidgets(
-    'TransitJourneyCard keeps bart-red branded even with a bogus lineColor',
-    (tester) async {
-      await tester.pumpWidget(
-        _TestApp(
-          child: TransitJourneyCard.fromJson(const {
-            'recommended': true,
-            'tag': 'Direct',
-            'from': 'Downtown Berkeley',
-            'to': 'SFO',
-            'depart': '9:05',
-            'arrive': '10:03',
-            'duration': 58,
-            'changes': 0,
-            'fare': '11.95',
-            'crowd': 'Some seats',
-            'legs': [
-              {
-                'type': 'ride',
-                'line': 'bart-red',
-                'from': 'Downtown Berkeley',
-                'to': 'SFO',
-                'mins': 58,
-                'stops': 18,
-                'lineColor': '00FF00',
-              },
-            ],
-          }),
-        ),
-      );
-
-      final chipBox = tester.widget<Container>(
-        find
-            .ancestor(
-              of: find.text('BART Red · 58m'),
-              matching: find.byType(Container),
-            )
-            .first,
-      );
-      expect(
-        (chipBox.decoration as BoxDecoration?)?.color,
-        lineFor('bart-red').color,
-      );
-    },
-  );
-
-  test('TransitDeparture.fromJson parses lineColor', () {
-    final departure = TransitDeparture.fromJson(const {
-      'line': 'regional-bus',
-      'dest': 'Airport',
-      'mins': 6,
-      'lineColor': 'E8B62C',
-    });
-
-    expect(departure.lineColorHex, 'E8B62C');
-    expect(departure.resolvedLine.color, const Color(0xFFE8B62C));
-  });
-
-  testWidgets(
-    'TransitDeparturesCard renders regional-bus departures with the live '
-    'lineColor',
-    (tester) async {
-      await tester.pumpWidget(
-        _TestApp(
-          child: TransitDeparturesCard.fromJson(const {
-            'station': 'Downtown Transit Center',
-            'live': true,
-            'list': [
-              {
-                'line': 'regional-bus',
-                'dest': 'Airport',
-                'mins': 6,
-                'lineColor': 'E8B62C',
-              },
-            ],
-          }),
-        ),
-      );
-
-      final bullet = tester.widget<BayHopLineBullet>(
-        find.byType(BayHopLineBullet),
-      );
-      expect(bullet.color, const Color(0xFFE8B62C));
-    },
-  );
-
-  test('LiveTransitDeparturesBoard.fromJson routes explicit source global', () {
-    final board = LiveTransitDeparturesBoard.fromJson(const {
-      'source': 'global',
-      'stopName': "King's Cross St. Pancras",
-      'lat': 51.5308,
-      'lng': -0.1238,
-      'radiusMeters': 500,
-      'lineFilter': 'Victoria',
-    });
-
-    expect(board.request.source, LiveDeparturesSource.global);
-    expect(board.request.stopName, "King's Cross St. Pancras");
-    expect(board.request.lat, 51.5308);
-    expect(board.request.lng, -0.1238);
-    expect(board.request.radiusMeters, 500);
-    expect(board.request.lineFilter, 'Victoria');
-    expect(board.displayName, "King's Cross St. Pancras");
-  });
-
-  test(
-    'LiveTransitDeparturesBoard.fromJson infers global from stopName alone',
-    () {
-      final board = LiveTransitDeparturesBoard.fromJson(const {
-        'stopName': 'Shibuya Station',
-      });
-
-      expect(board.request.source, LiveDeparturesSource.global);
-      expect(board.request.stopName, 'Shibuya Station');
-    },
-  );
-
-  test(
-    'LiveTransitDeparturesBoard.fromJson infers global from lat/lng alone',
-    () {
-      final board = LiveTransitDeparturesBoard.fromJson(const {
-        'lat': 35.6595,
-        'lng': 139.7005,
-      });
-
-      expect(board.request.source, LiveDeparturesSource.global);
-      expect(board.request.lat, 35.6595);
-      expect(board.request.lng, 139.7005);
-    },
-  );
-
-  test(
-    'LiveTransitDeparturesBoard.fromJson routes stationAbbr payloads to bart',
-    () {
-      final board = LiveTransitDeparturesBoard.fromJson(const {
-        'stationAbbr': 'EMBR',
-        'stationName': 'Embarcadero',
-      });
-
-      expect(board.request.source, LiveDeparturesSource.bart);
-      expect(board.request.stationAbbr, 'EMBR');
-      expect(board.displayName, 'Embarcadero');
-    },
-  );
-
-  test(
-    'LiveTransitDeparturesBoard.fromJson routes agency payloads to sf511',
-    () {
-      final board = LiveTransitDeparturesBoard.fromJson(const {
-        'agency': 'SF',
-        'stopCode': '15184',
-      });
-
-      expect(board.request.source, LiveDeparturesSource.sf511);
-      expect(board.request.agency, 'SF');
-      expect(board.request.stopCode, '15184');
-    },
-  );
-
-  test(
-    'LiveTransitDeparturesBoard.fromJson defaults empty payloads to BART '
-    'EMBR',
-    () {
-      final board = LiveTransitDeparturesBoard.fromJson(const {});
-
-      expect(board.request.source, LiveDeparturesSource.bart);
-      expect(board.request.stationAbbr, 'EMBR');
-    },
-  );
-
-  group('LiveTransitDeparturesBoard lifecycle-aware polling', () {
-    testWidgets('stops polling while backgrounded and resumes on foreground', (
-      tester,
-    ) async {
-      final client = _CountingDeparturesClient();
-
-      await tester.pumpWidget(
-        _TestApp(
-          child: LiveTransitDeparturesBoard(
-            request: const LiveDeparturesRequest.bart(stationAbbr: 'EMBR'),
-            client: client,
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(client.fetchCount, 1);
-
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.paused,
-      );
-      await tester.pump(const Duration(seconds: 61));
-      expect(client.fetchCount, 1);
-
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      );
-      await tester.pump();
-      expect(client.fetchCount, 2);
-
-      await tester.pump(const Duration(seconds: 31));
-      expect(client.fetchCount, 3);
-
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  });
-
-  testWidgets(
-    'LiveTransitDeparturesBoard shows a warning note on global fetch failure',
-    (tester) async {
-      await tester.pumpWidget(
-        _TestApp(
-          child: LiveTransitDeparturesBoard(
-            request: const LiveDeparturesRequest.global(
-              stopName: "King's Cross St. Pancras",
-              lat: 51.5308,
-              lng: -0.1238,
-            ),
-            displayName: "King's Cross St. Pancras",
-            client: _FailingGlobalDeparturesClient(),
-          ),
-        ),
-      );
-
-      await tester.pump();
-
-      expect(find.byType(TransitNoteCard), findsOneWidget);
-      expect(find.byType(TransitDeparturesCard), findsNothing);
-      expect(find.textContaining('Could not reach'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-}
-
-class _TestApp extends StatelessWidget {
-  const _TestApp({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4FB0E8),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: Scaffold(body: Center(child: child)),
-    );
-  }
-}
-
-class _FakeSurfaceContext implements SurfaceContext {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('SurfaceContext should not be used');
-}
-
-class _FailingBartDeparturesClient extends BartDeparturesClient {
-  @override
-  Future<LiveDepartureBoard> fetchDepartures(String stationAbbr) async {
-    throw const BartDeparturesException('demo key unavailable');
-  }
-
-  @override
-  void close() {}
-}
-
-class _FailingGlobalDeparturesClient extends LiveDeparturesClient {
-  @override
-  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
-    throw const LiveDeparturesException('No transit stops found nearby');
-  }
-
-  @override
-  void close() {}
-}
-
-class _CountingDeparturesClient extends LiveDeparturesClient {
-  int fetchCount = 0;
-
-  @override
-  Future<LiveDepartureBoard> fetch(LiveDeparturesRequest request) async {
-    fetchCount += 1;
-    return const LiveDepartureBoard(
-      station: 'Embarcadero',
-      departures: [
-        LiveDeparture(line: 'bart-yellow', destination: 'SFO', minutes: 4),
+  testWidgets('TransitLegChips, OAK connector, timing edges', (t) async {
+    const chips = TransitLegChips(
+      legs: [
+        TransitLeg(type: .walk, minutes: 4, to: 'Station'),
+        TransitLeg(type: .ride, minutes: 17, line: 'muni-n'),
+        TransitLeg(type: .change, minutes: 5, station: emb),
+        TransitLeg(type: .ride, minutes: 30, line: 'caltrain'),
       ],
     );
-  }
+    await _p(t, chips);
+    hasAll('4 min | Caltrain · 30m');
+    expect(find.byIcon(Icons.directions_walk_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+    final muni = lineFor('muni-n');
+    eq(
+      t.widget<Text>(find.text('Muni N Judah · 17m')).style?.color,
+      muni.textColor,
+    );
+    eq(_chipColor(t, 'Muni N Judah · 17m'), muni.color);
+    await card(
+      t,
+      _json(
+        '{"recommended":true, "from":"$db", "to":"Oakland Airport", '
+        '"depart":"11:12", "arrive":"12:10", "duration":58, "changes":1, '
+        '"legs":[{"type":"ride", "line":"bart-orange", "from":"$db", '
+        '"to":"Coliseum", "mins":25, "stops":9}, '
+        '{"type":"change", "station":"Coliseum", "mins":4}, '
+        '{"type":"ride", "line":"bart-beige", "from":"Coliseum", '
+        '"to":"Oakland Airport", "mins":30, "stops":2}]}',
+      ),
+    );
+    hasAll('58 | 11:12 → 12:10');
+    hasSub('Arrive Oakland Airport');
+    hasSub('1 stops · 9 min');
+    await card(
+      t,
+      _j1(
+        'MacArthur',
+        'SFO',
+        '10:00',
+        '10:30',
+        30,
+        'bart-beige',
+        30,
+        ', "stops":7',
+      ),
+    );
+    has('10:00 → 10:30');
+    hasSub('7 stops · 30 min');
+    await card(t, _j(a: '9:25', dur: 20));
+    hasAll('20 | 9:05 → 9:25');
+    await card(t, _j(a: null, dur: null));
+    hasAll('58 | 9:05 → 10:03');
+    await card(t, _j(a: '--:--', dur: null));
+    hasAll('58 | 9:05 → 10:03');
+    expect(find.textContaining('--:--'), findsNothing);
+    await card(t, _j1('A', 'B', '23:50', null, null, 'regional-transit', 20));
+    has('23:50 → 0:10');
+  });
 
-  @override
-  void close() {}
-}
+  testWidgets('TransitDeparturesCard rows, 511, times, colors', (t) async {
+    await dep(
+      t,
+      emb,
+      '{"line":"bart-yellow", "dest":"SFO / Millbrae", "plat":"2", "mins":2}, '
+      '{"line":"muni-n", "dest":"Ocean Beach", "mins":3}',
+    );
+    hasAll('$emb | LIVE | SFO / Millbrae | Ocean Beach | 2');
+    await dep(
+      t,
+      'Ferry Building',
+      '{"line":"regional-ferry", "lineLabel":"Larkspur Ferry", '
+          '"operatorName":"Golden Gate Ferry", "mode":"ferry", '
+          '"dest":"Larkspur", "mins":5}',
+    );
+    hasAll(
+      'Ferry Building | Larkspur | Larkspur Ferry - Golden Gate Ferry - ferry',
+    );
+    const t912 = '2026-06-26T09:12:00-07:00';
+    const t900 = '2026-06-26T09:00:00-07:00';
+    String tm(String l, String d, int m, String t, String k, String st) =>
+        '{"line":"$l", "dest":"$d", "mins":$m, "serviceTime":"$t", '
+        '"serviceTimeKind":"$k", "timeStatusLabel":"$st"}';
+    await dep(
+      t,
+      emb,
+      tm('muni-n', 'Ocean Beach', 4, t912, 'ExpectedDepartureTime', 'Expected'),
+      'Expected',
+    );
+    hasAll('Expected | 9:12 AM | Expected - 4 min');
+    await dep(
+      t,
+      emb,
+      tm('muni-t', 'Sunnydale', 0, t900, 'AimedDepartureTime', 'Scheduled'),
+    );
+    hasAll('9:00 AM | Scheduled - Now');
+    await dep(
+      t,
+      emb,
+      tm(
+        'bart-red',
+        'Richmond',
+        4,
+        t912,
+        'RelativeDepartureMinutes',
+        'BART estimate',
+      ),
+    );
+    none('9:12 AM');
+    none('BART estimate - 4 min');
+    hasAll('4 | min | Richmond');
+    const tfl =
+        ', "lineColor":"0019A8", "lineLabel":"Victoria", '
+        '"operatorName":"TfL"';
+    await card(
+      t,
+      _j1(kc, 'Oxford', '9:00', '9:12', 12, 'regional-rail', 12, tfl),
+    );
+    has('TfL Victoria · 12m');
+    hasSub('TfL Victoria · 12 min');
+    eq(_chipColor(t, 'TfL Victoria · 12m'), const Color(0xFF0019A8));
+    await card(t, _j(x: ', "lineColor":"00FF00"'));
+    eq(_chipColor(t, 'BART Red · 58m'), lineFor('bart-red').color);
+    await dep(
+      t,
+      'Transit',
+      '{"line":"regional-bus", "dest":"Airport", "mins":6, '
+          '"lineColor":"E8B62C"}',
+    );
+    eq(
+      t.widget<BayHopLineBullet>(find.byType(BayHopLineBullet)).color,
+      const Color(0xFFE8B62C),
+    );
+  });
 
-class _CachedThenFailingBartDeparturesClient extends BartDeparturesClient {
-  var _calls = 0;
+  testWidgets('LiveBart and LiveTransit boards fallback & poll', (t) async {
+    Widget bart(String a, String n, LiveDeparturesClient c) =>
+        LiveBartDeparturesBoard(stationAbbr: a, stationName: n, client: c);
+    final failCl = FakeLiveDeparturesClient(
+      onFetch: (_) async => throw const BartDeparturesException('k'),
+    );
+    await live(t, bart('EMBR', emb, failCl));
+    expect(find.byType(TransitNoteCard), findsNothing);
+    hasAll(
+      'BART offline estimates - retrying | $emb | Estimated | SFO / Millbrae',
+    );
+    none('LIVE');
+    await clear(t);
+    var calls = 0;
+    const wcB = LiveDepartureBoard(
+      station: 'Walnut Creek',
+      departures: [
+        LiveDeparture(line: 'bart-yellow', destination: 'Antioch', minutes: 4),
+      ],
+    );
+    final cacheCl = FakeLiveDeparturesClient(
+      onFetch: (_) async =>
+          ++calls == 1 ? wcB : throw const BartDeparturesException('n'),
+    );
+    await live(t, bart('WCRK', 'Walnut Creek', cacheCl));
+    has('LIVE');
+    await t.pump(const Duration(seconds: 30));
+    await t.pump();
+    hasAll('Cached | Antioch');
+    hasSub('BART cached departures');
+    none('LIVE');
+    await clear(t);
+    var n = 0;
+    final base = FakeLiveDeparturesClient();
+    final c1 = FakeLiveDeparturesClient(
+      onFetch: (r) {
+        n++;
+        return base.fetch(r);
+      },
+    );
+    await live(
+      t,
+      LiveTransitDeparturesBoard(
+        request: const LiveDeparturesRequest.bart(stationAbbr: 'EMBR'),
+        client: c1,
+      ),
+    );
+    eq(n, 1);
+    void life(AppLifecycleState s) =>
+        t.binding.handleAppLifecycleStateChanged(s);
+    life(.paused);
+    await t.pump(const Duration(seconds: 61));
+    eq(n, 1);
+    life(.resumed);
+    await t.pump();
+    eq(n, 2);
+    await t.pump(const Duration(seconds: 31));
+    eq(n, 3);
+    await clear(t);
+    const req = LiveDeparturesRequest.global(
+      stopName: kc,
+      lat: 51.5308,
+      lng: -0.1238,
+    );
+    final c2 = FakeLiveDeparturesClient(
+      onFetch: (_) async => throw const LiveDeparturesException('none'),
+    );
+    await live(
+      t,
+      LiveTransitDeparturesBoard(request: req, displayName: kc, client: c2),
+    );
+    expect(find.byType(TransitNoteCard), findsOneWidget);
+    expect(find.byType(TransitDeparturesCard), findsNothing);
+    hasSub('Could not reach');
+    await clear(t);
+  });
 
-  @override
-  Future<LiveDepartureBoard> fetchDepartures(String stationAbbr) async {
-    _calls += 1;
-    if (_calls == 1) {
-      return const LiveDepartureBoard(
-        station: 'Walnut Creek',
-        departures: [
-          LiveDeparture(
-            line: 'bart-yellow',
-            destination: 'Antioch',
-            minutes: 4,
-          ),
-        ],
-      );
+  testWidgets('Alert, ExploreBranch, FollowUps, Delegate, Watch', (t) async {
+    const alert = TransitAlertCard(
+      line: 'bart-yellow',
+      status: 'minor',
+      detail: 'About 10-minute delays.',
+    );
+    await _p(t, alert);
+    hasAll('Yellow Line | Minor delays');
+    hasSub('10-minute delays');
+    String? act;
+    _M? ctx;
+    void onAct(String n, _M c) {
+      act = n;
+      ctx = c;
     }
 
-    throw const BartDeparturesException('network unavailable');
-  }
+    final br = TransitExploreBranch(
+      title: 'Explore near SFO',
+      subtitle: 'Food',
+      badge: 'Explore',
+      destination: 'SFO',
+      query: 'Explore near SFO',
+      onAction: onAct,
+    );
+    await _p(t, br);
+    await tap(t, 'Explore near SFO');
+    eq(
+      [act, ctx?['query'], ctx?['destination']],
+      ['open_explore', 'Explore near SFO', 'SFO'],
+    );
+    const fups = [
+      SuggestedFollowUp(label: 'Leave after 6 pm', query: 'BART 6 pm'),
+      SuggestedFollowUp(label: 'Compare with ferry', query: 'Ferry'),
+    ];
+    await _p(t, SuggestedFollowUps(suggestions: fups, onAction: onAct));
+    has('Compare with ferry');
+    await tap(t, 'Leave after 6 pm');
+    eq(
+      [act, ctx?['query'], ctx?['label']],
+      ['follow_up', 'BART 6 pm', 'Leave after 6 pm'],
+    );
+    final sugs = <String>[];
+    final del = TransitActionDelegate(
+      onOpenExplore: null,
+      onSuggestion: sugs.add,
+      itineraryController: null,
+    );
+    final ev = UserActionEvent(
+      name: 'follow_up',
+      sourceComponentId: 'root',
+      context: const {'query': 'BART 6 pm', 'label': 'Leave after 6 pm'},
+    );
+    final ok = del.handleEvent(
+      t.element(find.byType(Scaffold)),
+      ev,
+      FakeSurfaceContext(),
+      (_, _, _, _) => const SizedBox.shrink(),
+    );
+    eq(
+      [ok, sugs],
+      [
+        true,
+        ['BART 6 pm'],
+      ],
+    );
 
+    var now = DateTime(2026, 7, 10, 9);
+    final wc = _watch(() => now);
+    final bJ = _j(r: false, d: '9:10', a: '10:05');
+    final rJ = _j1(
+      'Oakland',
+      'San Jose',
+      '9:10',
+      '10:05',
+      55,
+      'regional-rail',
+      55,
+    );
+    final col = Column(children: [_card(bJ), _card(rJ)]);
+    await _p(t, JourneyWatchScope(controller: wc, child: col));
+    has('Watch');
+    await tap(t, 'Watch');
+    eq(
+      [wc.activeTarget != null, wc.state.status],
+      [true, JourneyWatchStatus.watching],
+    );
+    has('Watching');
+    now = DateTime(2026, 7, 10, 9, 35);
+    final shifted = _j(r: false, d: '9:10', a: '10:08');
+    final tgt = resolveJourneyWatchTarget(
+      TransitJourney.fromJson(shifted),
+      now: () => now,
+    )!;
+    eq(
+      [tgt != wc.activeTarget, wc.activeTarget!.sameJourneyAs(tgt)],
+      [true, true],
+    );
+    await _p(t, JourneyWatchScope(controller: wc, child: _card(shifted)));
+    has('Watching');
+    await tap(t, 'Watching');
+    eq([wc.activeTarget, wc.state.status], [null, JourneyWatchStatus.idle]);
+    has('Watch');
+  });
+}
+
+_M _json(String s) => jsonDecode(s) as _M;
+Future<void> _p(WidgetTester t, Widget w) =>
+    pumpApp(t, SingleChildScrollView(child: w));
+TransitJourneyCard _card(_M j) => TransitJourneyCard.fromJson(j);
+Color? _chipColor(WidgetTester t, String label) {
+  final box = find
+      .ancestor(of: find.text(label), matching: find.byType(Container))
+      .first;
+  return (t.widget<Container>(box).decoration as BoxDecoration?)?.color;
+}
+
+_M _j({
+  bool r = true,
+  String d = '9:05',
+  String? a = '10:03',
+  int? dur = 58,
+  String x = '',
+}) => _j1('Downtown Berkeley', 'SFO', d, a, dur, 'bart-red', 58, x, r);
+_M _j1(
+  String f,
+  String to,
+  String d,
+  String? a,
+  int? dur,
+  String l,
+  int m, [
+  String x = '',
+  bool r = true,
+]) {
+  final ar = a == null ? '' : ', "arrive":"$a"';
+  final du = dur == null ? '' : ', "duration":$dur';
+  return _json(
+    '{"recommended":$r, "tag":"Direct", "from":"$f", "to":"$to", '
+    '"depart":"$d"$ar$du, "changes":0, "fare":"11.95", "legs":[{"type":"ride", '
+    '"line":"$l", "from":"$f", "to":"$to", "mins":$m$x}]}',
+  );
+}
+
+JourneyWatchController _watch(DateTime Function() now) {
+  const day = Duration(days: 1);
+  final c = JourneyWatchController(
+    client: _StableBart(),
+    onReplan: (_) {},
+    now: now,
+    pollInterval: day,
+  );
+  addTearDown(c.dispose);
+  return c;
+}
+
+class _StableBart extends LiveDeparturesClient {
   @override
-  void close() {}
+  Future<LiveDepartureBoard> fetchBartDepartures(String s) async =>
+      const LiveDepartureBoard(
+        station: 'Downtown Berkeley',
+        departures: [
+          LiveDeparture(line: 'bart-red', destination: 'Millbrae', minutes: 10),
+        ],
+      );
 }

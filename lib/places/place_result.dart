@@ -1,5 +1,4 @@
-import 'package:bayhop/util/json.dart' as json_util;
-import 'package:bayhop/util/strings.dart' as strings;
+import 'package:bayhop/util/json.dart';
 
 class PlaceResult {
   const PlaceResult({
@@ -20,45 +19,34 @@ class PlaceResult {
     this.weekdayDescriptions = const [],
     this.wheelchairAccessibleEntrance,
   });
-
-  factory PlaceResult.fromJson(Map<String, Object?> json) {
-    final displayName = json_util.map(json['displayName']);
-    final currentHours = json_util.map(json['currentOpeningHours']);
-    final regularHours = json_util.map(json['regularOpeningHours']);
-    final location = json_util.map(json['location']);
-    final accessibilityOptions = json_util.map(json['accessibilityOptions']);
-
-    return PlaceResult(
-      id: _placeId(json),
-      displayName:
-          json_util.nullableTrimmedString(displayName['text']) ??
-          json_util.nullableTrimmedString(json['displayName']) ??
-          'Place',
-      formattedAddress: json_util.nullableTrimmedString(
-        json['formattedAddress'],
-      ),
-      rating: json_util.nullableDouble(json['rating']),
-      userRatingCount: json_util.strictNullableInteger(json['userRatingCount']),
-      priceLevel: json_util.nullableTrimmedString(json['priceLevel']),
-      googleMapsUri: _nullableUri(json['googleMapsUri']),
-      websiteUri: _nullableUri(json['websiteUri']),
-      phoneNumber: json_util.nullableTrimmedString(json['nationalPhoneNumber']),
-      openNow:
-          json_util.nullableBoolean(currentHours['openNow']) ??
-          json_util.nullableBoolean(regularHours['openNow']),
-      latitude: json_util.nullableDouble(location['latitude']),
-      longitude: json_util.nullableDouble(location['longitude']),
-      types: json_util.trimmedStringList(json['types']),
-      photos: _photoList(json['photos']),
-      weekdayDescriptions: json_util.trimmedStringList(
-        regularHours['weekdayDescriptions'],
-      ),
-      wheelchairAccessibleEntrance: json_util.nullableBoolean(
-        accessibilityOptions['wheelchairAccessibleEntrance'],
-      ),
-    );
-  }
-
+  factory PlaceResult.fromJson(JsonObject j) => PlaceResult(
+    id: _id(j),
+    displayName:
+        _s(_f(j, 'displayName', 'text')) ?? _s(j['displayName']) ?? 'Place',
+    formattedAddress: _s(j['formattedAddress']),
+    rating: _d(j['rating']),
+    userRatingCount: strictNullableInteger(j['userRatingCount']),
+    priceLevel: _s(j['priceLevel']),
+    googleMapsUri: _u(j['googleMapsUri']),
+    websiteUri: _u(j['websiteUri']),
+    phoneNumber: _s(j['nationalPhoneNumber']),
+    openNow:
+        _b(_f(j, 'currentOpeningHours', 'openNow')) ??
+        _b(_f(j, 'regularOpeningHours', 'openNow')),
+    latitude: _d(_f(j, 'location', 'latitude')),
+    longitude: _d(_f(j, 'location', 'longitude')),
+    types: trimmedStringList(j['types']),
+    photos: [
+      for (final p in strictMapList(j['photos']))
+        if (_s(p['name']) != null) .fromJson(p),
+    ],
+    weekdayDescriptions: trimmedStringList(
+      _f(j, 'regularOpeningHours', 'weekdayDescriptions'),
+    ),
+    wheelchairAccessibleEntrance: _b(
+      _f(j, 'accessibilityOptions', 'wheelchairAccessibleEntrance'),
+    ),
+  );
   final String id;
   final String displayName;
   final String? formattedAddress;
@@ -75,36 +63,43 @@ class PlaceResult {
   final List<PlacePhoto> photos;
   final List<String> weekdayDescriptions;
   final bool? wheelchairAccessibleEntrance;
-
-  PlaceResultCardData toCardData() => PlaceResultCardData.fromPlace(this);
-
   PlacePhoto? get primaryPhoto => photos.isEmpty ? null : photos.first;
-
-  Map<String, Object?> toJson() {
-    return {
-      'id': id,
-      'displayName': displayName,
-      if (formattedAddress != null) 'formattedAddress': formattedAddress,
-      if (rating != null) 'rating': rating,
-      if (userRatingCount != null) 'userRatingCount': userRatingCount,
-      if (priceLevel != null) 'priceLevel': priceLevel,
-      if (googleMapsUri != null) 'googleMapsUri': googleMapsUri.toString(),
-      if (websiteUri != null) 'websiteUri': websiteUri.toString(),
-      if (phoneNumber != null) 'phoneNumber': phoneNumber,
-      if (openNow != null) 'openNow': openNow,
-      if (latitude != null) 'latitude': latitude,
-      if (longitude != null) 'longitude': longitude,
-      if (types.isNotEmpty) 'types': types,
-      if (photos.isNotEmpty)
-        'photos': [for (final photo in photos) photo.toJson()],
-      if (weekdayDescriptions.isNotEmpty)
-        'regularOpeningHours': {'weekdayDescriptions': weekdayDescriptions},
-      if (wheelchairAccessibleEntrance != null)
-        'accessibilityOptions': {
-          'wheelchairAccessibleEntrance': wheelchairAccessibleEntrance,
-        },
-    };
-  }
+  String? get ratingLabel => rating == null
+      ? null
+      : '${rating!.toStringAsFixed(1)}'
+            '${(userRatingCount ?? 0) > 0 ? ' ($userRatingCount)' : ''}';
+  String? get priceLabel => switch (priceLevel?.toUpperCase()) {
+    'PRICE_LEVEL_FREE' => 'Free',
+    'PRICE_LEVEL_INEXPENSIVE' => r'$',
+    'PRICE_LEVEL_MODERATE' => r'$$',
+    'PRICE_LEVEL_EXPENSIVE' => r'$$$',
+    'PRICE_LEVEL_VERY_EXPENSIVE' => r'$$$$',
+    _ => null,
+  };
+  String? get openLabel =>
+      openNow == null ? null : (openNow! ? 'Open now' : 'Closed now');
+  List<String> get tags => types.take(3).map(typeLabel).toList();
+  List<String> get metadata => [?ratingLabel, ?priceLabel, ?openLabel];
+  JsonObject toJson() => {
+    'id': id,
+    'displayName': displayName,
+    'formattedAddress': ?formattedAddress,
+    'rating': ?rating,
+    'userRatingCount': ?userRatingCount,
+    'priceLevel': ?priceLevel,
+    'googleMapsUri': ?googleMapsUri?.toString(),
+    'websiteUri': ?websiteUri?.toString(),
+    'phoneNumber': ?phoneNumber,
+    'openNow': ?openNow,
+    'latitude': ?latitude,
+    'longitude': ?longitude,
+    if (types.isNotEmpty) 'types': types,
+    if (photos.isNotEmpty) 'photos': [for (final p in photos) p.toJson()],
+    if (weekdayDescriptions.isNotEmpty)
+      'regularOpeningHours': {'weekdayDescriptions': weekdayDescriptions},
+    if (wheelchairAccessibleEntrance case final w?)
+      'accessibilityOptions': {'wheelchairAccessibleEntrance': w},
+  };
 }
 
 class PlacePhoto {
@@ -114,236 +109,55 @@ class PlacePhoto {
     this.heightPx,
     this.authorAttributions = const [],
   });
-
-  factory PlacePhoto.fromJson(Map<String, Object?> json) {
-    return PlacePhoto(
-      name: json_util.nullableTrimmedString(json['name']) ?? '',
-      widthPx: json_util.strictNullableInteger(json['widthPx']),
-      heightPx: json_util.strictNullableInteger(json['heightPx']),
-      authorAttributions: _photoAttributionList(json['authorAttributions']),
-    );
-  }
-
+  factory PlacePhoto.fromJson(JsonObject j) => .new(
+    name: trimmedString(j['name']),
+    widthPx: strictNullableInteger(j['widthPx']),
+    heightPx: strictNullableInteger(j['heightPx']),
+    authorAttributions: [
+      for (final a in strictMapList(j['authorAttributions'])) .fromJson(a),
+    ],
+  );
   final String name;
   final int? widthPx;
   final int? heightPx;
   final List<PlacePhotoAttribution> authorAttributions;
-
-  String? get attributionLabel {
-    for (final attribution in authorAttributions) {
-      final label = attribution.displayName;
-      if (label != null) return label;
-    }
-    return null;
-  }
-
-  Map<String, Object?> toJson() {
-    return {
-      'name': name,
-      if (widthPx != null) 'widthPx': widthPx,
-      if (heightPx != null) 'heightPx': heightPx,
-      if (authorAttributions.isNotEmpty)
-        'authorAttributions': [
-          for (final attribution in authorAttributions) attribution.toJson(),
-        ],
-    };
-  }
+  String? get attributionLabel =>
+      [for (final a in authorAttributions) ?a.displayName].firstOrNull;
+  JsonObject toJson() => {
+    'name': name,
+    'widthPx': ?widthPx,
+    'heightPx': ?heightPx,
+    if (authorAttributions.isNotEmpty)
+      'authorAttributions': [for (final a in authorAttributions) a.toJson()],
+  };
 }
 
 class PlacePhotoAttribution {
-  const PlacePhotoAttribution({
-    this.displayName,
-    this.uri,
-    this.photoUri,
-  });
-
-  factory PlacePhotoAttribution.fromJson(Map<String, Object?> json) {
-    return PlacePhotoAttribution(
-      displayName: json_util.nullableTrimmedString(json['displayName']),
-      uri: _nullableUri(json['uri']),
-      photoUri: _nullableUri(json['photoUri']),
-    );
-  }
-
+  const PlacePhotoAttribution({this.displayName, this.uri, this.photoUri});
+  factory PlacePhotoAttribution.fromJson(JsonObject j) => .new(
+    displayName: _s(j['displayName']),
+    uri: _u(j['uri']),
+    photoUri: _u(j['photoUri']),
+  );
   final String? displayName;
   final Uri? uri;
   final Uri? photoUri;
-
-  Map<String, Object?> toJson() {
-    return {
-      if (displayName != null) 'displayName': displayName,
-      if (uri != null) 'uri': uri.toString(),
-      if (photoUri != null) 'photoUri': photoUri.toString(),
-    };
-  }
-}
-
-class PlaceResultCardData {
-  const PlaceResultCardData({
-    required this.id,
-    required this.title,
-    this.subtitle,
-    this.ratingLabel,
-    this.priceLabel,
-    this.openLabel,
-    this.googleMapsUri,
-    this.websiteUri,
-    this.phoneNumber,
-    this.photoName,
-    this.photoAttributionLabel,
-    this.tags = const [],
-  });
-
-  factory PlaceResultCardData.fromPlace(PlaceResult place) {
-    final photo = place.primaryPhoto;
-
-    return PlaceResultCardData(
-      id: place.id,
-      title: place.displayName,
-      subtitle: place.formattedAddress,
-      ratingLabel: _ratingLabel(place.rating, place.userRatingCount),
-      priceLabel: _priceLabel(place.priceLevel),
-      openLabel: switch (place.openNow) {
-        true => 'Open now',
-        false => 'Closed now',
-        null => null,
-      },
-      googleMapsUri: place.googleMapsUri,
-      websiteUri: place.websiteUri,
-      phoneNumber: place.phoneNumber,
-      photoName: photo?.name,
-      photoAttributionLabel: photo?.attributionLabel,
-      tags: place.types.take(3).map(strings.typeLabel).toList(),
-    );
-  }
-
-  final String id;
-  final String title;
-  final String? subtitle;
-  final String? ratingLabel;
-  final String? priceLabel;
-  final String? openLabel;
-  final Uri? googleMapsUri;
-  final Uri? websiteUri;
-  final String? phoneNumber;
-  final String? photoName;
-  final String? photoAttributionLabel;
-  final List<String> tags;
-
-  List<String> get metadata {
-    final labels = <String>[];
-    if (ratingLabel != null) labels.add(ratingLabel!);
-    if (priceLabel != null) labels.add(priceLabel!);
-    if (openLabel != null) labels.add(openLabel!);
-    return labels;
-  }
-
-  Map<String, Object?> toJson() {
-    return {
-      'kind': 'placeResultCard',
-      'id': id,
-      'title': title,
-      if (subtitle != null) 'subtitle': subtitle,
-      if (metadata.isNotEmpty) 'metadata': metadata,
-      if (tags.isNotEmpty) 'tags': tags,
-      if (googleMapsUri != null) 'googleMapsUri': googleMapsUri.toString(),
-      if (websiteUri != null) 'websiteUri': websiteUri.toString(),
-      if (phoneNumber != null) 'phoneNumber': phoneNumber,
-      if (photoName != null) 'photoName': photoName,
-      if (photoAttributionLabel != null)
-        'photoAttributionLabel': photoAttributionLabel,
-    };
-  }
-}
-
-class PlaceResultListData {
-  const PlaceResultListData({
-    required this.cards,
-    this.title = 'Places',
-  });
-
-  factory PlaceResultListData.fromResults(
-    Iterable<PlaceResult> results, {
-    String title = 'Places',
-  }) {
-    return PlaceResultListData(
-      title: title,
-      cards: [for (final result in results) result.toCardData()],
-    );
-  }
-
-  final String title;
-  final List<PlaceResultCardData> cards;
-
-  Map<String, Object?> toJson() {
-    return {
-      'kind': 'placeResultList',
-      'title': title,
-      'cards': [for (final card in cards) card.toJson()],
-    };
-  }
-}
-
-String _placeId(Map<String, Object?> json) {
-  final id = json_util.nullableTrimmedString(json['id']);
-  if (id != null) return id;
-
-  final resourceName = json_util.nullableTrimmedString(json['name']);
-  if (resourceName != null && resourceName.startsWith('places/')) {
-    return resourceName.substring('places/'.length);
-  }
-
-  return resourceName ??
-      json_util.nullableTrimmedString(json['displayName']) ??
-      'place';
-}
-
-Uri? _nullableUri(Object? value) {
-  final text = json_util.nullableTrimmedString(value);
-  if (text == null) return null;
-  return Uri.tryParse(text);
-}
-
-List<PlacePhoto> _photoList(Object? value) {
-  if (value is! List) return const [];
-
-  final photos = <PlacePhoto>[];
-  for (final item in value) {
-    if (item is! Map) continue;
-
-    final photo = PlacePhoto.fromJson(json_util.map(item));
-    if (photo.name.isNotEmpty) photos.add(photo);
-  }
-  return photos;
-}
-
-List<PlacePhotoAttribution> _photoAttributionList(Object? value) {
-  if (value is! List) return const [];
-
-  final attributions = <PlacePhotoAttribution>[];
-  for (final item in value) {
-    if (item is Map) {
-      attributions.add(PlacePhotoAttribution.fromJson(json_util.map(item)));
-    }
-  }
-  return attributions;
-}
-
-String? _ratingLabel(double? rating, int? userRatingCount) {
-  if (rating == null) return null;
-
-  final label = rating.toStringAsFixed(1);
-  if (userRatingCount == null || userRatingCount <= 0) return label;
-  return '$label ($userRatingCount)';
-}
-
-String? _priceLabel(String? priceLevel) {
-  return switch (priceLevel?.toUpperCase()) {
-    'PRICE_LEVEL_FREE' => 'Free',
-    'PRICE_LEVEL_INEXPENSIVE' => r'$',
-    'PRICE_LEVEL_MODERATE' => r'$$',
-    'PRICE_LEVEL_EXPENSIVE' => r'$$$',
-    'PRICE_LEVEL_VERY_EXPENSIVE' => r'$$$$',
-    _ => null,
+  JsonObject toJson() => {
+    'displayName': ?displayName,
+    'uri': ?uri?.toString(),
+    'photoUri': ?photoUri?.toString(),
   };
+}
+
+String? _s(Object? v) => nullableTrimmedString(v);
+bool? _b(Object? v) => nullableBoolean(v);
+double? _d(Object? v) => nullableDouble(v);
+Object? _f(JsonObject j, String a, String b) => map(j[a])[b];
+Uri? _u(Object? v) => _s(v) == null ? null : Uri.tryParse(_s(v)!);
+String _id(JsonObject j) {
+  final n = _s(j['name']);
+  return _s(j['id']) ??
+      (n != null && n.startsWith('places/') ? n.substring(7) : n) ??
+      _s(j['displayName']) ??
+      'place';
 }

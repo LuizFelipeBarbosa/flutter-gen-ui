@@ -1,7 +1,7 @@
+import 'package:bayhop/location/bay_area_transit_stops.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
+import 'package:bayhop/util/json.dart' as json_util;
 import 'package:flutter/material.dart';
-
-enum TransitBulletShape { square, circle }
 
 class TransitLine {
   const TransitLine({
@@ -11,7 +11,6 @@ class TransitLine {
     required this.shortLabel,
     required this.color,
     required this.textColor,
-    required this.shape,
   });
 
   final String id;
@@ -20,7 +19,6 @@ class TransitLine {
   final String shortLabel;
   final Color color;
   final Color textColor;
-  final TransitBulletShape shape;
 }
 
 class BartStation {
@@ -39,8 +37,6 @@ const String regionalRailLineId = 'regional-rail';
 const String regionalFerryLineId = 'regional-ferry';
 const String regionalTransitLineId = 'regional-transit';
 
-/// Generic bucket ids whose look may be overridden by real agency colors;
-/// branded ids (BART, Muni, Caltrain) never are.
 const Set<String> regionalLineIds = {
   regionalBusLineId,
   regionalRailLineId,
@@ -48,161 +44,45 @@ const Set<String> regionalLineIds = {
   regionalTransitLineId,
 };
 
-const Map<String, TransitLine> transitLines = {
-  'bart-yellow': TransitLine(
-    id: 'bart-yellow',
-    operatorName: 'BART',
-    label: 'Yellow Line',
-    shortLabel: '',
-    color: Color(0xFFFFC72C),
-    textColor: Color(0xFF1A1300),
-    shape: TransitBulletShape.square,
-  ),
-  'bart-orange': TransitLine(
-    id: 'bart-orange',
-    operatorName: 'BART',
-    label: 'Orange Line',
-    shortLabel: '',
-    color: Color(0xFFF4922A),
-    textColor: Color(0xFF1A0E00),
-    shape: TransitBulletShape.square,
-  ),
-  'bart-green': TransitLine(
-    id: 'bart-green',
-    operatorName: 'BART',
-    label: 'Green Line',
-    shortLabel: '',
-    color: Color(0xFF4DB848),
-    textColor: Color(0xFF06210A),
-    shape: TransitBulletShape.square,
-  ),
-  'bart-blue': TransitLine(
-    id: 'bart-blue',
-    operatorName: 'BART',
-    label: 'Blue Line',
-    shortLabel: '',
-    color: Color(0xFF0091D2),
-    textColor: Colors.white,
-    shape: TransitBulletShape.square,
-  ),
-  'bart-red': TransitLine(
-    id: 'bart-red',
-    operatorName: 'BART',
-    label: 'Red Line',
-    shortLabel: '',
-    color: Color(0xFFED1C24),
-    textColor: Colors.white,
-    shape: TransitBulletShape.square,
-  ),
-  oakAirportConnectorLineId: TransitLine(
-    id: oakAirportConnectorLineId,
-    operatorName: 'BART',
-    label: 'OAK Airport',
-    shortLabel: '',
-    color: Color(0xFFC7B299),
-    textColor: Color(0xFF1A1206),
-    shape: TransitBulletShape.square,
-  ),
-  'muni-j': TransitLine(
-    id: 'muni-j',
-    operatorName: 'Muni',
-    label: 'J Church',
-    shortLabel: 'J',
-    color: Color(0xFFE68A00),
-    textColor: Color(0xFF1A0E00),
-    shape: TransitBulletShape.circle,
-  ),
-  'muni-k': TransitLine(
-    id: 'muni-k',
-    operatorName: 'Muni',
-    label: 'K Ingleside',
-    shortLabel: 'K',
-    color: Color(0xFF549BBE),
-    textColor: Color(0xFF06202B),
-    shape: TransitBulletShape.circle,
-  ),
-  'muni-l': TransitLine(
-    id: 'muni-l',
-    operatorName: 'Muni',
-    label: 'L Taraval',
-    shortLabel: 'L',
-    color: Color(0xFF7C5CBF),
-    textColor: Colors.white,
-    shape: TransitBulletShape.circle,
-  ),
-  'muni-m': TransitLine(
-    id: 'muni-m',
-    operatorName: 'Muni',
-    label: 'M Ocean View',
-    shortLabel: 'M',
-    color: Color(0xFF008752),
-    textColor: Colors.white,
-    shape: TransitBulletShape.circle,
-  ),
-  'muni-n': TransitLine(
-    id: 'muni-n',
-    operatorName: 'Muni',
-    label: 'N Judah',
-    shortLabel: 'N',
-    color: Color(0xFF005B9A),
-    textColor: Colors.white,
-    shape: TransitBulletShape.circle,
-  ),
-  'muni-t': TransitLine(
-    id: 'muni-t',
-    operatorName: 'Muni',
-    label: 'T Third',
-    shortLabel: 'T',
-    color: Color(0xFFD31245),
-    textColor: Colors.white,
-    shape: TransitBulletShape.circle,
-  ),
-  'caltrain': TransitLine(
-    id: 'caltrain',
-    operatorName: 'Caltrain',
-    label: 'Caltrain',
-    shortLabel: '',
-    color: Color(0xFF9B2D3A),
-    textColor: Colors.white,
-    shape: TransitBulletShape.square,
-  ),
-  regionalBusLineId: TransitLine(
-    id: regionalBusLineId,
-    operatorName: 'Transit',
-    label: 'Bus',
-    shortLabel: '',
-    color: Color(0xFF4F8F78),
-    textColor: Colors.white,
-    shape: TransitBulletShape.circle,
-  ),
-  regionalRailLineId: TransitLine(
-    id: regionalRailLineId,
-    operatorName: 'Transit',
-    label: 'Rail',
-    shortLabel: '',
-    color: Color(0xFF5F78B8),
-    textColor: Colors.white,
-    shape: TransitBulletShape.square,
-  ),
-  regionalFerryLineId: TransitLine(
-    id: regionalFerryLineId,
-    operatorName: 'Transit',
-    label: 'Ferry',
-    shortLabel: '',
-    color: Color(0xFF0086A8),
-    textColor: Colors.white,
-    shape: TransitBulletShape.square,
-  ),
-  regionalTransitLineId: TransitLine(
-    id: regionalTransitLineId,
-    operatorName: 'Transit',
-    label: 'Line',
-    shortLabel: '',
-    color: Color(0xFF7C8997),
-    textColor: Color(0xFF0C1622),
-    shape: TransitBulletShape.square,
-  ),
-};
+const _lineTable = '''
+bart-yellow|BART|Yellow Line||FFC72C|1A1300
+bart-orange|BART|Orange Line||F4922A|1A0E00
+bart-green|BART|Green Line||4DB848|06210A
+bart-blue|BART|Blue Line||0091D2|FFFFFF
+bart-red|BART|Red Line||ED1C24|FFFFFF
+bart-beige|BART|OAK Airport||C7B299|1A1206
+muni-j|Muni|J Church|J|E68A00|1A0E00
+muni-k|Muni|K Ingleside|K|549BBE|06202B
+muni-l|Muni|L Taraval|L|7C5CBF|FFFFFF
+muni-m|Muni|M Ocean View|M|008752|FFFFFF
+muni-n|Muni|N Judah|N|005B9A|FFFFFF
+muni-t|Muni|T Third|T|D31245|FFFFFF
+caltrain|Caltrain|Caltrain||9B2D3A|FFFFFF
+regional-bus|Transit|Bus||4F8F78|FFFFFF
+regional-rail|Transit|Rail||5F78B8|FFFFFF
+regional-ferry|Transit|Ferry||0086A8|FFFFFF
+regional-transit|Transit|Line||7C8997|0C1622
+''';
+
+final Map<String, TransitLine> transitLines = Map.unmodifiable({
+  for (final row in _lineTable.trim().split('\n'))
+    if (row.split('|') case [
+      final id,
+      final op,
+      final lbl,
+      final sh,
+      final bg,
+      final fg,
+    ])
+      id: TransitLine(
+        id: id,
+        operatorName: op,
+        label: lbl,
+        shortLabel: sh,
+        color: parseLineHexColor(bg)!,
+        textColor: parseLineHexColor(fg)!,
+      ),
+});
 
 const TransitLine fallbackTransitLine = TransitLine(
   id: 'unknown',
@@ -211,26 +91,28 @@ const TransitLine fallbackTransitLine = TransitLine(
   shortLabel: '',
   color: Color(0xFF7C8997),
   textColor: Color(0xFF0C1622),
-  shape: TransitBulletShape.square,
 );
 
 TransitLine lineFor(String? id) => transitLines[id] ?? fallbackTransitLine;
 
-/// Parses a GTFS/Google route color like `0019A8` or `#0019a8`.
-Color? parseLineHexColor(String? hex) {
+final _hexColorPattern = RegExp(r'^[0-9a-fA-F]{6}$');
+
+String? normalizeLineHexColor(String? hex) {
   if (hex == null) return null;
-  var normalized = hex.trim();
-  if (normalized.startsWith('#')) normalized = normalized.substring(1);
-  if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(normalized)) return null;
-  // String-prefixed alpha instead of `0xFF000000 | value`: dart2js corrupts
-  // 32-bit bitwise int ops on web.
-  return Color(int.parse('ff$normalized', radix: 16));
+  var value = hex.trim();
+  if (value.startsWith('#')) value = value.substring(1);
+  return _hexColorPattern.hasMatch(value) ? value.toUpperCase() : null;
 }
 
-/// Resolves a ride leg or departure row to a renderable line. Branded Bay
-/// Area lines (BART, Muni, Caltrain) always keep their hand-tuned palette;
-/// regional/unknown ids pick up the agency's real color and naming when the
-/// planner or feed supplied them.
+/// Parses a 6-digit hex color; string-prefixed alpha avoids dart2js 32-bit
+/// bitwise int corruption on web.
+Color? parseLineHexColor(String? hex) {
+  final normalized = normalizeLineHexColor(hex);
+  return normalized == null
+      ? null
+      : Color(int.parse('ff$normalized', radix: 16));
+}
+
 TransitLine resolvedLineFor({
   String? id,
   String? colorHex,
@@ -243,100 +125,71 @@ TransitLine resolvedLineFor({
   final bucket = branded ?? fallbackTransitLine;
   final color = parseLineHexColor(colorHex);
   final trimmedLabel = label?.trim() ?? '';
-  final trimmedOperator = operatorName?.trim() ?? '';
-  if (color == null && trimmedLabel.isEmpty && trimmedOperator.isEmpty) {
-    return bucket;
-  }
+  final trimmedOp = operatorName?.trim() ?? '';
+  if (color == null && trimmedLabel.isEmpty && trimmedOp.isEmpty) return bucket;
+
   return TransitLine(
     id: bucket.id,
-    operatorName: trimmedOperator.isEmpty
-        ? bucket.operatorName
-        : trimmedOperator,
+    operatorName: trimmedOp.isEmpty ? bucket.operatorName : trimmedOp,
     label: trimmedLabel.isEmpty ? bucket.label : trimmedLabel,
     shortLabel: trimmedLabel.isEmpty ? bucket.shortLabel : trimmedLabel,
     color: color ?? bucket.color,
     textColor: color == null
         ? bucket.textColor
         : BayHopColors.contrastOn(color),
-    shape: bucket.shape,
   );
 }
 
-/// Maps a Google Routes API `transitLine` + `vehicle` JSON pair to a BayHop
-/// line id, falling back through operator-generic ids.
 String transitLineIdFor(
   Map<String, Object?> line,
   Map<String, Object?> vehicle,
 ) {
-  String text(Object? value) => value == null ? '' : value.toString().trim();
   final agencies = [
-    if (line['agencies'] case final List<Object?> list)
-      for (final agency in list)
-        if (agency is Map) text(agency['name']),
+    for (final a in json_util.strictMapList(line['agencies']))
+      json_util.trimmedString(a['name']),
   ].join(' ');
-  final shortName = text(line['nameShort']);
-  final haystack =
-      '$agencies ${text(line['name'])} $shortName '
-              '${text(line['color'])} ${text(vehicle['type'])}'
+  final shortName = json_util.trimmedString(line['nameShort']);
+  final hay =
+      '$agencies ${json_util.trimmedString(line['name'])} $shortName '
+              '${json_util.trimmedString(line['color'])} '
+              '${json_util.trimmedString(vehicle['type'])}'
           .toLowerCase();
 
-  if (haystack.contains('bart')) {
-    if (haystack.contains('yellow')) return 'bart-yellow';
-    if (haystack.contains('orange')) return 'bart-orange';
-    if (haystack.contains('green')) return 'bart-green';
-    if (haystack.contains('blue')) return 'bart-blue';
-    if (haystack.contains('red')) return 'bart-red';
-    if (haystack.contains('beige') || haystack.contains('oak')) {
-      return oakAirportConnectorLineId;
+  if (hay.contains('bart')) {
+    for (final e in bartColorLineIds.entries) {
+      if (hay.contains(e.key.toLowerCase())) return e.value;
     }
+    if (hay.contains('oak')) return oakAirportConnectorLineId;
   }
-
-  if (haystack.contains('muni') || haystack.contains('sfmta')) {
-    final muniLine = muniMetroLineIds[shortName.toUpperCase()];
-    if (muniLine != null) return muniLine;
+  if (hay.contains('muni') || hay.contains('sfmta')) {
+    if (muniMetroLineIds[shortName.toUpperCase()] case final id?) return id;
   }
-
-  if (haystack.contains('caltrain')) return 'caltrain';
-  if (haystack.contains('ferry')) return regionalFerryLineId;
-  if (haystack.contains('bus')) return regionalBusLineId;
-  if (haystack.contains('rail') || haystack.contains('train')) {
-    return regionalRailLineId;
-  }
+  if (hay.contains('caltrain')) return 'caltrain';
+  if (hay.contains('ferry')) return regionalFerryLineId;
+  if (hay.contains('bus')) return regionalBusLineId;
+  if (hay.contains('rail') || hay.contains('train')) return regionalRailLineId;
   return regionalTransitLineId;
 }
 
-/// Extracts the real agency styling (hex color, short route name, operator)
-/// from a Google Routes API `transitLine` JSON map, for regional legs whose
-/// bucket id carries no branding of its own.
 ({String colorHex, String label, String operatorName}) transitLineStyleFor(
   Map<String, Object?> line,
 ) {
-  String text(Object? value) => value == null ? '' : value.toString().trim();
-
-  var color = text(line['color']);
-  if (color.startsWith('#')) color = color.substring(1);
-  if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color)) color = '';
-
-  final short = text(line['nameShort']);
-  final label = short.isNotEmpty ? short : text(line['name']);
-
+  final colorHex =
+      normalizeLineHexColor(json_util.nullableTrimmedString(line['color'])) ??
+      '';
+  final short = json_util.trimmedString(line['nameShort']);
+  final label = short.isNotEmpty
+      ? short
+      : json_util.trimmedString(line['name']);
   var operatorName = '';
-  if (line['agencies'] case final List<Object?> list) {
-    for (final agency in list) {
-      if (agency is! Map) continue;
-      final name = text(agency['name']);
-      if (name.isNotEmpty) {
-        operatorName = name;
-        break;
-      }
+  for (final a in json_util.strictMapList(line['agencies'])) {
+    final name = json_util.trimmedString(a['name']);
+    if (name.isNotEmpty) {
+      operatorName = name;
+      break;
     }
   }
-
-  return (
-    colorHex: color.toUpperCase(),
-    label: label,
-    operatorName: operatorName,
-  );
+  return (colorHex: colorHex, label: label, operatorName: operatorName);
 }
 
 const Map<String, String> bartColorLineIds = {
@@ -357,171 +210,32 @@ const Map<String, String> muniMetroLineIds = {
   'T': 'muni-t',
 };
 
-final List<MapEntry<String, BartStation>> bartStationAliases = [
-  const MapEntry('embarcadero', BartStation(name: 'Embarcadero', abbr: 'EMBR')),
-  const MapEntry(
-    'montgomery',
-    BartStation(name: 'Montgomery St', abbr: 'MONT'),
-  ),
-  const MapEntry('powell', BartStation(name: 'Powell St', abbr: 'POWL')),
-  const MapEntry(
-    'civic center',
-    BartStation(name: 'Civic Center', abbr: 'CIVC'),
-  ),
-  const MapEntry('civic', BartStation(name: 'Civic Center', abbr: 'CIVC')),
-  const MapEntry('16th', BartStation(name: '16th St Mission', abbr: '16TH')),
-  const MapEntry('24th', BartStation(name: '24th St Mission', abbr: '24TH')),
-  const MapEntry('12th', BartStation(name: '12th St Oakland', abbr: '12TH')),
-  const MapEntry(
-    'oakland city center',
-    BartStation(name: '12th St Oakland', abbr: '12TH'),
-  ),
-  const MapEntry(
-    'downtown oakland',
-    BartStation(name: '12th St Oakland', abbr: '12TH'),
-  ),
-  const MapEntry('19th', BartStation(name: '19th St Oakland', abbr: '19TH')),
-  const MapEntry('macarthur', BartStation(name: 'MacArthur', abbr: 'MCAR')),
-  const MapEntry('ashby', BartStation(name: 'Ashby', abbr: 'ASHB')),
-  const MapEntry(
-    'downtown berkeley',
-    BartStation(name: 'Downtown Berkeley', abbr: 'DBRK'),
-  ),
-  const MapEntry(
-    'north berkeley',
-    BartStation(name: 'North Berkeley', abbr: 'NBRK'),
-  ),
-  const MapEntry(
-    'berkeley',
-    BartStation(name: 'Downtown Berkeley', abbr: 'DBRK'),
-  ),
-  const MapEntry('richmond', BartStation(name: 'Richmond', abbr: 'RICH')),
-  const MapEntry(
-    'el cerrito del norte',
-    BartStation(name: 'El Cerrito del Norte', abbr: 'DELN'),
-  ),
-  const MapEntry(
-    'del norte',
-    BartStation(name: 'El Cerrito del Norte', abbr: 'DELN'),
-  ),
-  const MapEntry(
-    'el cerrito plaza',
-    BartStation(name: 'El Cerrito Plaza', abbr: 'PLZA'),
-  ),
-  const MapEntry('rockridge', BartStation(name: 'Rockridge', abbr: 'ROCK')),
-  const MapEntry('orinda', BartStation(name: 'Orinda', abbr: 'ORIN')),
-  const MapEntry('lafayette', BartStation(name: 'Lafayette', abbr: 'LAFY')),
-  const MapEntry(
-    'walnut creek',
-    BartStation(name: 'Walnut Creek', abbr: 'WCRK'),
-  ),
-  const MapEntry(
-    'pleasant hill',
-    BartStation(name: 'Pleasant Hill', abbr: 'PHIL'),
-  ),
-  const MapEntry(
-    'north concord',
-    BartStation(name: 'North Concord', abbr: 'NCON'),
-  ),
-  const MapEntry('concord', BartStation(name: 'Concord', abbr: 'CONC')),
-  const MapEntry(
-    'pittsburg',
-    BartStation(name: 'Pittsburg/Bay Point', abbr: 'PITT'),
-  ),
-  const MapEntry(
-    'bay point',
-    BartStation(name: 'Pittsburg/Bay Point', abbr: 'PITT'),
-  ),
-  const MapEntry('antioch', BartStation(name: 'Antioch', abbr: 'ANTC')),
-  const MapEntry(
-    'west oakland',
-    BartStation(name: 'West Oakland', abbr: 'WOAK'),
-  ),
-  const MapEntry(
-    'lake merritt',
-    BartStation(name: 'Lake Merritt', abbr: 'LAKE'),
-  ),
-  const MapEntry('fruitvale', BartStation(name: 'Fruitvale', abbr: 'FTVL')),
-  const MapEntry('coliseum', BartStation(name: 'Coliseum', abbr: 'COLS')),
-  const MapEntry(
-    'san leandro',
-    BartStation(name: 'San Leandro', abbr: 'SANL'),
-  ),
-  const MapEntry('bay fair', BartStation(name: 'Bay Fair', abbr: 'BAYF')),
-  const MapEntry('bayfair', BartStation(name: 'Bay Fair', abbr: 'BAYF')),
-  const MapEntry(
-    'south hayward',
-    BartStation(name: 'South Hayward', abbr: 'SHAY'),
-  ),
-  const MapEntry('hayward', BartStation(name: 'Hayward', abbr: 'HAYW')),
-  const MapEntry(
-    'union city',
-    BartStation(name: 'Union City', abbr: 'UCTY'),
-  ),
-  const MapEntry('fremont', BartStation(name: 'Fremont', abbr: 'FRMT')),
-  const MapEntry(
-    'warm springs',
-    BartStation(name: 'Warm Springs', abbr: 'WARM'),
-  ),
-  const MapEntry('milpitas', BartStation(name: 'Milpitas', abbr: 'MLPT')),
-  const MapEntry('berryessa', BartStation(name: 'Berryessa', abbr: 'BERY')),
-  const MapEntry(
-    'north san jose',
-    BartStation(name: 'Berryessa', abbr: 'BERY'),
-  ),
-  const MapEntry(
-    'castro valley',
-    BartStation(name: 'Castro Valley', abbr: 'CAST'),
-  ),
-  const MapEntry(
-    'west dublin',
-    BartStation(name: 'West Dublin/Pleasanton', abbr: 'WDUB'),
-  ),
-  const MapEntry(
-    'dublin',
-    BartStation(name: 'Dublin/Pleasanton', abbr: 'DUBL'),
-  ),
-  const MapEntry(
-    'pleasanton',
-    BartStation(name: 'Dublin/Pleasanton', abbr: 'DUBL'),
-  ),
-  const MapEntry('balboa', BartStation(name: 'Balboa Park', abbr: 'BALB')),
-  const MapEntry('glen park', BartStation(name: 'Glen Park', abbr: 'GLEN')),
-  const MapEntry('daly city', BartStation(name: 'Daly City', abbr: 'DALY')),
-  const MapEntry('daly', BartStation(name: 'Daly City', abbr: 'DALY')),
-  const MapEntry('colma', BartStation(name: 'Colma', abbr: 'COLM')),
-  const MapEntry(
-    'south san francisco',
-    BartStation(name: 'South San Francisco', abbr: 'SSAN'),
-  ),
-  const MapEntry(
-    'south sf',
-    BartStation(name: 'South San Francisco', abbr: 'SSAN'),
-  ),
-  const MapEntry('san bruno', BartStation(name: 'San Bruno', abbr: 'SBRN')),
-  const MapEntry('sfo', BartStation(name: 'SFO', abbr: 'SFIA')),
-  const MapEntry(
-    'san francisco international',
-    BartStation(name: 'SFO', abbr: 'SFIA'),
-  ),
-  const MapEntry(
-    'san francisco airport',
-    BartStation(name: 'SFO', abbr: 'SFIA'),
-  ),
-  const MapEntry('millbrae', BartStation(name: 'Millbrae', abbr: 'MLBR')),
-  const MapEntry(
-    'oakland airport',
-    BartStation(name: 'Oakland Airport', abbr: 'OAKL'),
-  ),
-  const MapEntry(
-    'oak airport',
-    BartStation(name: 'Oakland Airport', abbr: 'OAKL'),
-  ),
-  const MapEntry(
-    'oakland international',
-    BartStation(name: 'Oakland Airport', abbr: 'OAKL'),
-  ),
-]..sort((a, b) => b.key.length.compareTo(a.key.length));
+const _extraBartAliasTable = '''
+montgomery|MONT,powell|POWL,civic|CIVC,16th|16TH,24th|24TH,12th|12TH
+oakland city center|12TH,downtown oakland|12TH,19th|19TH,berkeley|DBRK
+del norte|DELN,pittsburg|PITT,bay point|PITT,bayfair|BAYF,berryessa|BERY
+north san jose|BERY,west dublin|WDUB,dublin|DUBL,pleasanton|DUBL,balboa|BALB
+daly|DALY,south sf|SSAN,san francisco international|SFIA
+san francisco airport|SFIA,oak airport|OAKL,oakland international|OAKL
+''';
+
+final Map<String, BartStation> _bartByAbbr = Map.unmodifiable({
+  for (final s in bayAreaTransitStops)
+    if (s.mode == TransitStopMode.bart && s.bartAbbr != null)
+      ?s.bartAbbr: BartStation(name: s.name, abbr: s.bartAbbr!),
+});
+
+final List<MapEntry<String, BartStation>> bartStationAliases = () {
+  final map = <String, BartStation>{
+    for (final s in _bartByAbbr.values) s.name.toLowerCase(): s,
+  };
+  for (final pair in _extraBartAliasTable.replaceAll('\n', ',').split(',')) {
+    final parts = pair.trim().split('|');
+    if (parts.length == 2) map[parts[0]] = _bartByAbbr[parts[1]]!;
+  }
+  return map.entries.toList()
+    ..sort((a, b) => b.key.length.compareTo(a.key.length));
+}();
 
 BartStation? resolveBartStation(String text) {
   final query = text.toLowerCase();
@@ -531,10 +245,5 @@ BartStation? resolveBartStation(String text) {
   return null;
 }
 
-BartStation? bartStationForAbbr(String abbr) {
-  final normalized = abbr.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
-  for (final alias in bartStationAliases) {
-    if (alias.value.abbr == normalized) return alias.value;
-  }
-  return null;
-}
+BartStation? bartStationForAbbr(String abbr) =>
+    _bartByAbbr[abbr.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '')];

@@ -1,173 +1,127 @@
 import 'package:bayhop/catalog.dart';
 import 'package:bayhop/explore/explore_catalog.dart';
 import 'package:bayhop/explore/explore_prompt.dart';
+import 'package:bayhop/genui_system_prompt.dart';
+import 'package:bayhop/prompt.dart' as transit;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
 
+import '../genui_render_harness.dart';
+
 void main() {
-  test('buildExploreCatalog registers exactly the expected components', () {
-    final basicNames = BasicCatalogItems.asCatalog().items.map(
-      (item) => item.name,
-    );
-    final exploreOnlyNames = buildExploreCatalog().items
-        .map((item) => item.name)
-        .where((name) => !basicNames.contains(name))
-        .toSet();
-
+  test('catalog isolation, schemas, prompts, examples, and budget', () {
+    Set<String> names(Catalog c) => {for (final i in c.items) i.name};
+    final basic = names(BasicCatalogItems.asCatalog());
+    final explore = names(buildExploreCatalog());
+    final transitNames = names(buildCatalog());
     expect(
-      exploreOnlyNames,
-      unorderedEquals(const [
-        'ExploreHeroCard',
-        'ContextChipRow',
-        'GeneratedExperienceCard',
-        'PlaceStoryCard',
-        'TransitRoutePreview',
-        'GeneratedItineraryTimeline',
-        'ItineraryEditProposal',
-        'InteractiveGameCard',
-        'ContextInfoPanel',
-        'RegenerationActions',
-        'ExplorePlaceSearch',
-        'MapSpotlight',
-      ]),
+      explore.difference(basic),
+      unorderedEquals(
+        'ExploreHeroCard|ContextChipRow|GeneratedExperienceCard|PlaceStoryCard|'
+                'TransitRoutePreview|GeneratedItineraryTimeline|'
+                'ItineraryEditProposal|InteractiveGameCard|ContextInfoPanel|'
+                'RegenerationActions|ExplorePlaceSearch|MapSpotlight'
+            .split('|'),
+      ),
     );
-  });
+    for (final n in const ['TransitExploreBranch', 'TransitPlaceSearch']) {
+      expect(explore, isNot(contains(n)));
+      expect(transitNames, contains(n));
+    }
+    for (final n in const [
+      'ExploreHeroCard',
+      'GeneratedExperienceCard',
+      'TransitSummary',
+    ]) {
+      expect(transitNames, isNot(contains(n)));
+    }
 
-  test('transit catalog remains separate from explore catalog', () {
-    final catalog = buildCatalog();
-    final itemNames = catalog.items.map((item) => item.name);
-
-    expect(itemNames, isNot(contains('ExploreHeroCard')));
-    expect(itemNames, isNot(contains('GeneratedExperienceCard')));
-    expect(itemNames, isNot(contains('TransitSummary')));
-    expect(itemNames, contains('TransitExploreBranch'));
-    expect(itemNames, contains('TransitPlaceSearch'));
-  });
-
-  test('explore catalog does not include transit handoff components', () {
-    final catalog = buildExploreCatalog();
-    final itemNames = catalog.items.map((item) => item.name);
-
-    expect(itemNames, isNot(contains('TransitExploreBranch')));
-    expect(itemNames, isNot(contains('TransitPlaceSearch')));
-  });
-
-  test('ExplorePlaceSearch supports visual layouts', () {
-    final schemaJson = explorePlaceSearchItem.dataSchema.toJson();
-
-    expect(schemaJson, contains('layout'));
-    expect(schemaJson, contains('carousel'));
-    expect(schemaJson, contains('mosaic'));
-  });
-
-  test('ExplorePlaceSearch allows eligible Google Maps POI markers', () {
-    final schemaJson = explorePlaceSearchItem.dataSchema.toJson();
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(schemaJson, contains('Google Map markers'));
-    expect(catalogPrompt, contains('coordinate-bearing'));
-  });
-
-  test('explore prompts ground unknown facts honestly', () {
-    final systemPrompt = _normalizedPrompt(exploreSystemPrompt);
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(
-      systemPrompt,
-      contains('MUST be the literal string "unknown"'),
-    );
-    expect(catalogPrompt, contains('unknown facts stay "unknown"'));
-  });
-
-  test('explore prompts require whyRecommended on GeneratedExperienceCard', () {
-    final systemPrompt = _normalizedPrompt(exploreSystemPrompt);
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(systemPrompt, contains('should say whyRecommended'));
-    expect(
-      catalogPrompt,
-      contains('Always fill whyRecommended from the supplied context'),
-    );
-  });
-
-  test('explore prompts forbid auto-saving itinerary stops', () {
-    final systemPrompt = _normalizedPrompt(exploreSystemPrompt);
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(systemPrompt, contains('Never auto-save'));
-    expect(catalogPrompt, contains('Never auto-save'));
-  });
-
-  test('explore prompts constrain itinerary edit proposals', () {
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(
-      catalogPrompt,
-      contains('stop titles that appear literally'),
-    );
-    expect(catalogPrompt, contains('never invent target stops'));
-    expect(
-      catalogPrompt,
-      contains('at most one ItineraryEditProposal per response'),
-    );
-    expect(catalogPrompt, contains('nothing is applied until the user'));
-  });
-
-  test('explore catalog prompt constrains MapSpotlight usage', () {
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(catalogPrompt, contains('MapSpotlight'));
-    expect(catalogPrompt, contains('at most one MapSpotlight'));
-    expect(catalogPrompt, contains('both the place name and its city'));
-  });
-
-  test('MapSpotlight schema accepts queries but no coordinates', () {
-    final schemaJson = exploreMapSpotlightItem.dataSchema.toJson();
-
-    expect(schemaJson, contains('placeQuery'));
-    expect(schemaJson, contains('focusZoom'));
-    expect(schemaJson, isNot(contains('"lat"')));
-    expect(schemaJson, isNot(contains('"lng"')));
-    expect(schemaJson, isNot(contains('"latitude"')));
-    expect(schemaJson, isNot(contains('"longitude"')));
-  });
-
-  test('explore prompts require placeQuery to include the city name', () {
-    final systemPrompt = _normalizedPrompt(exploreSystemPrompt);
-    final catalogPrompt = _normalizedPrompt(
-      buildExploreCatalog().systemPromptFragments.join('\n'),
-    );
-
-    expect(
-      systemPrompt,
-      contains('gets a placeQuery with the city name included'),
-    );
-    expect(catalogPrompt, contains('placeQuery always includes the city name'));
-  });
-
-  test('explore examples do not include stock image URLs', () {
-    final exampleText = [
-      for (final item in buildExploreCatalog().items)
-        for (final example in item.exampleData) example(),
+    final placeSchema = explorePlaceSearchItem.dataSchema.toJson();
+    for (final k in 'layout|carousel|mosaic|Google Map markers'.split('|')) {
+      expect(placeSchema, contains(k));
+    }
+    final spotSchema = exploreMapSpotlightItem.dataSchema.toJson();
+    expect(spotSchema, allOf(contains('placeQuery'), contains('focusZoom')));
+    for (final k in '"lat"|"lng"|"latitude"|"longitude"'.split('|')) {
+      expect(spotSchema, isNot(contains(k)));
+    }
+    final sys = _norm(exploreSystemPrompt);
+    final cat = _norm(buildExploreCatalog().systemPromptFragments.join('\n'));
+    for (final p in [
+      'MUST be the literal string "unknown"',
+      'should say whyRecommended',
+      'Never auto-save',
+      'gets a placeQuery with the city name included',
+    ]) {
+      expect(sys, contains(p));
+    }
+    for (final p in [
+      'coordinate-bearing',
+      'unknown facts stay "unknown"',
+      'Always fill whyRecommended from the supplied context',
+      'Never auto-save',
+      'stop titles that appear literally',
+      'never invent target stops',
+      'at most one ItineraryEditProposal per response',
+      'nothing is applied until the user',
+      'MapSpotlight',
+      'at most one MapSpotlight',
+      'both the place name and its city',
+      'placeQuery always includes the city name',
+    ]) {
+      expect(cat, contains(p));
+    }
+    final exText = [
+      for (final i in buildExploreCatalog().items)
+        for (final ex in i.exampleData) ex(),
       exploreSystemPrompt,
     ].join('\n');
+    expect(exText, isNot(contains('unsplash.com')));
+    final expLen = buildGenUiSystemPrompt(
+      catalog: buildExploreCatalog(),
+      appPrompt: exploreSystemPrompt,
+    ).length;
+    final trLen = buildGenUiSystemPrompt(
+      catalog: buildCatalog(),
+      appPrompt: transit.systemPrompt,
+    ).length;
+    expect(expLen, allOf(lessThan(125000), lessThan(trLen * 1.2)));
+  });
 
-    expect(exampleText, isNot(contains('images.unsplash.com')));
-    expect(exampleText, isNot(contains('unsplash.com')));
+  testWidgets('all 12 catalog examples render cleanly', (t) async {
+    final deps = GenUiTestDependencies();
+    addTearDown(deps.dispose);
+    final catalog = buildExploreCatalog();
+    final catId = catalog.catalogId ?? basicCatalogId;
+    for (final (item, text) in [
+      (exploreHeroCardItem, 'Lisbon'),
+      (contextChipRowItem, 'Rainy'),
+      (generatedExperienceCardItem, 'Alfama fado-and-tiles wander'),
+      (placeStoryCardItem, 'LX Factory'),
+      (transitRoutePreviewItem(), 'LX Factory'),
+      (generatedItineraryTimelineItem, 'Rainy Alfama afternoon'),
+      (itineraryEditProposalItem, 'Cuts backtracking between Alfama and Baixa'),
+      (interactiveGameCardItem, 'Tram 28 Line Crawl'),
+      (contextInfoPanelItem, 'Sunday: many small shops close early.'),
+      (regenerationActionsItem, 'Make it cheaper'),
+      (explorePlaceSearchItem, 'Coffee nearby'),
+      (exploreMapSpotlightItem, 'Waterfront stops worth a look'),
+    ]) {
+      final resp = canonicalA2uiEnvelope(
+        surfaceId: 'explore-${item.name}',
+        catalogId: catId,
+        componentsJson: item.exampleData.first(),
+      );
+      await pumpSurfaceFromA2ui(
+        t,
+        catalog: catalog,
+        response: resp,
+        wrap: deps.wrap,
+      );
+      expect(t.takeException(), isNull);
+      expect(find.textContaining(text), findsWidgets);
+    }
   });
 }
 
-String _normalizedPrompt(String prompt) =>
-    prompt.replaceAll(RegExp(r'\s+'), ' ').trim();
+String _norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();

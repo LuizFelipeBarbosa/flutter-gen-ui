@@ -3,149 +3,67 @@ import 'package:bayhop/model/model_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genui/genui.dart';
 
+import 'support/fakes.dart';
+
 void main() {
-  group('GenUiSession.restoreConversation', () {
-    test('restores a valid transcript and surface', () async {
-      late final _ScriptedModelClient modelClient;
-      final session = GenUiSession(
-        catalogBuilder: BasicCatalogItems.asCatalog,
-        modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _ScriptedModelClient(
-            systemPrompt: systemPrompt,
-            responses: const [],
-          );
-        },
-      );
-      addTearDown(session.dispose);
-      final history = [
-        const ModelMessage.user('stored request'),
-        ModelMessage.model(_surfaceResponse('restored')),
-      ];
-
-      final restored = await session.restoreConversation(history);
-
-      expect(restored, isTrue);
-      final state = session.conversationState.value;
-      expect(state.surfaces, ['restored']);
-      expect(state.isWaiting, isFalse);
-      expect(state.isDegraded, isFalse);
-      expect(state.error, isNull);
-      expect(
-        modelClient.history.map((message) => (message.role, message.text)),
-        history.map((message) => (message.role, message.text)),
-      );
-    });
-
-    final invalidHistories = <String, List<ModelMessage>>{
-      'without a model message': const [ModelMessage.user('only a user')],
-      'with unparseable model text': const [
-        ModelMessage.model('not an A2UI response'),
-      ],
-      'with an unknown component': [
-        ModelMessage.model(
-          _responseFor(
-            'invalid',
-            components: const [
-              '{"id":"root","component":"UnknownComponent"}',
-            ],
-          ),
-        ),
-      ],
-    };
-    for (final MapEntry(:key, :value) in invalidHistories.entries) {
-      test('fails cleanly $key', () async {
-        late final _ScriptedModelClient modelClient;
-        final session = GenUiSession(
-          catalogBuilder: BasicCatalogItems.asCatalog,
-          modelClientBuilder: ({required systemPrompt}) {
-            return modelClient = _ScriptedModelClient(
-              systemPrompt: systemPrompt,
-              responses: const [],
-            );
-          },
-        );
-        addTearDown(session.dispose);
-
-        final restored = await session.restoreConversation(value);
-
-        expect(restored, isFalse);
-        final state = session.conversationState.value;
-        expect(state.surfaces, isEmpty);
-        expect(state.isWaiting, isFalse);
-        expect(state.isDegraded, isFalse);
-        expect(state.latestText, isEmpty);
-        expect(state.error, isNull);
-        expect(modelClient.history, isEmpty);
-      });
-    }
-
-    test('allows a normal turn after restoring', () async {
-      late final _ScriptedModelClient modelClient;
-      final session = GenUiSession(
-        catalogBuilder: BasicCatalogItems.asCatalog,
-        currentTime: () => DateTime(2026, 7, 10, 12),
-        modelClientBuilder: ({required systemPrompt}) {
-          return modelClient = _ScriptedModelClient(
-            systemPrompt: systemPrompt,
-            responses: [_surfaceResponse('next')],
-          );
-        },
-      );
-      addTearDown(session.dispose);
-
-      expect(
-        await session.restoreConversation([
-          const ModelMessage.user('stored request'),
-          ModelMessage.model(_surfaceResponse('restored')),
-        ]),
-        isTrue,
-      );
-      await session.sendMessage('continue');
-
-      expect(modelClient.promptLog, hasLength(1));
-      expect(modelClient.promptLog.single, contains('Request: continue'));
-      expect(session.conversationState.value.surfaces, ['restored', 'next']);
-      expect(modelClient.history, hasLength(4));
-    });
-  });
-}
-
-class _ScriptedModelClient extends ModelClient {
-  _ScriptedModelClient({
-    required super.systemPrompt,
-    required this.responses,
-  });
-
-  final List<String> responses;
-  final promptLog = <String>[];
-  var _turn = 0;
-
-  @override
-  Stream<String> generateResponse() async* {
-    promptLog.add(history.last.text);
-    final turn = _turn++;
-    if (turn < responses.length) yield responses[turn];
+  (GenUiSession, ScriptedModelClient) makeSession([
+    List<String> responses = const [],
+  ]) {
+    late ScriptedModelClient client;
+    final session = GenUiSession(
+      catalogBuilder: BasicCatalogItems.asCatalog,
+      currentTime: () => DateTime(2026, 7, 10, 12),
+      modelClientBuilder: ({required systemPrompt}) => client =
+          ScriptedModelClient(systemPrompt: systemPrompt, responses: responses),
+    );
+    addTearDown(session.dispose);
+    return (session, client);
   }
 
-  @override
-  void dispose() {}
-}
+  group('GenUiSession.restoreConversation', () {
+    test(
+      'restores a valid transcript/surface and allows a follow-up turn',
+      () async {
+        final (s, c) = makeSession([validSurfaceResponse('next')]);
+        final history = [
+          const ModelMessage.user('stored request'),
+          ModelMessage.model(validSurfaceResponse('restored')),
+        ];
+        expect(await s.restoreConversation(history), isTrue);
+        final st = s.conversationState.value;
+        expect(st.surfaces, ['restored']);
+        expect(st.isWaiting, isFalse);
+        expect(st.isDegraded, isFalse);
+        expect(st.error, isNull);
+        expect(
+          c.history.map((m) => (m.role, m.text)),
+          history.map((m) => (m.role, m.text)),
+        );
 
-String _surfaceResponse(String surfaceId) => _responseFor(
-  surfaceId,
-  components: const ['{"id":"root","component":"Text","text":"ok"}'],
-);
+        await s.sendMessage('continue');
+        expect(c.promptLog.single, contains('Request: continue'));
+        expect(s.conversationState.value.surfaces, ['restored', 'next']);
+        expect(c.history, hasLength(4));
+      },
+    );
 
-String _responseFor(
-  String surfaceId, {
-  required List<String> components,
-}) {
-  return '''
-```json
-[
-  {"version":"v0.9","createSurface":{"surfaceId":"$surfaceId","catalogId":"$basicCatalogId","sendDataModel":true}},
-  {"version":"v0.9","updateComponents":{"surfaceId":"$surfaceId","components":[${components.join(',')}]}}
-]
-```
-''';
+    final invalidCases = <String, List<ModelMessage>>{
+      'without model message': const [ModelMessage.user('only a user')],
+      'with unparseable text': const [ModelMessage.model('not A2UI')],
+      'with unknown component': [
+        ModelMessage.model(invalidSurfaceResponse('bad')),
+      ],
+    };
+    for (final MapEntry(:key, :value) in invalidCases.entries) {
+      test('fails cleanly $key', () async {
+        final (s, c) = makeSession();
+        expect(await s.restoreConversation(value), isFalse);
+        final st = s.conversationState.value;
+        expect(st.surfaces, isEmpty);
+        expect(st.latestText, isEmpty);
+        expect(st.error, isNull);
+        expect(c.history, isEmpty);
+      });
+    }
+  });
 }

@@ -1,111 +1,62 @@
-import 'dart:convert';
-
 import 'package:bayhop/weather/weather.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+const _json =
+    '{"timezone":"America/Los_Angeles","utc_offset_seconds":-25200,'
+    '"current":{"temperature_2m":18.4,"weather_code":61}}';
+
 void main() {
-  group('OpenMeteoForecastClient', () {
-    test('sends the expected request URL and query parameters', () async {
-      late http.Request sentRequest;
-      final client = OpenMeteoForecastClient(
+  test(
+    'OpenMeteoForecastClient request, parsing, labels, and errors',
+    () async {
+      late http.Request sent;
+      final at = DateTime.utc(2026, 7, 4, 12);
+      final c = OpenMeteoForecastClient(
         baseUrl: 'https://weather.test',
-        httpClient: MockClient((request) async {
-          sentRequest = request;
-          return http.Response(
-            jsonEncode({
-              'timezone': 'America/Los_Angeles',
-              'utc_offset_seconds': -25200,
-              'current': {'temperature_2m': 18.4, 'weather_code': 61},
-            }),
-            200,
-          );
+        now: () => at,
+        httpClient: MockClient((r) async {
+          sent = r;
+          return http.Response(_json, 200);
         }),
       );
+      final s = await c.fetchCurrent(latitude: 37.776, longitude: -122.408);
+      expect((sent.method, sent.url.path), ('GET', '/v1/forecast'));
+      expect(sent.url.queryParameters, {
+        'latitude': '37.776',
+        'longitude': '-122.408',
+        'current': 'temperature_2m,weather_code',
+        'timezone': 'auto',
+      });
+      expect((s.temperatureC, s.weatherCode, s.fetchedAt), (18.4, 61, at));
+      expect((s.timezone, s.utcOffsetSeconds), ('America/Los_Angeles', -25200));
 
-      await client.fetchCurrent(latitude: 37.776, longitude: -122.408);
-
-      expect(sentRequest.method, 'GET');
-      expect(sentRequest.url.path, '/v1/forecast');
-      expect(sentRequest.url.queryParameters['latitude'], '37.776');
-      expect(sentRequest.url.queryParameters['longitude'], '-122.408');
-      expect(
-        sentRequest.url.queryParameters['current'],
-        'temperature_2m,weather_code',
-      );
-      expect(sentRequest.url.queryParameters['timezone'], 'auto');
-    });
-
-    test('parses a successful forecast response', () async {
-      final client = OpenMeteoForecastClient(
-        now: () => DateTime.utc(2026, 7, 4, 12),
-        httpClient: MockClient((_) async {
-          return http.Response(
-            jsonEncode({
-              'timezone': 'America/Los_Angeles',
-              'utc_offset_seconds': -25200,
-              'current': {'temperature_2m': 18.4, 'weather_code': 61},
-            }),
-            200,
-          );
-        }),
-      );
-
-      final snapshot = await client.fetchCurrent(
-        latitude: 37.776,
-        longitude: -122.408,
-      );
-
-      expect(snapshot.temperatureC, 18.4);
-      expect(snapshot.weatherCode, 61);
-      expect(snapshot.timezone, 'America/Los_Angeles');
-      expect(snapshot.utcOffsetSeconds, -25200);
-      expect(snapshot.fetchedAt, DateTime.utc(2026, 7, 4, 12));
-    });
-
-    test('maps weather codes to short labels', () {
-      WeatherSnapshot snapshotFor(int? code) {
-        return WeatherSnapshot(
-          fetchedAt: DateTime.utc(2026),
-          weatherCode: code,
-        );
-      }
-
-      expect(snapshotFor(0).weatherLabel, 'clear sky');
-      expect(snapshotFor(2).weatherLabel, 'partly cloudy');
-      expect(snapshotFor(61).weatherLabel, 'rain');
-      expect(snapshotFor(95).weatherLabel, 'thunderstorm');
-      expect(snapshotFor(1234).weatherLabel, isNull);
-    });
-
-    test('formats a compact prompt label', () {
-      final withWeather = WeatherSnapshot(
-        fetchedAt: DateTime.utc(2026),
-        temperatureC: 18.4,
-        weatherCode: 61,
-      );
-      expect(withWeather.promptLabel, '18C rain');
-
-      final withoutCode = WeatherSnapshot(
-        fetchedAt: DateTime.utc(2026),
-        temperatureC: 18.4,
-      );
-      expect(withoutCode.promptLabel, '18C');
-
-      final withoutTemperature = WeatherSnapshot(fetchedAt: DateTime.utc(2026));
-      expect(withoutTemperature.promptLabel, 'unknown');
-    });
-
-    test('throws a WeatherException on a non-200 response', () async {
-      final client = OpenMeteoForecastClient(
+      final err = OpenMeteoForecastClient(
         httpClient: MockClient((_) async => http.Response('', 500)),
       );
-
       await expectLater(
-        client.fetchCurrent(latitude: 37.776, longitude: -122.408),
+        err.fetchCurrent(latitude: 37.776, longitude: -122.408),
         throwsA(isA<WeatherException>()),
       );
-    });
-  });
+
+      WeatherSnapshot mk({double? t, int? c}) =>
+          WeatherSnapshot(fetchedAt: at, temperatureC: t, weatherCode: c);
+      expect([0, 2, 61, 95, 1234].map((c) => mk(c: c).weatherLabel), [
+        'clear sky',
+        'partly cloudy',
+        'rain',
+        'thunderstorm',
+        null,
+      ]);
+      expect(
+        [
+          mk(t: 18.4, c: 61).promptLabel,
+          mk(t: 18.4).promptLabel,
+          mk().promptLabel,
+        ],
+        ['18C rain', '18C', 'unknown'],
+      );
+    },
+  );
 }

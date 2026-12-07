@@ -14,13 +14,7 @@ class JourneyWatchState {
     this.currentEstimateMinutes,
     this.driftMinutes,
   });
-
-  const JourneyWatchState.idle()
-    : status = JourneyWatchStatus.idle,
-      target = null,
-      currentEstimateMinutes = null,
-      driftMinutes = null;
-
+  const JourneyWatchState.idle() : this(status: .idle);
   final JourneyWatchStatus status;
   final JourneyWatchTarget? target;
   final int? currentEstimateMinutes;
@@ -39,267 +33,155 @@ class JourneyWatchController extends ChangeNotifier {
   final void Function(String requestText) _onReplan;
   final DateTime Function() _now;
   final Duration pollInterval;
-
-  JourneyWatchState _state = const JourneyWatchState.idle();
+  JourneyWatchState _state = const .idle();
   Timer? _timer;
-  int _watchGeneration = 0;
+  int _gen = 0;
   int _unknownStreak = 0;
-  _AlertOutcome? _lastAlertOutcome;
+  JourneyWatchStatus? _lastAlert;
   int _alertStreak = 0;
+  bool _pollInFlight = false;
   bool _disposed = false;
 
   JourneyWatchState get state => _state;
   JourneyWatchTarget? get activeTarget =>
-      _state.status == JourneyWatchStatus.departed ? null : _state.target;
+      _state.status == .departed ? null : _state.target;
   DateTime get currentTime => _now();
+  void dismiss() => stopWatching();
+  @visibleForTesting
+  Future<void> pollNow() => activeTarget == null ? .value() : _poll(_gen);
 
-  /// Starts a single journey watch.
-  ///
-  /// BART commits optimistically and returns `true` before its immediate poll
-  /// finishes. Caltrain returns `true` only after its first fetch produces a
-  /// non-unknown match result; otherwise it remains idle and returns `false`.
   Future<bool> startWatching(JourneyWatchTarget target) async {
     stopWatching();
-    final generation = _watchGeneration;
-
-    if (target.source == JourneyWatchSource.caltrain511) {
-      final match = await _fetchMatch(target);
-      if (_disposed || generation != _watchGeneration) return false;
-      if (match.status == WatchMatchStatus.unknown) return false;
-
-      _commitWatch(target);
-      _applyMatch(match, generation: _watchGeneration);
-      return true;
+    final gen = _gen;
+    WatchMatch? initial;
+    if (target.source == .caltrain511) {
+      initial = await _fetchMatch(target);
+      if (_disposed || gen != _gen || initial.status == .unknown) return false;
     }
-
-    _commitWatch(target);
-    unawaited(_poll(_watchGeneration));
+    _emit(.watching, target);
+    _timer = .periodic(pollInterval, (_) => unawaited(_poll(gen)));
+    if (initial != null) {
+      _applyMatch(initial, gen);
+    } else {
+      unawaited(_poll(gen));
+    }
     return true;
   }
 
   void stopWatching() {
-    _watchGeneration++;
-    _timer?.cancel();
-    _timer = null;
-    _unknownStreak = 0;
-    _lastAlertOutcome = null;
-    _alertStreak = 0;
-    _setState(const JourneyWatchState.idle());
+    _cancelTimer();
+    _unknownStreak = _alertStreak = 0;
+    _lastAlert = null;
+    _emit(.idle);
   }
 
-  void dismiss() => stopWatching();
-
   void replan() {
-    final current = _state;
-    final target = current.target;
-    if (target == null) return;
-
-    final request = switch (current.status) {
-      JourneyWatchStatus.delayed => _delayedReplanText(current, target),
-      JourneyWatchStatus.missing => _missingReplanText(target),
+    final t = _state.target;
+    final detail = switch (_state.status) {
+      .delayed =>
+        'is now estimated in ${_state.currentEstimateMinutes ?? 0} min '
+            '(about +${(_state.driftMinutes ?? 0).abs()} min late).',
+      .missing => 'no longer appears on the live board.',
       _ => null,
     };
-    if (request == null) return;
-
-    _onReplan(request);
+    if (t == null || detail == null) return;
+    _onReplan(
+      'LIVE UPDATE from the live departures feed: the ${t.lineLabel} from '
+      '${t.stationName} scheduled at ${t.originalDepart} $detail Replan my '
+      'trip from ${t.journeyFrom} to ${t.journeyTo} leaving now; keep 1-3 best '
+      'options.',
+    );
     stopWatching();
   }
 
-  /// Runs one poll without waiting for the periodic timer.
-  @visibleForTesting
-  Future<void> pollNow() async {
-    final target = activeTarget;
-    if (target == null || _state.status == JourneyWatchStatus.departed) return;
-    await _poll(_watchGeneration);
+  @override
+  void dispose() {
+    _disposed = true;
+    _cancelTimer();
+    super.dispose();
   }
 
-  void _commitWatch(JourneyWatchTarget target) {
-    _setState(
-      JourneyWatchState(status: JourneyWatchStatus.watching, target: target),
-    );
-    final generation = _watchGeneration;
-    _timer = Timer.periodic(pollInterval, (_) {
-      unawaited(_poll(generation));
-    });
-  }
-
-  Future<void> _poll(int generation) async {
+  Future<void> _poll(int gen) async {
     final target = activeTarget;
-    if (target == null || generation != _watchGeneration) return;
-
-    final match = await _fetchMatch(target);
-    if (_disposed || generation != _watchGeneration) return;
-    _applyMatch(match, generation: generation);
+    if (target == null || gen != _gen || _pollInFlight) return;
+    _pollInFlight = true;
+    try {
+      final m = await _fetchMatch(target);
+      if (!_disposed && gen == _gen) _applyMatch(m, gen);
+    } finally {
+      if (gen == _gen) _pollInFlight = false;
+    }
   }
 
   Future<WatchMatch> _fetchMatch(JourneyWatchTarget target) async {
     try {
       final board = switch (target.source) {
-        JourneyWatchSource.bart => _client.fetchBartDepartures(
-          target.stationIdentifier,
-        ),
-        JourneyWatchSource.caltrain511 => _client.fetch511Departures(
+        .bart => _client.fetchBartDepartures(target.stationIdentifier),
+        .caltrain511 => _client.fetch511Departures(
           agency: 'CT',
           stopName: target.stationIdentifier,
           lineFilter: 'caltrain',
         ),
       };
       return matchWatchedDeparture(await board, target, _now());
-    } on Exception {
-      return const WatchMatch.unknown();
+    } on Object {
+      return const .unknown();
     }
   }
 
-  void _applyMatch(WatchMatch match, {required int generation}) {
+  void _applyMatch(WatchMatch match, int gen) {
     final target = activeTarget;
-    if (target == null || generation != _watchGeneration) return;
-
-    if (match.status == WatchMatchStatus.unknown) {
-      _unknownStreak++;
-      if (_unknownStreak >= 2) stopWatching();
+    if (target == null || gen != _gen) return;
+    if (match.status == .unknown) {
+      if (++_unknownStreak >= 2) stopWatching();
       return;
     }
     _unknownStreak = 0;
-
-    if (match.status == WatchMatchStatus.matched) {
-      final row = match.row!;
-      final drift = match.driftMinutes!;
-      if (row.minutes <= 0) {
-        _depart(target, estimate: row.minutes, drift: drift);
-        return;
-      }
-
-      if (_isPastGraceWindow(target, drift)) {
-        _depart(target, estimate: row.minutes, drift: drift);
-        return;
-      }
-
-      if (drift <= 3) {
-        _resetAlertStreak();
-        _setState(
-          JourneyWatchState(
-            status: JourneyWatchStatus.watching,
-            target: target,
-            currentEstimateMinutes: row.minutes,
-            driftMinutes: drift,
-          ),
-        );
-        return;
-      }
-
-      _recordAlertOutcome(_AlertOutcome.delayed);
-      _setState(
-        JourneyWatchState(
-          status: _alertStreak >= 2
-              ? JourneyWatchStatus.delayed
-              : JourneyWatchStatus.watching,
-          target: target,
-          currentEstimateMinutes: row.minutes,
-          driftMinutes: drift,
-        ),
-      );
-      return;
-    }
-
-    if (_isPastGraceWindow(target, _state.driftMinutes ?? 0)) {
-      _depart(
-        target,
-        estimate: _state.currentEstimateMinutes,
-        drift: _state.driftMinutes,
-      );
-      return;
-    }
-
-    _recordAlertOutcome(_AlertOutcome.missing);
-    _setState(
-      JourneyWatchState(
-        status: _alertStreak >= 2
-            ? JourneyWatchStatus.missing
-            : JourneyWatchStatus.watching,
-        target: target,
-        currentEstimateMinutes: _state.currentEstimateMinutes,
-        driftMinutes: _state.driftMinutes,
-      ),
+    bool pastGrace(int d) => _now().isAfter(
+      target.expectedBoardTime.add(Duration(minutes: d < 0 ? 5 : d + 5)),
     );
-  }
-
-  bool _isPastGraceWindow(JourneyWatchTarget target, int observedDrift) {
-    final graceMinutes = observedDrift < 0 ? 5 : observedDrift + 5;
-    return _now().isAfter(
-      target.expectedBoardTime.add(Duration(minutes: graceMinutes)),
-    );
-  }
-
-  void _depart(
-    JourneyWatchTarget target, {
-    required int? estimate,
-    required int? drift,
-  }) {
-    _watchGeneration++;
-    _timer?.cancel();
-    _timer = null;
-    _setState(
-      JourneyWatchState(
-        status: JourneyWatchStatus.departed,
-        target: target,
-        currentEstimateMinutes: estimate,
-        driftMinutes: drift,
-      ),
-    );
-  }
-
-  void _recordAlertOutcome(_AlertOutcome outcome) {
-    if (_lastAlertOutcome == outcome) {
-      _alertStreak++;
-    } else {
-      _lastAlertOutcome = outcome;
-      _alertStreak = 1;
+    if (match case WatchMatch(row: final r?, driftMinutes: final d?)) {
+      if (r.minutes <= 0 || pastGrace(d)) return _depart(target, r.minutes, d);
+      if (d <= 3) {
+        _lastAlert = null;
+        _alertStreak = 0;
+      }
+      return _emit(d <= 3 ? .watching : _alert(.delayed), target, r.minutes, d);
     }
+    final (est, drift) = (_state.currentEstimateMinutes, _state.driftMinutes);
+    if (pastGrace(drift ?? 0)) return _depart(target, est, drift);
+    _emit(_alert(.missing), target, est, drift);
   }
 
-  void _resetAlertStreak() {
-    _lastAlertOutcome = null;
-    _alertStreak = 0;
+  JourneyWatchStatus _alert(JourneyWatchStatus kind) {
+    _alertStreak = _lastAlert == kind ? _alertStreak + 1 : 1;
+    _lastAlert = kind;
+    return _alertStreak >= 2 ? kind : .watching;
   }
 
-  String _delayedReplanText(
-    JourneyWatchState current,
-    JourneyWatchTarget target,
-  ) {
-    final estimate = current.currentEstimateMinutes!;
-    final drift = current.driftMinutes!.abs();
-    return 'LIVE UPDATE from the live departures feed: the '
-        '${target.lineLabel} from ${target.stationName} scheduled at '
-        '${target.originalDepart} is now estimated in $estimate min (about '
-        '+$drift min late). Replan my trip from ${target.journeyFrom} to '
-        '${target.journeyTo} leaving now; keep 1-3 best options.';
+  void _depart(JourneyWatchTarget t, int? est, int? drift) {
+    _cancelTimer();
+    _emit(.departed, t, est, drift);
   }
 
-  String _missingReplanText(JourneyWatchTarget target) {
-    return 'LIVE UPDATE from the live departures feed: the '
-        '${target.lineLabel} from ${target.stationName} scheduled at '
-        '${target.originalDepart} no longer appears on the live board. '
-        'Replan my trip from ${target.journeyFrom} to ${target.journeyTo} '
-        'leaving now; keep 1-3 best options.';
-  }
-
-  void _setState(JourneyWatchState next) {
+  void _emit(JourneyWatchStatus s, [JourneyWatchTarget? t, int? e, int? d]) {
     if (_disposed) return;
-    _state = next;
+    _state = .new(
+      status: s,
+      target: t,
+      currentEstimateMinutes: e,
+      driftMinutes: d,
+    );
     notifyListeners();
   }
 
-  @override
-  void dispose() {
-    _disposed = true;
-    _watchGeneration++;
+  void _cancelTimer() {
+    _gen++;
     _timer?.cancel();
     _timer = null;
-    super.dispose();
+    _pollInFlight = false;
   }
 }
-
-enum _AlertOutcome { delayed, missing }
 
 class JourneyWatchScope extends InheritedWidget {
   const JourneyWatchScope({
@@ -307,13 +189,10 @@ class JourneyWatchScope extends InheritedWidget {
     required super.child,
     super.key,
   });
-
   final JourneyWatchController controller;
-
   static JourneyWatchController? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<JourneyWatchScope>()
       ?.controller;
-
   @override
   bool updateShouldNotify(JourneyWatchScope oldWidget) =>
       controller != oldWidget.controller;

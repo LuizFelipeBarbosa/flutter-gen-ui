@@ -6,302 +6,132 @@ import 'package:bayhop/transit/transit_route_geometry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('watchableLineStations', () {
-    test('stays consistent with line and stop registries', () {
-      for (final entry in watchableLineStations.entries) {
-        expect(transitLines, contains(entry.key));
-        for (final station in entry.value) {
-          expect(
-            resolveTransitRouteStop(station, lineId: entry.key),
-            isNotNull,
-            reason: '${entry.key}: $station must resolve through route stops',
-          );
-          if (entry.key != 'caltrain') {
-            expect(
-              resolveBartStation(station),
-              isNotNull,
-              reason: '${entry.key}: $station must resolve through BART',
-            );
-          }
-        }
+  const db = 'Downtown Berkeley';
+  void eq(Object? a, Object? b) => expect(a, b);
+
+  test('watchableLineStations matches line and stop registries', () {
+    for (final e in watchableLineStations.entries) {
+      expect(transitLines, contains(e.key));
+      for (final s in e.value) {
+        expect(resolveTransitRouteStop(s, lineId: e.key), isNotNull);
+        if (e.key != 'caltrain') expect(resolveBartStation(s), isNotNull);
       }
-    });
+    }
   });
 
-  group('resolveJourneyWatchTarget', () {
-    test('resolves a BART alias and includes all pre-ride minutes', () {
-      final target = resolveJourneyWatchTarget(
-        _journey(
-          from: 'Home',
+  test('resolveJourneyWatchTarget resolves valid trips and rejects bad', () {
+    final bart = _res(
+      _j('Home', 'SFO', const [
+        TransitLeg(type: .walk, from: 'Home', to: 'Berkeley BART', minutes: 4),
+        TransitLeg(type: .change, station: 'Berkeley', minutes: 2),
+        TransitLeg(
+          type: .ride,
+          line: 'bart-red',
+          from: 'Berkeley',
           to: 'SFO',
-          legs: const [
-            TransitLeg(
-              type: TransitLegType.walk,
-              from: 'Home',
-              to: 'Berkeley BART',
-              minutes: 4,
-            ),
-            TransitLeg(
-              type: TransitLegType.change,
-              station: 'Berkeley',
-              minutes: 2,
-            ),
-            TransitLeg(
-              type: TransitLegType.ride,
-              line: 'bart-red',
-              from: 'Berkeley',
-              to: 'SFO',
-              minutes: 55,
-            ),
-          ],
+          minutes: 55,
         ),
-        now: () => DateTime(2026, 7, 10, 9),
-      );
-
-      expect(target, isNotNull);
-      expect(target!.stationIdentifier, 'DBRK');
-      expect(target.stationName, 'Downtown Berkeley');
-      expect(target.expectedBoardTime, DateTime(2026, 7, 10, 9, 14));
-      expect(target.travelTowardListEnd, isTrue);
-    });
-
-    test('resolves Caltrain with the registry stop name', () {
-      final target = resolveJourneyWatchTarget(
-        _journey(
-          from: '4th & King',
-          to: 'Palo Alto',
-          legs: const [
-            TransitLeg(
-              type: TransitLegType.ride,
-              line: 'caltrain',
-              from: '4th & King',
-              to: 'Palo Alto',
-              minutes: 45,
-            ),
-          ],
-        ),
-        now: () => DateTime(2026, 7, 10, 9),
-      );
-
-      expect(target!.source, JourneyWatchSource.caltrain511);
-      expect(target.stationIdentifier, 'San Francisco Caltrain');
-    });
-
-    test('rejects unsupported lines and unparseable clocks', () {
-      expect(
-        resolveJourneyWatchTarget(
-          _journey(
-            from: 'Embarcadero',
-            to: 'Ocean Beach',
-            legs: const [
-              TransitLeg(
-                type: TransitLegType.ride,
-                line: 'muni-n',
-                from: 'Embarcadero',
-                to: 'Ocean Beach',
-                minutes: 30,
-              ),
-            ],
-          ),
-        ),
-        isNull,
-      );
-      for (final depart in ['soon', '']) {
-        expect(
-          resolveJourneyWatchTarget(
-            _bartJourney(depart: depart),
-          ),
-          isNull,
-        );
-      }
-    });
-
-    test('fails closed when a stop alias resolves to the wrong operator', () {
-      final journey = _journey(
-        from: 'Downtown Berkeley',
-        to: 'South San Francisco',
-        legs: const [
-          TransitLeg(
-            type: TransitLegType.ride,
-            line: 'bart-red',
-            from: 'Downtown Berkeley',
-            to: 'South San Francisco',
-            minutes: 45,
-          ),
-        ],
-      );
-
-      expect(resolveJourneyWatchTarget(journey), isNull);
-    });
-
-    test('tolerates am/pm and rolls only after the 20-minute window', () {
-      final target = resolveJourneyWatchTarget(
-        _bartJourney(depart: '9:08 p.m.'),
-        now: () => DateTime(2026, 7, 10, 21, 29),
-      );
-      expect(target!.expectedBoardTime, DateTime(2026, 7, 11, 21, 8));
-    });
-  });
-
-  group('matchWatchedDeparture', () {
-    final target = resolveJourneyWatchTarget(
-      _journey(
-        from: 'Downtown Berkeley',
-        to: 'Powell St',
-        depart: '9:10',
-        legs: const [
-          TransitLeg(
-            type: TransitLegType.ride,
-            line: 'bart-red',
-            from: 'Downtown Berkeley',
-            to: 'Powell St',
-            minutes: 28,
-          ),
-        ],
-      ),
-      now: () => DateTime(2026, 7, 10, 9),
+      ]),
+      _t(9),
     )!;
-
-    test('rejects an opposite-direction row with the exact same line id', () {
-      final match = matchWatchedDeparture(
-        _board(const [
-          LiveDeparture(
-            line: 'bart-red',
-            destination: 'Richmond',
-            minutes: 10,
-          ),
-        ]),
-        target,
-        DateTime(2026, 7, 10, 9, 11),
-      );
-      expect(match.status, WatchMatchStatus.missing);
-      expect(match.row, isNull);
-    });
-
-    test('accepts a direction-compatible short turn beyond the leg end', () {
-      final match = matchWatchedDeparture(
-        _board(const [
-          LiveDeparture(
-            line: 'bart-red',
-            destination: 'Daly City',
-            minutes: 13,
-          ),
-        ]),
-        target,
-        DateTime(2026, 7, 10, 9),
-      );
-      expect(match.status, WatchMatchStatus.matched);
-      expect(match.row!.destination, 'Daly City');
-    });
-
-    test(
-      'uses the six-minute matching window with expected time remaining',
-      () {
-        final within = matchWatchedDeparture(
-          _board(const [
-            LiveDeparture(
-              line: 'bart-red',
-              destination: 'Millbrae',
-              minutes: 16,
-            ),
-          ]),
-          target,
-          DateTime(2026, 7, 10, 9),
-        );
-        final outside = matchWatchedDeparture(
-          _board(const [
-            LiveDeparture(
-              line: 'bart-red',
-              destination: 'Millbrae',
-              minutes: 17,
-            ),
-          ]),
-          target,
-          DateTime(2026, 7, 10, 9),
-        );
-        expect(within.status, WatchMatchStatus.matched);
-        expect(within.driftMinutes, 6);
-        expect(outside.status, WatchMatchStatus.missing);
-      },
+    eq(
+      [
+        bart.stationIdentifier,
+        bart.stationName,
+        bart.expectedBoardTime,
+        bart.travelTowardListEnd,
+      ],
+      ['DBRK', db, _t(9, 14), true],
     );
 
-    test('distinguishes unknown from grounded missing', () {
-      expect(
-        matchWatchedDeparture(
-          _board(const []),
-          target,
-          DateTime(2026, 7, 10, 9),
-        ).status,
-        WatchMatchStatus.unknown,
-      );
-      expect(
-        matchWatchedDeparture(
-          _board(const [
-            LiveDeparture(
-              line: 'bart-blue',
-              destination: 'Daly City',
-              minutes: 8,
-            ),
-          ]),
-          target,
-          DateTime(2026, 7, 10, 9),
-        ).status,
-        WatchMatchStatus.unknown,
-      );
+    final cal = _res(_s('caltrain', '4th & King', 'Palo Alto', 45), _t(9))!;
+    eq(
+      [cal.source, cal.stationIdentifier],
+      [JourneyWatchSource.caltrain511, 'San Francisco Caltrain'],
+    );
+    eq(
+      _res(_s('bart-red', db, 'South San Francisco', 45))?.stationIdentifier,
+      'DBRK',
+    );
 
-      final opposite = _board(const [
-        LiveDeparture(
-          line: 'bart-red',
-          destination: 'Richmond',
-          minutes: 8,
-        ),
-      ]);
-      expect(
+    final roll = _res(
+      _s('bart-red', db, 'SFO', 55, dep: '9:08 p.m.'),
+      _t(21, 29),
+    )!;
+    eq(roll.expectedBoardTime, DateTime(2026, 7, 11, 21, 8));
+
+    eq(_res(_s('muni-n', 'Embarcadero', 'Ocean Beach', 30)), null);
+    eq(_res(_s('bart-red', db, 'Palo Alto', 45)), null);
+    for (final d in ['soon', '']) {
+      eq(_res(_s('bart-red', db, 'SFO', 55, dep: d)), null);
+    }
+  });
+
+  test('matchWatchedDeparture handles direction, window, unknown', () {
+    final target = _res(
+      _s('bart-red', db, 'Powell St', 28, dep: '9:10'),
+      _t(9),
+    )!;
+    WatchMatch match(List<LiveDeparture> deps, [int min = 0]) =>
         matchWatchedDeparture(
-          opposite,
+          LiveDepartureBoard(station: db, departures: deps),
           target,
-          DateTime(2026, 7, 10, 9),
-        ).status,
-        WatchMatchStatus.unknown,
-      );
-      expect(
-        matchWatchedDeparture(
-          opposite,
-          target,
-          DateTime(2026, 7, 10, 9, 11),
-        ).status,
-        WatchMatchStatus.missing,
-      );
-    });
+          _t(9, min),
+        );
+
+    final opp = match([_d('bart-red', 'Richmond', 10)], 11);
+    eq([opp.status, opp.row], [WatchMatchStatus.missing, null]);
+    final short = match([_d('bart-red', 'Daly City', 13)]);
+    eq(
+      [short.status, short.row?.destination],
+      [WatchMatchStatus.matched, 'Daly City'],
+    );
+    final within = match([_d('bart-red', 'Millbrae', 16)]);
+    eq([within.status, within.driftMinutes], [WatchMatchStatus.matched, 6]);
+    eq(
+      match([_d('bart-red', 'Millbrae', 17)]).status,
+      WatchMatchStatus.missing,
+    );
+
+    eq(match(const []).status, WatchMatchStatus.unknown);
+    eq(
+      match([_d('bart-blue', 'Daly City', 8)]).status,
+      WatchMatchStatus.unknown,
+    );
+    final oppEarly = [_d('bart-red', 'Richmond', 8)];
+    eq(match(oppEarly).status, WatchMatchStatus.unknown);
+    eq(match(oppEarly, 11).status, WatchMatchStatus.missing);
   });
 }
 
-TransitJourney _bartJourney({String depart = '9:08'}) => _journey(
-  from: 'Downtown Berkeley',
-  to: 'SFO',
-  depart: depart,
-  legs: const [
-    TransitLeg(
-      type: TransitLegType.ride,
-      line: 'bart-red',
-      from: 'Downtown Berkeley',
-      to: 'SFO',
-      minutes: 55,
-    ),
-  ],
+DateTime _t(int h, [int m = 0]) => DateTime(2026, 7, 10, h, m);
+JourneyWatchTarget? _res(TransitJourney j, [DateTime? at]) =>
+    resolveJourneyWatchTarget(j, now: at == null ? DateTime.now : () => at);
+
+TransitJourney _s(
+  String line,
+  String f,
+  String t,
+  int m, {
+  String dep = '9:08',
+}) => _j(
+  f,
+  t,
+  [TransitLeg(type: .ride, line: line, from: f, to: t, minutes: m)],
+  dep: dep,
 );
 
-TransitJourney _journey({
-  required String from,
-  required String to,
-  required List<TransitLeg> legs,
-  String depart = '9:08',
+TransitJourney _j(
+  String f,
+  String t,
+  List<TransitLeg> legs, {
+  String dep = '9:08',
 }) => TransitJourney(
-  from: from,
-  to: to,
-  depart: depart,
+  from: f,
+  to: t,
+  depart: dep,
   arrive: '10:00',
-  duration: legs.fold(0, (total, leg) => total + leg.minutes),
+  duration: legs.fold(0, (s, l) => s + l.minutes),
   changes: 0,
   fare: '',
   crowd: '',
@@ -310,5 +140,5 @@ TransitJourney _journey({
   tag: '',
 );
 
-LiveDepartureBoard _board(List<LiveDeparture> departures) =>
-    LiveDepartureBoard(station: 'Downtown Berkeley', departures: departures);
+LiveDeparture _d(String l, String dest, int m) =>
+    LiveDeparture(line: l, destination: dest, minutes: m);

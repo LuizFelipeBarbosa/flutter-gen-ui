@@ -5,9 +5,6 @@ import 'package:bayhop/transit/bayhop_tokens.dart';
 import 'package:bayhop/transit/transit_lines.dart';
 import 'package:bayhop/transit/transit_route_geometry.dart';
 
-/// Builds the map overlay for a fetched directions route: dashed grey for
-/// walking, solid BayHop blue for driving, and per-step line colors (with
-/// transfer markers) for transit.
 MapRouteOverlay buildDirectionsRouteOverlay(
   DirectionsRoute route, {
   required LocationCoordinate origin,
@@ -15,47 +12,28 @@ MapRouteOverlay buildDirectionsRouteOverlay(
   String? overlayId,
   String originLabel = 'Current location',
 }) {
-  final segments = <MapRouteSegment>[];
-  final markers = <MapRouteMarker>[
-    MapRouteMarker(
-      coordinate: origin,
-      label: originLabel,
-      kind: MapRouteMarkerKind.origin,
-      color: BayHopRouteColors.walk,
-    ),
-  ];
+  final segments = switch (route.mode) {
+    DirectionsTravelMode.walk => [
+      MapRouteSegment(
+        points: route.overviewPoints,
+        color: BayHopRouteColors.walk,
+        label: 'Walk',
+        dashed: true,
+      ),
+    ],
+    DirectionsTravelMode.drive => [
+      MapRouteSegment(
+        points: route.overviewPoints,
+        color: BayHopColors.aiBlue,
+        label: 'Drive',
+      ),
+    ],
+    DirectionsTravelMode.transit => _transitSegments(route),
+  };
 
-  switch (route.mode) {
-    case DirectionsTravelMode.walk:
-      segments.add(
-        MapRouteSegment(
-          points: route.overviewPoints,
-          color: BayHopRouteColors.walk,
-          label: 'Walk',
-          dashed: true,
-        ),
-      );
-    case DirectionsTravelMode.drive:
-      segments.add(
-        MapRouteSegment(
-          points: route.overviewPoints,
-          color: BayHopColors.aiBlue,
-          label: 'Drive',
-        ),
-      );
-    case DirectionsTravelMode.transit:
-      segments.addAll(_transitSegments(route));
-      markers.addAll(_transferMarkers(route));
-  }
-
-  markers.add(
-    MapRouteMarker(
-      coordinate: destination.coordinate,
-      label: destination.label,
-      kind: MapRouteMarkerKind.destination,
-      color: BayHopColors.aiBlue,
-    ),
-  );
+  final transitSteps = route.mode == DirectionsTravelMode.transit
+      ? route.transitSteps
+      : const <DirectionsRouteStep>[];
 
   return MapRouteOverlay(
     id:
@@ -64,7 +42,28 @@ MapRouteOverlay buildDirectionsRouteOverlay(
             '${destination.coordinate.latitude.toStringAsFixed(5)},'
             '${destination.coordinate.longitude.toStringAsFixed(5)}',
     segments: segments,
-    markers: markers,
+    markers: [
+      MapRouteMarker(
+        coordinate: origin,
+        label: originLabel,
+        kind: MapRouteMarkerKind.origin,
+        color: BayHopRouteColors.walk,
+      ),
+      for (var i = 0; i < transitSteps.length - 1; i++)
+        if (transitSteps[i].arrivalStopLocation case final coord?)
+          MapRouteMarker(
+            coordinate: coord,
+            label: transitSteps[i].arrivalStopName ?? 'Transfer',
+            kind: MapRouteMarkerKind.transfer,
+            color: directionsStepLine(transitSteps[i + 1]).color,
+          ),
+      MapRouteMarker(
+        coordinate: destination.coordinate,
+        label: destination.label,
+        kind: MapRouteMarkerKind.destination,
+        color: BayHopColors.aiBlue,
+      ),
+    ],
   );
 }
 
@@ -72,54 +71,35 @@ List<MapRouteSegment> _transitSegments(DirectionsRoute route) {
   final segments = <MapRouteSegment>[
     for (final step in route.steps)
       if (step.points.length >= 2)
-        if (step.isTransit)
+        step.isTransit
+            ? MapRouteSegment(
+                points: step.points,
+                color: directionsStepLine(step).color,
+                label: directionsStepLine(step).label,
+              )
+            : MapRouteSegment(
+                points: step.points,
+                color: BayHopRouteColors.walk,
+                label: 'Walk',
+                dashed: true,
+              ),
+  ];
+  return segments.isNotEmpty
+      ? segments
+      : [
           MapRouteSegment(
-            points: step.points,
-            color: directionsStepLine(step).color,
-            label: directionsStepLine(step).label,
-          )
-        else
-          MapRouteSegment(
-            points: step.points,
-            color: BayHopRouteColors.walk,
-            label: 'Walk',
-            dashed: true,
+            points: route.overviewPoints,
+            color: directionsStepLine(route.transitSteps.firstOrNull).color,
+            label: 'Transit',
           ),
-  ];
-  if (segments.isNotEmpty) return segments;
-
-  // Steps without usable geometry: fall back to the whole-route polyline.
-  return [
-    MapRouteSegment(
-      points: route.overviewPoints,
-      color: directionsStepLine(route.transitSteps.firstOrNull).color,
-      label: 'Transit',
-    ),
-  ];
+        ];
 }
 
-List<MapRouteMarker> _transferMarkers(DirectionsRoute route) {
-  final transitSteps = route.transitSteps;
-  return [
-    for (var index = 0; index < transitSteps.length - 1; index++)
-      if (transitSteps[index].arrivalStopLocation case final coordinate?)
-        MapRouteMarker(
-          coordinate: coordinate,
-          label: transitSteps[index].arrivalStopName ?? 'Transfer',
-          kind: MapRouteMarkerKind.transfer,
-          color: directionsStepLine(transitSteps[index + 1]).color,
-        ),
-  ];
-}
-
-/// Renderable line for a directions transit step: branded Bay Area palette
-/// when the id matches, real agency styling for regional steps.
-TransitLine directionsStepLine(DirectionsRouteStep? step) {
-  if (step == null) return fallbackTransitLine;
-  return resolvedLineFor(
-    id: step.transitLineId,
-    colorHex: step.transitLineColorHex,
-    label: step.transitLineLabel,
-    operatorName: step.transitOperatorName,
-  );
-}
+TransitLine directionsStepLine(DirectionsRouteStep? step) => step == null
+    ? fallbackTransitLine
+    : resolvedLineFor(
+        id: step.transitLineId,
+        colorHex: step.transitLineColorHex,
+        label: step.transitLineLabel,
+        operatorName: step.transitOperatorName,
+      );

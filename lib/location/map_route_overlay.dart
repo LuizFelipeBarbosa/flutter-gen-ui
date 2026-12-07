@@ -16,16 +16,10 @@ class MapRouteOverlay {
 
   bool get isEmpty => segments.isEmpty && markers.isEmpty;
 
-  List<LocationCoordinate> get coordinates {
-    final points = <LocationCoordinate>[];
-    for (final segment in segments) {
-      points.addAll(segment.points);
-    }
-    for (final marker in markers) {
-      points.add(marker.coordinate);
-    }
-    return points;
-  }
+  List<LocationCoordinate> get coordinates => [
+    for (final s in segments) ...s.points,
+    for (final m in markers) m.coordinate,
+  ];
 }
 
 class MapRouteSegment {

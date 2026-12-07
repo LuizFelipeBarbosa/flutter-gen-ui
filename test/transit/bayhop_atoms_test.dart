@@ -3,82 +3,39 @@ import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+typedef _M = SurfaceMotionController;
+
 void main() {
-  Widget wrap(Widget child) =>
-      Directionality(textDirection: TextDirection.ltr, child: child);
+  double alpha(WidgetTester t) {
+    final k = find.byKey(const ValueKey('frosted-surface-fill'));
+    final d = t.widget<AnimatedContainer>(k).decoration! as BoxDecoration;
+    return d.color!.a;
+  }
 
-  group('BayHopFrostedSurface', () {
-    testWidgets('blurs unconditionally without a motion scope', (tester) async {
-      await tester.pumpWidget(
-        wrap(
-          const BayHopFrostedSurface(child: SizedBox(width: 80, height: 40)),
-        ),
-      );
+  Future<void> pump(WidgetTester t, [_M? m, double o = 0.78]) {
+    const box = SizedBox(width: 80, height: 40);
+    Widget w = BayHopFrostedSurface(opacity: o, child: box);
+    if (m != null) w = BayHopSurfaceMotionScope(motion: m, child: w);
+    return t.pumpWidget(Directionality(textDirection: .ltr, child: w));
+  }
 
-      expect(find.byType(BackdropFilter), findsOneWidget);
-    });
-
-    testWidgets('drops the blur while the chrome is in motion', (tester) async {
-      final motion = SurfaceMotionController();
-      addTearDown(motion.dispose);
-
-      await tester.pumpWidget(
-        wrap(
-          BayHopSurfaceMotionScope(
-            motion: motion,
-            child: const BayHopFrostedSurface(
-              child: SizedBox(width: 80, height: 40),
-            ),
-          ),
-        ),
-      );
-      expect(find.byType(BackdropFilter), findsOneWidget);
-
-      motion.setCameraMoving(moving: true);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-
-      expect(find.byType(BackdropFilter), findsNothing);
-      final container = tester.widget<AnimatedContainer>(
-        find.byKey(const ValueKey('frosted-surface-fill')),
-      );
-      final decoration = container.decoration! as BoxDecoration;
-      // The plain fill compensates for the missing blur with extra opacity.
-      expect(decoration.color!.a, closeTo(0.88, 0.001));
-
-      motion.setCameraMoving(moving: false);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-
-      expect(find.byType(BackdropFilter), findsOneWidget);
-      final restored = tester.widget<AnimatedContainer>(
-        find.byKey(const ValueKey('frosted-surface-fill')),
-      );
-      final restoredDecoration = restored.decoration! as BoxDecoration;
-      expect(restoredDecoration.color!.a, closeTo(0.78, 0.001));
-    });
-
-    testWidgets('caps the in-motion fill opacity at 0.97', (tester) async {
-      final motion = SurfaceMotionController()..setCameraMoving(moving: true);
-      addTearDown(motion.dispose);
-
-      await tester.pumpWidget(
-        wrap(
-          BayHopSurfaceMotionScope(
-            motion: motion,
-            child: const BayHopFrostedSurface(
-              opacity: 0.92,
-              child: SizedBox(width: 80, height: 40),
-            ),
-          ),
-        ),
-      );
-
-      final container = tester.widget<AnimatedContainer>(
-        find.byKey(const ValueKey('frosted-surface-fill')),
-      );
-      final decoration = container.decoration! as BoxDecoration;
-      expect(decoration.color!.a, closeTo(0.97, 0.001));
-    });
+  testWidgets('blurs unless in motion and caps opacity', (t) async {
+    await pump(t);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    final m = _M();
+    addTearDown(m.dispose);
+    await pump(t, m);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    final steps = [(true, findsNothing, 0.88), (false, findsOneWidget, 0.78)];
+    for (final (mv, blur, want) in steps) {
+      m.setCameraMoving(moving: mv);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 150));
+      expect(find.byType(BackdropFilter), blur);
+      expect(alpha(t), closeTo(want, 0.001));
+    }
+    m.setCameraMoving(moving: true);
+    await pump(t, m, 0.92);
+    expect(alpha(t), closeTo(0.97, 0.001));
   });
 }

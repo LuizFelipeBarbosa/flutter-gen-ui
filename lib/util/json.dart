@@ -1,37 +1,17 @@
 typedef JsonObject = Map<String, Object?>;
 
-JsonObject map(Object? value) {
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
+JsonObject map(Object? value) =>
+    value is Map ? value.map((k, v) => MapEntry(k.toString(), v)) : const {};
 
-List<JsonObject> mapList(Object? value) {
-  if (value is Map) return [map(value)];
-  if (value is! List) return const [];
+List<JsonObject> mapList(Object? value) =>
+    value is Map ? [map(value)] : strictMapList(value);
 
-  return [
-    for (final item in value)
-      if (item is Map) map(item),
-  ];
-}
-
-/// Like [mapList], but a bare map is not wrapped into a single-element list.
-List<JsonObject> strictMapList(Object? value) {
-  if (value is! List) return const [];
-
-  return [
-    for (final item in value)
-      if (item is Map) map(item),
-  ];
-}
-
-String string(Object? value, [String fallback = '']) {
-  if (value == null) return fallback;
-  final text = value.toString();
-  return text.isEmpty ? fallback : text;
-}
+List<JsonObject> strictMapList(Object? value) => value is List
+    ? [
+        for (final item in value)
+          if (item is Map) map(item),
+      ]
+    : const [];
 
 String? nullableString(Object? value) {
   if (value == null) return null;
@@ -39,81 +19,84 @@ String? nullableString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
-/// Like [string], but trims surrounding whitespace before the empty check.
-String trimmedString(Object? value, [String fallback = '']) {
-  if (value == null) return fallback;
-  final text = value.toString().trim();
-  return text.isEmpty ? fallback : text;
-}
+String string(Object? value, [String fallback = '']) =>
+    nullableString(value) ?? fallback;
 
-/// Like [nullableString], but trims surrounding whitespace before the
-/// empty check.
 String? nullableTrimmedString(Object? value) {
   if (value == null) return null;
   final text = value.toString().trim();
   return text.isEmpty ? null : text;
 }
 
-int integer(Object? value, {int fallback = 0}) {
-  if (value is int) return value;
-  if (value is num) return value.round();
-  if (value is String) return int.tryParse(value) ?? fallback;
-  return fallback;
+String trimmedString(Object? value, [String fallback = '']) =>
+    nullableTrimmedString(value) ?? fallback;
+
+int? strictNullableInteger(Object? value) => switch (value) {
+  final int i => i,
+  final double d => d.round(),
+  final String s => int.tryParse(s),
+  _ => null,
+};
+
+int integer(Object? value, {int fallback = 0}) =>
+    strictNullableInteger(value) ?? fallback;
+
+int? nullableInteger(Object? value) => value == null ? null : integer(value);
+
+double? nullableDouble(Object? value) => switch (value) {
+  final double d => d,
+  final int i => i.toDouble(),
+  final String s => double.tryParse(s),
+  _ => null,
+};
+
+bool? nullableBoolean(Object? value) => switch (value) {
+  final bool b => b,
+  final String s => switch (s.toLowerCase()) {
+    'true' => true,
+    'false' => false,
+    _ => null,
+  },
+  _ => null,
+};
+
+bool boolean(Object? value, {required bool fallback}) =>
+    nullableBoolean(value) ?? fallback;
+
+List<String> stringList(Object? value) => value is List
+    ? [for (final item in value) ?nullableString(item)]
+    : const [];
+
+List<String> trimmedStringList(Object? value) => value is List
+    ? [for (final item in value) ?nullableTrimmedString(item)]
+    : const [];
+
+/// Formats a snake_case identifier like `art_gallery` -> `Art Gallery`.
+String typeLabel(String type) => type
+    .split('_')
+    .where((word) => word.isNotEmpty)
+    .map((word) => '${word[0].toUpperCase()}${word.substring(1)}')
+    .join(' ');
+
+String capitalize(String text) =>
+    text.isEmpty ? text : '${text[0].toUpperCase()}${text.substring(1)}';
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+String formatLocalDayTime(DateTime time) {
+  final day = _weekdays[time.weekday - 1];
+  final hour = time.hour.toString().padLeft(2, '0');
+  final minute = time.minute.toString().padLeft(2, '0');
+  return '$day $hour:$minute';
 }
 
-int? nullableInteger(Object? value) {
-  if (value == null) return null;
-  return integer(value);
-}
+String formatClock24(DateTime time) =>
+    '${time.hour.toString().padLeft(2, '0')}:'
+    '${time.minute.toString().padLeft(2, '0')}';
 
-/// Like [nullableInteger], but returns null (instead of 0) for strings that
-/// fail to parse and for unsupported types.
-int? strictNullableInteger(Object? value) {
-  if (value is int) return value;
-  if (value is double) return value.round();
-  if (value is String) return int.tryParse(value);
-  return null;
-}
-
-double? nullableDouble(Object? value) {
-  if (value is double) return value;
-  if (value is int) return value.toDouble();
-  if (value is String) return double.tryParse(value);
-  return null;
-}
-
-bool boolean(Object? value, {required bool fallback}) {
-  if (value is bool) return value;
-  if (value is String) {
-    return switch (value.toLowerCase()) {
-      'true' => true,
-      'false' => false,
-      _ => fallback,
-    };
-  }
-  return fallback;
-}
-
-/// Non-null strings from a JSON list, dropping null and empty entries.
-List<String> stringList(Object? value) {
-  if (value is! List) return const [];
-  return [for (final item in value) ?nullableString(item)];
-}
-
-/// Like [stringList], but trims each entry before the empty check.
-List<String> trimmedStringList(Object? value) {
-  if (value is! List) return const [];
-  return [for (final item in value) ?nullableTrimmedString(item)];
-}
-
-bool? nullableBoolean(Object? value) {
-  if (value is bool) return value;
-  if (value is String) {
-    return switch (value.toLowerCase()) {
-      'true' => true,
-      'false' => false,
-      _ => null,
-    };
-  }
-  return null;
+String formatDurationCompact(int minutes) {
+  if (minutes < 60) return '$minutes min';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  return m == 0 ? '${h}h' : '${h}h ${m}m';
 }

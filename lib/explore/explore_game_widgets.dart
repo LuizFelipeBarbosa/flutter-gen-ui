@@ -1,48 +1,29 @@
-import 'package:bayhop/explore/game_progress.dart';
+import 'package:bayhop/explore/explore_widgets.dart';
 import 'package:bayhop/explore/game_progress_scope.dart';
-import 'package:bayhop/transit/bayhop_atoms.dart';
 import 'package:bayhop/transit/bayhop_tokens.dart';
-import 'package:bayhop/util/json.dart' as json_value;
-import 'package:bayhop/util/strings.dart' as strings;
+import 'package:bayhop/util/json.dart' as j;
 import 'package:flutter/material.dart';
 import 'package:genui/genui.dart';
 
-/// A single checkpoint definition on an [InteractiveGameCard].
+typedef _C = BayHopColors;
+typedef _T = BayHopText;
+const Color _w = Colors.white;
+const Color _gBg = Color(0x242E9E5B);
+const Color _w30 = Color(0x4DFFFFFF);
+
 class GameCheckpointDraft {
-  /// Creates a checkpoint draft.
-  const GameCheckpointDraft({
-    required this.label,
-    this.hint,
-    this.placeQuery,
-  });
-
-  /// Parses a [GameCheckpointDraft] from generated JSON.
-  factory GameCheckpointDraft.fromJson(JsonMap json) {
-    return GameCheckpointDraft(
-      label: json_value.string(json['label'], 'Checkpoint'),
-      hint: json_value.nullableString(json['hint']),
-      placeQuery: json_value.nullableString(json['placeQuery']),
-    );
-  }
-
-  /// The checkpoint's short description.
+  const GameCheckpointDraft({required this.label, this.hint, this.placeQuery});
+  factory GameCheckpointDraft.fromJson(JsonMap m) => GameCheckpointDraft(
+    label: j.string(m['label'], 'Checkpoint'),
+    hint: j.nullableString(m['hint']),
+    placeQuery: j.nullableString(m['placeQuery']),
+  );
   final String label;
-
-  /// An optional hint for completing this checkpoint.
   final String? hint;
-
-  /// An optional Google Places text query hinting at this checkpoint's
-  /// location.
   final String? placeQuery;
 }
 
-/// A generated interactive Explore-mode mini-game card.
-///
-/// This widget is stateless; live checkpoint and progress state comes from
-/// [GameProgressScope]. When no scope is present (e.g. in widget tests) it
-/// renders as a fresh, not-yet-started game.
 class InteractiveGameCard extends StatelessWidget {
-  /// Creates an interactive game card.
   const InteractiveGameCard({
     required this.gameType,
     required this.title,
@@ -54,360 +35,97 @@ class InteractiveGameCard extends StatelessWidget {
     this.estDurationLabel,
     super.key,
   });
-
-  /// Parses an [InteractiveGameCard] from a generated component.
-  factory InteractiveGameCard.fromContext(CatalogItemContext context) {
-    final json = json_value.map(context.data);
+  factory InteractiveGameCard.fromContext(CatalogItemContext ctx) {
+    final m = j.map(ctx.data);
+    final raw = j.mapList(m['checkpoints']).take(8);
     return InteractiveGameCard(
-      gameType: json_value.string(json['gameType'], 'transit_bingo'),
-      title: json_value.string(json['title'], 'Game'),
-      description: json_value.nullableString(json['description']),
-      rules: json_value
-          .stringList(json['rules'])
-          .take(5)
-          .toList(growable: false),
-      checkpoints: [
-        for (final item in json_value.mapList(json['checkpoints']))
-          GameCheckpointDraft.fromJson(item),
-      ].take(8).toList(growable: false),
-      reward: json_value.nullableString(json['reward']),
-      estDurationLabel: json_value.nullableString(json['estDurationLabel']),
-      onAction: (name, actionContext) {
-        context.dispatchEvent(
-          UserActionEvent(
-            name: name,
-            sourceComponentId: context.id,
-            context: actionContext,
-          ),
-        );
-      },
+      gameType: j.string(m['gameType'], 'transit_bingo'),
+      title: j.string(m['title'], 'Game'),
+      description: j.nullableString(m['description']),
+      rules: j.stringList(m['rules']).take(5).toList(),
+      checkpoints: [for (final x in raw) GameCheckpointDraft.fromJson(x)],
+      reward: j.nullableString(m['reward']),
+      estDurationLabel: j.nullableString(m['estDurationLabel']),
+      onAction: exploreActionDispatcher(ctx),
     );
   }
-
-  /// The raw game type identifier, e.g. `transit_bingo`.
   final String gameType;
-
-  /// The game's display title.
   final String title;
-
-  /// Optional short description of the game.
   final String? description;
-
-  /// Up to five short rule bullets.
   final List<String> rules;
-
-  /// The game's checkpoints, 2 to 8 entries.
   final List<GameCheckpointDraft> checkpoints;
-
-  /// Optional reward description shown once the game is complete.
   final String? reward;
-
-  /// Optional estimated duration label, e.g. "15 min".
   final String? estDurationLabel;
-
-  /// Called with the action name and payload when the user acts on this
-  /// card.
   final void Function(String actionName, JsonMap context) onAction;
-
   @override
   Widget build(BuildContext context) {
-    final progress = GameProgressScope.maybeOf(context);
-    final active = progress?.value.active;
-    final (typeLabel, typeIcon) = _gameTypeDisplayFor(gameType);
-
-    return Container(
-      width: double.infinity,
-      clipBehavior: Clip.antiAlias,
-      decoration: bayHopCardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _GameHeaderStrip(
-            icon: typeIcon,
-            label: typeLabel,
-            estDurationLabel: estDurationLabel,
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: BayHopText.display(size: 18)),
-                if (description != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    description!,
-                    style: BayHopText.body(
-                      color: BayHopColors.ink2,
-                      height: 1.32,
-                    ),
-                  ),
-                ],
-                if (rules.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  for (final rule in rules)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '• $rule',
-                        style: BayHopText.body(
-                          size: 12.5,
-                          color: BayHopColors.ink2,
-                          height: 1.3,
-                        ),
-                      ),
-                    ),
-                ],
-                if (reward != null) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(
-                        Icons.emoji_events_rounded,
-                        size: 16,
-                        color: BayHopColors.aiPurple,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Reward: $reward',
-                          style: BayHopText.body(
-                            size: 12.5,
-                            weight: FontWeight.w600,
-                            color: BayHopColors.ink2,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 14),
-                for (var index = 0; index < checkpoints.length; index++)
-                  _CheckpointRow(
-                    checkpoint: checkpoints[index],
-                    done: _isCheckpointDone(active, index),
-                    onTap: () => onAction('game_check', {
-                      'index': index,
-                      'label': checkpoints[index].label,
-                      'title': title,
-                      'gameType': gameType,
-                    }),
-                  ),
-                const SizedBox(height: 10),
-                _actionRow(active),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  bool _isCheckpointDone(ActiveGameProgress? active, int index) {
-    if (active == null || active.title != title) return false;
-    if (index < 0 || index >= active.checkpoints.length) return false;
-    return active.checkpoints[index].done;
-  }
-
-  Widget _actionRow(ActiveGameProgress? active) {
-    final isActive = active != null && active.title == title;
-    if (!isActive) {
-      return SizedBox(
-        width: double.infinity,
-        child: FilledButton.icon(
-          onPressed: () => onAction(
-            'game_start',
-            {
-              'gameType': gameType,
-              'title': title,
-              'reward': reward,
-              'estDurationLabel': estDurationLabel,
-              'checkpoints': [
-                for (final checkpoint in checkpoints)
-                  {
-                    'label': checkpoint.label,
-                    'hint': checkpoint.hint,
-                  }..removeWhere((_, value) => value == null),
-              ],
-            }..removeWhere((_, value) => value == null),
-          ),
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: const Text('Start game'),
-        ),
-      );
-    }
-
-    return Row(
-      children: [
-        Text(
-          '${active.completedCount}/${active.checkpoints.length} '
-          'checkpoints',
-          style: BayHopText.mono(
-            size: 12.5,
-            weight: FontWeight.w700,
-            color: BayHopColors.ink2,
-          ),
-        ),
-        if (active.isComplete) ...[
-          const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: BayHopColors.good.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              'Badge earned!',
-              style: BayHopText.body(
-                size: 11.5,
-                weight: FontWeight.w700,
-                color: BayHopColors.good,
-              ),
-            ),
-          ),
-        ],
+    final act = GameProgressScope.maybeOf(context)?.value.active;
+    final on = act != null && act.title == title && act.gameType == gameType;
+    final fb = j.typeLabel(gameType);
+    final (tL, tI) =
+        _types[gameType] ??
+        (fb.isEmpty ? 'Game' : fb, Icons.sports_esports_rounded);
+    final hSt = exSt(11, _w, .w700).copyWith(letterSpacing: 0.6);
+    final d = estDurationLabel;
+    final dur = d == null ? null : exWpill(d, 11, p: exHv(10, 5), b: _w30);
+    final hRow = exRowC([exIc(tI, 20, _w), exE(Text(tL, style: hSt)), ?dur], 8);
+    const dec = BoxDecoration(gradient: _C.aiGradient);
+    final hdr = DecoratedBox(decoration: dec, child: exPad(hRow));
+    void start() => onAction('game_start', {
+      'gameType': gameType,
+      'title': title,
+      'reward': ?reward,
+      'estDurationLabel': ?d,
+      'checkpoints': [
+        for (final c in checkpoints) {'label': c.label, 'hint': ?c.hint},
       ],
-    );
+    });
+    const bdg = ExplorePill(label: 'Badge earned!', bg: _gBg, fg: _C.good);
+    final cnt = on
+        ? '${act.completedCount}/${act.checkpoints.length} checkpoints'
+        : '';
+    final foot = !on
+        ? exBtn('Start game', Icons.play_arrow_rounded, start)
+        : exRowC([Text(cnt, style: _T.monoBold), if (act.isComplete) bdg], 10);
+    final rSt = exSt(12.5, _C.ink2, .w600);
+    final rwIc = exIc(Icons.emoji_events_rounded, 16, _C.aiPurple);
+    final rw = reward == null
+        ? null
+        : exRow([rwIc, exE(Text('Reward: $reward', style: rSt))], 6);
+    bool doneAt(int i) =>
+        on && i < act.checkpoints.length && act.checkpoints[i].done;
+    final n = checkpoints.length;
+    final cps = [for (var i = 0; i < n; i++) _cp(checkpoints[i], i, doneAt(i))];
+    final col = exCol([
+      Text(title, style: _T.display(size: 18)),
+      if (description != null) Text(description!, style: _T.ink2),
+      if (rules.isNotEmpty)
+        exCol([for (final r in rules) Text('• $r', style: _T.ink2)], 4),
+      ?rw,
+      exCol(cps),
+      foot,
+    ], 10);
+    return exCard0(exColS([hdr, exPad(col, 16)]));
+  }
+
+  Widget _cp(GameCheckpointDraft cp, int i, bool done) {
+    final base = exSt(14, done ? _C.muted : _C.ink, .w600);
+    final st = done ? base.copyWith(decoration: .lineThrough) : base;
+    final icD = done ? Icons.check_circle_rounded : Icons.circle_outlined;
+    final ic = exIc(icD, 20, done ? _C.good : _C.muted);
+    final h = cp.hint;
+    final txt = exCol([
+      Text(cp.label, style: st),
+      if (h != null) Text(h, style: _T.faint),
+    ], 2);
+    final row = exPadE(exHv(0, 6), exRow([ic, exE(txt)], 10));
+    final l = cp.label;
+    final d = {'index': i, 'label': l, 'title': title, 'gameType': gameType};
+    return exTap(row, () => onAction('game_check', d), 10);
   }
 }
 
-class _GameHeaderStrip extends StatelessWidget {
-  const _GameHeaderStrip({
-    required this.icon,
-    required this.label,
-    this.estDurationLabel,
-  });
-
-  final IconData icon;
-  final String label;
-  final String? estDurationLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: const BoxDecoration(
-        gradient: BayHopColors.aiGradient,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: Colors.white, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: BayHopText.body(
-                size: 11,
-                weight: FontWeight.w700,
-                color: Colors.white,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ),
-          if (estDurationLabel != null) _HeaderChip(label: estDurationLabel!),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeaderChip extends StatelessWidget {
-  const _HeaderChip({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.22),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
-      ),
-      child: Text(
-        label,
-        style: BayHopText.body(
-          size: 11,
-          weight: FontWeight.w700,
-          color: Colors.white,
-        ),
-      ),
-    );
-  }
-}
-
-class _CheckpointRow extends StatelessWidget {
-  const _CheckpointRow({
-    required this.checkpoint,
-    required this.done,
-    required this.onTap,
-  });
-
-  final GameCheckpointDraft checkpoint;
-  final bool done;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                done ? Icons.check_circle_rounded : Icons.circle_outlined,
-                size: 20,
-                color: done ? BayHopColors.good : BayHopColors.muted,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      checkpoint.label,
-                      style:
-                          BayHopText.body(
-                            weight: FontWeight.w600,
-                            color: done ? BayHopColors.muted : BayHopColors.ink,
-                          ).copyWith(
-                            decoration: done
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                    ),
-                    if (checkpoint.hint != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        checkpoint.hint!,
-                        style: BayHopText.body(
-                          size: 11.5,
-                          color: BayHopColors.faint,
-                          height: 1.25,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-const Map<String, (String, IconData)> _gameTypeDisplay = {
+const Map<String, (String, IconData)> _types = {
   'transit_bingo': ('Transit Bingo', Icons.grid_on_rounded),
   'mystery_station': ('Mystery Station', Icons.help_center_rounded),
   'route_roulette': ('Route Roulette', Icons.casino_rounded),
@@ -416,13 +134,3 @@ const Map<String, (String, IconData)> _gameTypeDisplay = {
   'trivia': ('Transit Trivia', Icons.quiz_rounded),
   'passport_challenge': ('City Passport', Icons.card_membership_rounded),
 };
-
-(String, IconData) _gameTypeDisplayFor(String gameType) {
-  return _gameTypeDisplay[gameType] ??
-      (_titleCase(gameType), Icons.sports_esports_rounded);
-}
-
-String _titleCase(String value) {
-  final label = strings.typeLabel(value);
-  return label.isEmpty ? 'Game' : label;
-}

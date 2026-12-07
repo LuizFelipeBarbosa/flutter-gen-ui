@@ -7,400 +7,163 @@ import 'package:bayhop/transit/google_routes_transit_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/fakes.dart';
+
 void main() {
-  group('TransitRoutePreview', () {
-    testWidgets('renders labels and Unknown for missing facts', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          TransitRoutePreview(
-            originLabel: 'Home',
-            destinationLabel: 'Ferry Building',
-            modes: const ['bus', 'walk'],
-            onAction: (_, _) {},
-          ),
-        ),
-      );
-      await tester.pump();
+  testWidgets('TransitRoutePreview defaults, grounding, nav', (t) async {
+    await _pump(t, _route('def', modes: const ['bus', 'walk']));
+    _has('Home|Ferry|Estimated|Travel time: Unknown|Bus|Walk');
+    _has('Transfers: Unknown|Walking: Unknown|Fare: Unknown');
+    _has('Service alerts: Unknown');
 
-      expect(find.text('Home'), findsOneWidget);
-      expect(find.text('Ferry Building'), findsOneWidget);
-      expect(find.text('Estimated'), findsOneWidget);
-      expect(find.text('Travel time: Unknown'), findsOneWidget);
-      expect(find.text('Transfers: Unknown'), findsOneWidget);
-      expect(find.text('Walking: Unknown'), findsOneWidget);
-      expect(find.text('Fare: Unknown'), findsOneWidget);
-      expect(find.text('Service alerts: Unknown'), findsOneWidget);
-      expect(find.text('Bus'), findsOneWidget);
-      expect(find.text('Walk'), findsOneWidget);
-    });
+    final err = FakeTransitRouteClient(
+      onFetch: (_, _, _, _, _) async =>
+          throw const GoogleRoutesTransitException('down'),
+    );
+    await _pump(t, _route('err', q: 'Ferry SF', rc: err), pumps: 2);
+    _has('Travel time: Unknown|Transfers: Unknown|Estimated');
 
-    testWidgets('grounds against places and routes when both resolve', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          TransitRoutePreview(
-            originLabel: 'Home',
-            destinationLabel: 'Ferry Building',
-            destinationQuery: 'Ferry Building San Francisco',
-            placesClient: _FakeDestinationPlacesClient(),
-            routeClient: _ScriptedRouteClient(),
-            originProvider: () =>
-                const LocationCoordinate(latitude: 37.77, longitude: -122.41),
-            now: () => DateTime.utc(2026, 7, 4, 9),
-            onAction: (_, _) {},
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+    String? act;
+    Map<String, Object?>? ctx;
+    final live = _route(
+      'live',
+      q: 'Ferry SF',
+      rc: FakeTransitRouteClient(),
+      onAction: (n, c) => (act, ctx) = (n, c),
+    );
+    await _pump(t, live, pumps: 2);
+    _has(r'Live|Travel time: 12 min|Transfers: No transfers|Fare: $2.75');
 
-      expect(find.text('Live'), findsOneWidget);
-      expect(find.text('Travel time: 42 min'), findsOneWidget);
-      expect(find.text('Transfers: 1 transfer'), findsOneWidget);
-      expect(find.text(r'Fare: $2.75'), findsOneWidget);
-    });
-
-    testWidgets('keeps Unknown facts when the route client throws', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          TransitRoutePreview(
-            originLabel: 'Home',
-            destinationLabel: 'Ferry Building',
-            destinationQuery: 'Ferry Building San Francisco',
-            placesClient: _FakeDestinationPlacesClient(),
-            routeClient: _ThrowingRouteClient(),
-            originProvider: () =>
-                const LocationCoordinate(latitude: 37.77, longitude: -122.41),
-            onAction: (_, _) {},
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-
-      expect(find.text('Travel time: Unknown'), findsOneWidget);
-      expect(find.text('Transfers: Unknown'), findsOneWidget);
-      expect(find.text('Estimated'), findsOneWidget);
-    });
-
-    testWidgets('start navigation dispatches origin, destination, and place', (
-      tester,
-    ) async {
-      String? actionName;
-      Map<String, Object?>? actionContext;
-
-      await tester.pumpWidget(
-        _wrap(
-          TransitRoutePreview(
-            originLabel: 'Home',
-            destinationLabel: 'Ferry Building',
-            destinationQuery: 'Ferry Building San Francisco',
-            placesClient: _FakeDestinationPlacesClient(),
-            onAction: (name, context) {
-              actionName = name;
-              actionContext = context;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.tap(find.text('Start navigation'));
-
-      expect(actionName, 'start_navigation');
-      expect(actionContext?['originLabel'], 'Home');
-      expect(actionContext?['destinationLabel'], 'Ferry Building');
-      expect(
-        actionContext?['destinationQuery'],
-        'Ferry Building San Francisco',
-      );
-      expect(actionContext?['latitude'], 37.7955);
-      expect(actionContext?['longitude'], -122.3937);
-      expect(actionContext?['place'], isA<Map<String, Object?>>());
-    });
+    await t.tap(find.text('Start navigation'));
+    final c = ctx!;
+    expect(
+      (act, c['originLabel'], c['destinationLabel']),
+      ('start_navigation', 'Home', 'Ferry'),
+    );
+    expect(
+      (c['destinationQuery'], c['latitude'], c['longitude']),
+      ('Ferry SF', 37.7955, -122.3937),
+    );
+    expect(c['place'], isA<Map<String, Object?>>());
   });
 
-  group('GeneratedItineraryTimeline', () {
-    testWidgets('renders stops with discs and transit leg labels', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          GeneratedItineraryTimeline(
-            title: 'Oakland afternoon',
-            stops: _stops,
-            onAction: (_, _) {},
-          ),
-        ),
-      );
-      await tester.pump();
+  testWidgets('GeneratedItineraryTimeline stops, photo, actions', (t) async {
+    final ev = <(String, Map<String, Object?>)>[];
+    final client = FakePlacesClient(
+      onSearchText: (q) async => q == 'Namu Oak' ? const [_namu] : const [],
+    );
+    final tl = GeneratedItineraryTimeline(
+      title: 'Oakland',
+      stops: _stops,
+      placesClient: client,
+      onAction: (n, c) => ev.add((n, c)),
+    );
+    await _pump(t, tl, pumps: 3);
+    _has('Oakland|1|transit: BART 12 min|transit: Unknown');
+    expect(find.byIcon(Icons.restaurant_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.local_cafe_rounded), findsOneWidget);
+    final img = t.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect((img.imageProvider as NetworkImage).url, contains('/media'));
 
-      expect(find.text('Oakland afternoon'), findsOneWidget);
-      expect(find.text('1'), findsOneWidget);
-      expect(find.byIcon(Icons.restaurant_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.local_cafe_rounded), findsOneWidget);
-      expect(find.text('transit: BART 12 min'), findsOneWidget);
-      expect(find.text('transit: Unknown'), findsOneWidget);
-    });
+    await t.tap(find.byIcon(Icons.add_rounded).first);
+    await t.tap(find.text('Add all stops'));
+    await t.tap(find.text('Start navigation'));
+    expect(ev.map((e) => e.$1), [
+      'add_itinerary_stop',
+      'add_itinerary_stops',
+      'start_navigation',
+    ]);
+    final s = ItineraryStop.fromAction(ev[0].$2, localId: 'x');
+    expect(
+      (s.title, s.category, s.durationMinutes),
+      ('Ferry ride', 'Transit', 20),
+    );
+    expect((ev[1].$2['stops']! as List).length, 3);
+    expect(ev[2].$2['title'], 'Oakland');
+    expect((ev[2].$2['stops']! as List).length, 3);
 
-    testWidgets('shows an enriched photo thumbnail from a placeQuery stop', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _wrap(
-          GeneratedItineraryTimeline(
-            title: 'Oakland afternoon',
-            stops: _stops,
-            placesClient: _FakeStopPlacesClient(),
-            onAction: (_, _) {},
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      final imageFinder = find.byType(Image);
-      expect(imageFinder, findsOneWidget);
-      final image = tester.widget<Image>(imageFinder);
-      // Decode-sized images wrap their provider in a ResizeImage.
-      final provider = (image.image as ResizeImage).imageProvider;
-      expect((provider as NetworkImage).url, contains('/media'));
-    });
-
-    testWidgets('per-stop add dispatches an ItineraryStop.fromAction payload', (
-      tester,
-    ) async {
-      String? actionName;
-      Map<String, Object?>? actionContext;
-
-      await tester.pumpWidget(
-        _wrap(
-          GeneratedItineraryTimeline(
-            title: 'Oakland afternoon',
-            stops: _stops,
-            onAction: (name, context) {
-              actionName = name;
-              actionContext = context;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.add_rounded).first);
-
-      expect(actionName, 'add_itinerary_stop');
-      expect(actionContext, isNotNull);
-
-      final stop = ItineraryStop.fromAction(actionContext!, localId: 'x');
-      expect(stop.title, _stops.first.title);
-      expect(stop.category, _stops.first.category);
-      expect(stop.durationMinutes, _stops.first.durationMinutes);
-    });
-
-    testWidgets('add all dispatches every stop context', (tester) async {
-      String? actionName;
-      Map<String, Object?>? actionContext;
-
-      await tester.pumpWidget(
-        _wrap(
-          GeneratedItineraryTimeline(
-            title: 'Oakland afternoon',
-            stops: _stops,
-            onAction: (name, context) {
-              actionName = name;
-              actionContext = context;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Add all stops'));
-
-      expect(actionName, 'add_itinerary_stops');
-      expect(actionContext?['stops'], hasLength(_stops.length));
-    });
-
-    testWidgets('start navigation dispatches title and every stop context', (
-      tester,
-    ) async {
-      String? actionName;
-      Map<String, Object?>? actionContext;
-
-      await tester.pumpWidget(
-        _wrap(
-          GeneratedItineraryTimeline(
-            title: 'Oakland afternoon',
-            stops: _stops,
-            onAction: (name, context) {
-              actionName = name;
-              actionContext = context;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Start navigation'));
-
-      expect(actionName, 'start_navigation');
-      expect(actionContext?['title'], 'Oakland afternoon');
-      expect(actionContext?['stops'], hasLength(_stops.length));
-    });
-
-    testWidgets('shows the saved state when the itinerary already has a stop', (
-      tester,
-    ) async {
-      final controller = ItineraryController()
-        ..addStop(const ItineraryStop(localId: 'seed', title: 'Ferry ride'));
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ItineraryScope(
-              controller: controller,
-              child: GeneratedItineraryTimeline(
-                title: 'Oakland afternoon',
-                stops: _stops,
-                onAction: (_, _) {},
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.add_rounded), findsNWidgets(2));
-    });
+    final ctrl = ItineraryController()
+      ..addStop(const ItineraryStop(localId: 's', title: 'Ferry ride'));
+    addTearDown(ctrl.dispose);
+    const saved = GeneratedItineraryTimeline(
+      title: 'Oakland',
+      stops: _stops,
+      onAction: _noop,
+    );
+    await _pump(t, ItineraryScope(controller: ctrl, child: saved));
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.add_rounded), findsNWidgets(2));
   });
 }
 
-Widget _wrap(Widget child) {
-  return MaterialApp(
-    home: Scaffold(body: SingleChildScrollView(child: child)),
-  );
+void _noop(String _, Map<String, Object?> _) {}
+
+TransitRoutePreview _route(
+  String key, {
+  String? q,
+  List<String> modes = const [],
+  TransitRouteClient? rc,
+  void Function(String, Map<String, Object?>) onAction = _noop,
+}) => TransitRoutePreview(
+  key: ValueKey(key),
+  originLabel: 'Home',
+  destinationLabel: 'Ferry',
+  destinationQuery: q,
+  modes: modes,
+  routeClient: rc,
+  onAction: onAction,
+  placesClient: q == null ? null : FakePlacesClient(results: const [_ferry]),
+  originProvider: () =>
+      const LocationCoordinate(latitude: 37.77, longitude: -122.41),
+  now: testNow,
+);
+
+Future<void> _pump(WidgetTester t, Widget w, {int pumps = 1}) async {
+  await pumpApp(t, SingleChildScrollView(child: w));
+  for (var i = 0; i < pumps; i++) {
+    await t.pump();
+  }
 }
 
-final _stops = [
-  const GeneratedItineraryStop(
+void _has(String pipe) {
+  for (final s in pipe.split('|')) {
+    expect(find.text(s), findsOneWidget);
+  }
+}
+
+const _ferry = PlaceResult(
+  id: 'f',
+  displayName: 'Ferry',
+  formattedAddress: '1 Ferry',
+  latitude: 37.7955,
+  longitude: -122.3937,
+);
+const _namu = PlaceResult(
+  id: 'n',
+  displayName: 'Namu',
+  formattedAddress: '345 14th St',
+  latitude: 37.803,
+  longitude: -122.271,
+  photos: [PlacePhoto(name: 'places/n/photos/1')],
+);
+const _stops = [
+  GeneratedItineraryStop(
     title: 'Ferry ride',
     category: 'Transit',
     durationMinutes: 20,
   ),
-  const GeneratedItineraryStop(
-    title: 'Namu Stonepot',
+  GeneratedItineraryStop(
+    title: 'Namu',
     category: 'Food',
     durationMinutes: 45,
     kind: GeneratedItineraryStopKind.food,
     transitLegLabel: 'BART 12 min',
-    placeQuery: 'Namu Stonepot Oakland',
+    placeQuery: 'Namu Oak',
   ),
-  const GeneratedItineraryStop(
-    title: 'Blue Bottle Coffee',
+  GeneratedItineraryStop(
+    title: 'Blue Bottle',
     category: 'Coffee',
     durationMinutes: 25,
     kind: GeneratedItineraryStopKind.rest,
   ),
 ];
-
-class _FakeDestinationPlacesClient extends GooglePlacesClient {
-  _FakeDestinationPlacesClient() : super(apiKey: 'test-key');
-
-  @override
-  Future<List<PlaceResult>> searchText({
-    required String query,
-    int maxResultCount = 10,
-    PlaceSearchCircle? locationBias,
-    String? includedType,
-    String? languageCode,
-    String? regionCode,
-    bool? openNow,
-  }) async {
-    return const [
-      PlaceResult(
-        id: 'ferry-building',
-        displayName: 'Ferry Building',
-        formattedAddress: '1 Ferry Building, San Francisco, CA',
-        latitude: 37.7955,
-        longitude: -122.3937,
-      ),
-    ];
-  }
-}
-
-class _FakeStopPlacesClient extends GooglePlacesClient {
-  _FakeStopPlacesClient() : super(apiKey: 'test-key');
-
-  @override
-  Future<List<PlaceResult>> searchText({
-    required String query,
-    int maxResultCount = 10,
-    PlaceSearchCircle? locationBias,
-    String? includedType,
-    String? languageCode,
-    String? regionCode,
-    bool? openNow,
-  }) async {
-    if (query != 'Namu Stonepot Oakland') return const [];
-    return const [
-      PlaceResult(
-        id: 'namu-stonepot',
-        displayName: 'Namu Stonepot',
-        formattedAddress: '345 14th St, Oakland, CA',
-        latitude: 37.803,
-        longitude: -122.271,
-        photos: [
-          PlacePhoto(name: 'places/namu-stonepot/photos/photo-1'),
-        ],
-      ),
-    ];
-  }
-}
-
-class _ScriptedRouteClient implements TransitRouteClient {
-  @override
-  Future<GoogleRoutesTransitJourney> fetchBestRoute({
-    required LocationCoordinate origin,
-    required LocationCoordinate destination,
-    DateTime? departureTime,
-    String originName = 'Origin',
-    String destinationName = 'Destination',
-    TransitRoutingPreference? routingPreference,
-  }) async {
-    return GoogleRoutesTransitJourney(
-      from: originName,
-      to: destinationName,
-      departClock: '9:00',
-      arriveClock: '9:42',
-      durationMinutes: 42,
-      changes: 1,
-      fare: r'$2.75',
-      legs: const [],
-    );
-  }
-
-  @override
-  void close() {}
-}
-
-class _ThrowingRouteClient implements TransitRouteClient {
-  @override
-  Future<GoogleRoutesTransitJourney> fetchBestRoute({
-    required LocationCoordinate origin,
-    required LocationCoordinate destination,
-    DateTime? departureTime,
-    String originName = 'Origin',
-    String destinationName = 'Destination',
-    TransitRoutingPreference? routingPreference,
-  }) async {
-    throw const GoogleRoutesTransitException('Google Routes unavailable');
-  }
-
-  @override
-  void close() {}
-}

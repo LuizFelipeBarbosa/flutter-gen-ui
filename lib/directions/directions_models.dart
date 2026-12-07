@@ -6,11 +6,9 @@ enum DirectionsTravelMode {
   transit('TRANSIT');
 
   const DirectionsTravelMode(this.apiValue);
-
   final String apiValue;
 }
 
-/// The place the user is getting directions to.
 class DirectionsPlace {
   const DirectionsPlace({
     required this.label,
@@ -37,12 +35,7 @@ class DirectionsRoute {
   final int durationMinutes;
   final int distanceMeters;
   final String fare;
-
-  /// Geometry-bearing steps, in travel order. Empty for walk/drive routes
-  /// (their geometry lives entirely in [overviewPoints]).
   final List<DirectionsRouteStep> steps;
-
-  /// The whole route's decoded polyline.
   final List<LocationCoordinate> overviewPoints;
 
   List<DirectionsRouteStep> get transitSteps => [
@@ -70,12 +63,7 @@ class DirectionsRouteStep {
   final String travelMode;
   final List<LocationCoordinate> points;
   final int durationMinutes;
-
-  /// BayHop line id (see `transitLines`), '' for non-transit steps.
   final String transitLineId;
-
-  /// Real agency line styling for regional (non-Bay-Area-branded) steps;
-  /// empty when the branded palette applies.
   final String transitLineColorHex;
   final String transitLineLabel;
   final String transitOperatorName;
